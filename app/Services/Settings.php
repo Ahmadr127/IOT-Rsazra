@@ -17,7 +17,7 @@ class Settings
     {
         return [
             // Address devices use to reach the MQTT broker (IP or hostname.local).
-            'broker_host' => (string) env('MQTT_PUBLIC_HOST', ''),
+            'broker_host' => (string) config('mqtt.public_host', ''),
             'broker_port' => (int) config('mqtt.port', 1883),
             'display_timezone' => (string) config('app.display_timezone', 'Asia/Jakarta'),
         ];
