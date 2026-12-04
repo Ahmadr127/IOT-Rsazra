@@ -105,6 +105,29 @@ class DeviceRegistryTest extends TestCase
             ->assertSessionHasErrors('identifier');
     }
 
+    public function test_editing_a_device_never_changes_its_identifier(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $device = $this->makeDevice('AC-SERVER-07', hash('sha256', bin2hex(random_bytes(32))));
+
+        $this->actingAs($admin)
+            ->put(route('devices.update', $device), [
+                'identifier' => 'RENAMED-01',
+                'name' => 'Renamed AC',
+                'device_type' => 'temperature_monitor',
+                'temp_high' => '28',
+                'delta_min' => '2',
+                'confirm_seconds' => '10',
+                'clear_seconds' => '15',
+                'online_timeout_seconds' => '90',
+            ])
+            ->assertRedirect(route('devices.index'));
+
+        $device->refresh();
+        $this->assertSame('AC-SERVER-07', $device->identifier);
+        $this->assertSame('Renamed AC', $device->name);
+    }
+
     public function test_device_status_is_offline_when_disabled_or_heartbeat_is_stale(): void
     {
         config(['devices.online_timeout_seconds' => 120]);

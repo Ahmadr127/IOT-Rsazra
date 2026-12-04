@@ -7,8 +7,14 @@
         <div class="grid gap-4 sm:grid-cols-2">
             <div>
                 <x-input-label for="identifier" value="ID perangkat" />
-                <x-text-input id="identifier" name="identifier" type="text" class="mt-1 font-mono" :value="old('identifier', $device->identifier)" required maxlength="100" placeholder="AC-SERVER-01" />
-                <p class="hint">Unik. Huruf, angka, tanda hubung (-) atau garis bawah (_).</p>
+                @if ($device->exists)
+                    {{-- The identifier is the device's MQTT login and topic name, so it cannot change. --}}
+                    <x-text-input id="identifier" type="text" class="mt-1 bg-zinc-50 font-mono text-zinc-600" :value="$device->identifier" disabled />
+                    <p class="hint">Tidak dapat diubah: ID dipakai sebagai login MQTT dan nama topik perangkat.</p>
+                @else
+                    <x-text-input id="identifier" name="identifier" type="text" class="mt-1 font-mono" :value="old('identifier')" required maxlength="100" placeholder="AC-SERVER-01" />
+                    <p class="hint">Unik. Huruf, angka, tanda hubung (-) atau garis bawah (_). Tidak dapat diubah setelah disimpan.</p>
+                @endif
                 <x-input-error :messages="$errors->get('identifier')" class="mt-1" />
             </div>
             <div>

@@ -173,8 +173,13 @@ class DeviceController extends Controller
     /** @return array<string, mixed> device attributes, including its rule_* columns */
     private function validatedData(Request $request, ?Device $device = null): array
     {
-        $data = $request->validate([
-            'identifier' => ['required', 'string', 'max:100', 'alpha_dash', Rule::unique('devices', 'identifier')->ignore($device?->id)],
+        // The identifier is the device's MQTT username and topic name, so it is
+        // fixed once the device exists; an edit never touches it.
+        $identifierRules = $device === null
+            ? ['identifier' => ['required', 'string', 'max:100', 'alpha_dash', Rule::unique('devices', 'identifier')]]
+            : [];
+
+        $data = $request->validate($identifierRules + [
             'name' => ['required', 'string', 'max:150'],
             'device_type' => ['required', 'string', 'max:100', 'alpha_dash'],
             'location' => ['nullable', 'string', 'max:150'],
