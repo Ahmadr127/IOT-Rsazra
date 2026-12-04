@@ -52,7 +52,7 @@ class DeviceController extends Controller
             : null;
 
         $current = $device->currentCondition();
-        $recentEvents = $device->events()->where('event_type', '!=', 'HEARTBEAT')->latest('received_at')->limit(20)->get();
+        $recentEvents = $device->events()->latest('received_at')->limit(20)->get();
 
         // Background live refreshes only swap the status and event panels,
         // so skip building the long-term history for them.

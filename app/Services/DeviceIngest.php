@@ -4,33 +4,18 @@ namespace App\Services;
 
 use App\Events\DeviceUpdated;
 use App\Models\Device;
-use App\Models\DeviceEvent;
 use App\Models\DeviceReading;
-use Illuminate\Validation\Rule;
 
-// Stores what a device reports, whatever transport it arrived on (HTTP or MQTT),
-// and tells open dashboards about it.
+// Stores what a device reports over MQTT (see mqtt:listen) and tells open
+// dashboards about it.
 class DeviceIngest
 {
     // Every reading updates the live view; only one per interval is kept as history.
     public const HISTORY_INTERVAL_SECONDS = 30;
 
-    /** @return array<string, array<int, mixed>> */
-    public static function eventRules(): array
-    {
-        return [
-            'event_type' => ['required', 'string', Rule::in(DeviceEvent::TYPES)],
-            'state' => ['required', 'string', Rule::in(DeviceEvent::STATES)],
-            'temperature_in' => ['present', 'nullable', 'numeric', 'between:-55,125'],
-            'temperature_out' => ['present', 'nullable', 'numeric', 'between:-55,125'],
-            'delta' => ['present', 'nullable', 'numeric', 'between:-200,200'],
-            'details' => ['nullable', 'string', 'max:255'],
-        ];
-    }
-
     /**
-     * A raw reading. null means the sensor could not be read. Older firmware
-     * also sends "state" and "delta"; both are ignored, the server decides.
+     * A raw reading. null means the sensor could not be read. The server
+     * decides the condition; any other field in the message is ignored.
      *
      * @return array<string, array<int, mixed>>
      */
@@ -40,17 +25,6 @@ class DeviceIngest
             'temperature_in' => ['present', 'nullable', 'numeric', 'between:-55,125'],
             'temperature_out' => ['present', 'nullable', 'numeric', 'between:-55,125'],
         ];
-    }
-
-    /** @param array<string, mixed> $data validated against eventRules() */
-    public function recordEvent(Device $device, array $data): DeviceEvent
-    {
-        $now = now();
-        $event = $device->events()->create($data + ['received_at' => $now]);
-        $device->forceFill(['last_seen_at' => $now, 'connection_status' => 'online'])->save();
-        DeviceUpdated::notify($device, 'event');
-
-        return $event;
     }
 
     /** @param array<string, mixed> $data validated against readingRules() */
@@ -113,7 +87,7 @@ class DeviceIngest
     }
 
     /**
-     * Decides the condition from one reading using the device's rules (its own values, else the Settings page defaults).
+     * Decides the condition from one reading using the device's own rules.
      * A condition only takes effect after it has held for its confirmation
      * time, so a single odd reading changes nothing. Updates the timers on
      * $device (saved by the caller).
@@ -165,12 +139,6 @@ class DeviceIngest
         }
 
         return [$state, null];
-    }
-
-    public function recordHeartbeat(Device $device): void
-    {
-        $device->forceFill(['last_seen_at' => now(), 'connection_status' => 'online'])->save();
-        DeviceUpdated::notify($device, 'heartbeat');
     }
 
     // From the device's MQTT status topic: "online" on connect, "offline" from

@@ -52,7 +52,7 @@
     .status-normal, .status-online { @apply text-emerald-700; }
     .status-alarm { @apply text-red-600; }
     .status-sensor_fault { @apply text-amber-600; }
-    .status-offline, .status-unknown, .status-disabled, .status-heartbeat { @apply text-zinc-400; }
+    .status-offline, .status-unknown, .status-disabled { @apply text-zinc-400; }
 
     .tag { @apply inline-flex items-center rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600; }
 

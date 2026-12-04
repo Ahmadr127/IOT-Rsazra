@@ -12,7 +12,7 @@ export default {
     // Status classes are built from data (e.g. "status-{{ state }}").
     safelist: [
         'status-normal', 'status-online', 'status-alarm', 'status-sensor_fault',
-        'status-offline', 'status-unknown', 'status-disabled', 'status-heartbeat',
+        'status-offline', 'status-unknown', 'status-disabled',
     ],
 
     theme: {

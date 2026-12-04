@@ -128,7 +128,7 @@ class DeviceRegistryTest extends TestCase
         $this->assertSame('Renamed AC', $device->name);
     }
 
-    public function test_device_status_is_offline_when_disabled_or_heartbeat_is_stale(): void
+    public function test_device_status_is_offline_when_disabled_or_last_seen_is_stale(): void
     {
         config(['devices.online_timeout_seconds' => 120]);
         $device = $this->makeDevice('AC-SERVER-03', hash('sha256', bin2hex(random_bytes(32))));

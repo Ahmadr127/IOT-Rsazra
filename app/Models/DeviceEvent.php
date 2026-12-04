@@ -7,10 +7,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class DeviceEvent extends Model
 {
-    public const TYPES = ['ALARM', 'NORMAL', 'SENSOR_FAULT', 'HEARTBEAT'];
-
-    public const STATES = ['NORMAL', 'ALARM', 'SENSOR_FAULT'];
-
     public $timestamps = false;
 
     protected $fillable = [
