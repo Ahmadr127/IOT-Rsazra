@@ -1,0 +1,998 @@
+#include <Arduino.h>
+
+// RS Azra - Monitoring AC Server | ESP32 IoT event integration
+// Board : ESP32 DevKit
+// Lib   : OneWire, DallasTemperature
+// Isi   : alamat hardcode, handling sensor error, logika alarm + debounce,
+//         heartbeat and asynchronous HTTP event delivery.
+
+#include <OneWire.h>
+#include <DallasTemperature.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <MQTT.h>
+#include <Preferences.h>
+#include <WiFiManager.h>
+#include <ArduinoJson.h>
+#include <ESPmDNS.h>
+
+#ifndef IOT_WIFI_SSID
+#define IOT_WIFI_SSID ""
+#endif
+#ifndef IOT_WIFI_PASSWORD
+#define IOT_WIFI_PASSWORD ""
+#endif
+#ifndef IOT_API_URL
+#define IOT_API_URL ""
+#endif
+#ifndef IOT_API_KEY
+#define IOT_API_KEY ""
+#endif
+// IoT Management registry: separate system and credential from Helpdesk.
+// Base URL only, e.g. http://192.168.x.x:8000 (no trailing slash).
+#ifndef IOT_REGISTRY_URL
+#define IOT_REGISTRY_URL ""
+#endif
+#ifndef IOT_REGISTRY_TOKEN
+#define IOT_REGISTRY_TOKEN ""
+#endif
+// MQTT broker (Mosquitto). When set, the IoT site is reached over MQTT instead
+// of HTTP; login = DEVICE_ID + IOT_REGISTRY_TOKEN.
+#ifndef IOT_MQTT_HOST
+#define IOT_MQTT_HOST ""
+#endif
+#ifndef IOT_MQTT_PORT
+#define IOT_MQTT_PORT 1883
+#endif
+
+// ================= CONFIG =================
+#define ONE_WIRE_PIN 4
+
+// Software-only sensor failure test. Set to 1 for one automatic timed simulation.
+#define SIMULATE_SENSOR_FAULT 0
+// Select the sensor to fail when simulation is enabled: 1 = INLET, 2 = OUTLET.
+#define SIMULATED_SENSOR 1
+// Wait after setup before starting the automatic simulation, then disable it
+// after this duration. The normal sensor recovery logic runs on real readings.
+#define SENSOR_FAULT_SIM_START_DELAY_MS 5000UL
+#define SENSOR_FAULT_SIM_DURATION_MS    60000UL
+
+// TODO: konfirmasi mapping lewat tes korek api (panasin satu probe, lihat yang naik)
+DeviceAddress ADDR_INLET  = {0x28, 0xB6, 0x41, 0xDC, 0x00, 0x00, 0x00, 0x9C};
+DeviceAddress ADDR_OUTLET = {0x28, 0x29, 0x80, 0xD8, 0x00, 0x00, 0x00, 0xE8};
+
+// TODO: ambang ini PLACEHOLDER. Kalibrasi pakai data asli ruang server + konfirmasi ke pihak IT.
+// Asumsi: INLET = udara balik/ruangan (hangat), OUTLET = udara keluar AC (dingin).
+#define DEFAULT_TEMP_HIGH_C     30.0f   // suhu ruangan di atas ini = abnormal
+#define DEFAULT_DELTA_MIN_C      3.0f   // selisih INLET - OUTLET di bawah ini = AC nggak mendinginkan
+
+// Ubah ke 0 buat mode produksi
+#define TEST_MODE 1
+
+#if TEST_MODE
+  #define DEFAULT_SAMPLE_MS      2000UL
+  #define DEFAULT_CONFIRM_MS     5000UL   // 5 dtk abnormal terus -> ALARM
+  #define DEFAULT_CLEAR_MS       5000UL   // 5 dtk normal terus  -> RESOLVED
+  #define HEARTBEAT_MS  15000UL
+#else
+  #define DEFAULT_SAMPLE_MS      5000UL
+  #define DEFAULT_CONFIRM_MS     5000UL   // 5 dtk abnormal terus -> ALARM
+  #define DEFAULT_CLEAR_MS       5000UL   // 5 dtk normal terus -> RESOLVED
+  #define HEARTBEAT_MS 600000UL   // 10 menit
+#endif
+
+#define FAULT_AFTER_BAD   5   // gagal berturut-turut sebelum dianggap SENSOR_FAULT
+#define RECOVER_AFTER_OK  3   // sukses berturut-turut buat keluar dari SENSOR_FAULT
+#define READ_ATTEMPTS     3   // retry per siklus sebelum dihitung bad
+
+#define DEFAULT_DEVICE_ID "AC-SERVER-01"
+// Helpdesk (Repair Order) integration. 0 = compiled out: no Helpdesk queue
+// use, HTTP sends or log lines. Set to 1 to bring it back.
+#define ENABLE_HELPDESK 0
+// Keep these aligned with the room and active order categories in the API.
+#define AC_MONITOR_LOCATION_ID 5
+#define AC_MONITOR_BUILDING "Gedung A"
+#define AC_MONITOR_ORDER_CATEGORY "Perbaikan"
+#define EVENT_QUEUE_CAPACITY 12
+#define HTTP_RETRY_LIMIT 3
+#define NETWORK_TASK_STACK 8192
+#define NETWORK_TASK_PRIORITY 1
+// Registry heartbeat: independent of sampling, alarms and the Helpdesk queue.
+// The registry marks the device offline after 120 s without a heartbeat.
+#define REGISTRY_HEARTBEAT_MS 30000UL
+// The local dev server handles one request at a time, so allow it some slack.
+#define REGISTRY_CONNECT_TIMEOUT_MS 2000
+#define REGISTRY_TIMEOUT_MS 4000
+
+// ================= RUNTIME CONFIG =================
+// Connection settings come from the setup portal (saved in flash); the build
+// flags in secrets.ini are only the first-boot defaults. Detection settings
+// are pushed by the website over MQTT (<prefix>/<device>/config, retained).
+#define SETUP_AP_NAME "AZRA-SETUP"
+#define SETUP_BUTTON_PIN 0            // BOOT button on the DevKit
+#define SETUP_BUTTON_WINDOW_MS 3000UL // press BOOT within this time after power-on
+#define SETUP_PORTAL_TIMEOUT_S 300    // portal closes after 5 min without input
+
+struct NetConfig {
+  char wifiSsid[33];
+  char wifiPass[65];
+  char deviceId[41];
+  char token[65];
+  char mqttHost[64];
+  uint16_t mqttPort;
+};
+
+struct DetectConfig {
+  float tempHigh;
+  float deltaMin;
+  uint32_t confirmMs;
+  uint32_t clearMs;
+  uint32_t sampleMs;
+};
+
+NetConfig net = {};
+DetectConfig cfg = {DEFAULT_TEMP_HIGH_C, DEFAULT_DELTA_MIN_C, DEFAULT_CONFIRM_MS, DEFAULT_CLEAR_MS, DEFAULT_SAMPLE_MS};
+Preferences prefs;
+
+void copyText(char *dst, size_t size, const char *src) {
+  snprintf(dst, size, "%s", src ? src : "");
+}
+
+void loadConfig() {
+  prefs.begin("azra", true);
+  copyText(net.wifiSsid, sizeof(net.wifiSsid), prefs.getString("wifi_ssid", IOT_WIFI_SSID).c_str());
+  copyText(net.wifiPass, sizeof(net.wifiPass), prefs.getString("wifi_pass", IOT_WIFI_PASSWORD).c_str());
+  copyText(net.deviceId, sizeof(net.deviceId), prefs.getString("device_id", DEFAULT_DEVICE_ID).c_str());
+  copyText(net.token, sizeof(net.token), prefs.getString("token", IOT_REGISTRY_TOKEN).c_str());
+  copyText(net.mqttHost, sizeof(net.mqttHost), prefs.getString("mqtt_host", IOT_MQTT_HOST).c_str());
+  net.mqttPort = prefs.getUShort("mqtt_port", IOT_MQTT_PORT);
+  cfg.tempHigh = prefs.getFloat("temp_high", cfg.tempHigh);
+  cfg.deltaMin = prefs.getFloat("delta_min", cfg.deltaMin);
+  cfg.confirmMs = prefs.getULong("confirm_ms", cfg.confirmMs);
+  cfg.clearMs = prefs.getULong("clear_ms", cfg.clearMs);
+  cfg.sampleMs = prefs.getULong("sample_ms", cfg.sampleMs);
+  prefs.end();
+}
+
+void saveNetConfig() {
+  prefs.begin("azra", false);
+  prefs.putString("wifi_ssid", net.wifiSsid);
+  prefs.putString("wifi_pass", net.wifiPass);
+  prefs.putString("device_id", net.deviceId);
+  prefs.putString("token", net.token);
+  prefs.putString("mqtt_host", net.mqttHost);
+  prefs.putUShort("mqtt_port", net.mqttPort);
+  prefs.end();
+}
+
+void saveDetectConfig() {
+  prefs.begin("azra", false);
+  prefs.putFloat("temp_high", cfg.tempHigh);
+  prefs.putFloat("delta_min", cfg.deltaMin);
+  prefs.putULong("confirm_ms", cfg.confirmMs);
+  prefs.putULong("clear_ms", cfg.clearMs);
+  prefs.putULong("sample_ms", cfg.sampleMs);
+  prefs.end();
+}
+
+// Applies {"temp_high":..,"delta_min":..,"confirm_ms":..,"clear_ms":..,"sample_ms":..}
+// from the website. Out-of-range values are ignored.
+void applyRemoteConfig(const String &payload) {
+  JsonDocument doc;
+  if (deserializeJson(doc, payload)) {
+    Serial.println("[CONFIG] Ignored: not valid JSON");
+    return;
+  }
+  DetectConfig next = cfg;
+  float th = doc["temp_high"] | next.tempHigh;
+  float dm = doc["delta_min"] | next.deltaMin;
+  uint32_t cm = doc["confirm_ms"] | next.confirmMs;
+  uint32_t clm = doc["clear_ms"] | next.clearMs;
+  uint32_t sm = doc["sample_ms"] | next.sampleMs;
+  if (th >= 0 && th <= 80) next.tempHigh = th;
+  if (dm >= 0 && dm <= 30) next.deltaMin = dm;
+  if (cm >= 1000 && cm <= 3600000UL) next.confirmMs = cm;
+  if (clm >= 1000 && clm <= 3600000UL) next.clearMs = clm;
+  if (sm >= 1000 && sm <= 60000UL) next.sampleMs = sm;
+  if (memcmp(&next, &cfg, sizeof(cfg)) == 0) return;
+  cfg = next;
+  saveDetectConfig();
+  Serial.printf("[CONFIG] Applied from website: TEMP_HIGH=%.1f DELTA_MIN=%.1f confirm=%lus clear=%lus sample=%lus\n",
+                cfg.tempHigh, cfg.deltaMin, (unsigned long)(cfg.confirmMs / 1000),
+                (unsigned long)(cfg.clearMs / 1000), (unsigned long)(cfg.sampleMs / 1000));
+}
+
+bool setupButtonPressedAtBoot() {
+  pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
+  Serial.printf("[SETUP] Tekan tombol BOOT dalam %lu detik untuk masuk mode setup...\n",
+                (unsigned long)(SETUP_BUTTON_WINDOW_MS / 1000));
+  uint32_t start = millis();
+  while (millis() - start < SETUP_BUTTON_WINDOW_MS) {
+    if (digitalRead(SETUP_BUTTON_PIN) == LOW) return true;
+    delay(20);
+  }
+  return false;
+}
+
+// Opens the "AZRA-SETUP" Wi-Fi network with a form for Wi-Fi, device ID,
+// token and server address. Blocks until saved or timed out.
+void runSetupPortal() {
+  char portText[6];
+  snprintf(portText, sizeof(portText), "%u", net.mqttPort);
+  WiFiManager wm;
+  WiFiManagerParameter pHeader("<p><b>Server RS Azra IoT</b><br>Salin nilai dari halaman perangkat di website.</p>");
+  WiFiManagerParameter pDevice("device_id", "ID perangkat", net.deviceId, sizeof(net.deviceId) - 1);
+  WiFiManagerParameter pToken("token", "Token (kosongkan bila tidak diganti)", "", sizeof(net.token) - 1, "type='password'");
+  WiFiManagerParameter pHost("mqtt_host", "Alamat server", net.mqttHost, sizeof(net.mqttHost) - 1);
+  WiFiManagerParameter pPort("mqtt_port", "Port", portText, 5);
+  wm.addParameter(&pHeader);
+  wm.addParameter(&pDevice);
+  wm.addParameter(&pToken);
+  wm.addParameter(&pHost);
+  wm.addParameter(&pPort);
+  wm.setTitle("RS Azra IoT");
+  wm.setConfigPortalTimeout(SETUP_PORTAL_TIMEOUT_S);
+  wm.setBreakAfterConfig(true);  // save our fields even if the Wi-Fi test fails
+
+  Serial.printf("[SETUP] Mode setup: sambungkan HP ke Wi-Fi '%s', lalu buka http://192.168.4.1\n", SETUP_AP_NAME);
+  wm.startConfigPortal(SETUP_AP_NAME);
+
+  if (wm.getWiFiSSID().length() > 0) {
+    copyText(net.wifiSsid, sizeof(net.wifiSsid), wm.getWiFiSSID().c_str());
+    copyText(net.wifiPass, sizeof(net.wifiPass), wm.getWiFiPass().c_str());
+  }
+  if (strlen(pDevice.getValue()) > 0) copyText(net.deviceId, sizeof(net.deviceId), pDevice.getValue());
+  if (strlen(pToken.getValue()) > 0) copyText(net.token, sizeof(net.token), pToken.getValue());
+  copyText(net.mqttHost, sizeof(net.mqttHost), pHost.getValue());
+  int port = atoi(pPort.getValue());
+  if (port > 0 && port <= 65535) net.mqttPort = port;
+  saveNetConfig();
+  Serial.printf("[SETUP] Tersimpan: Wi-Fi '%s', perangkat %s, server %s:%u (token disembunyikan)\n",
+                net.wifiSsid, net.deviceId, net.mqttHost, net.mqttPort);
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
+
+// ================= STATE =================
+OneWire oneWire(ONE_WIRE_PIN);
+DallasTemperature sensors(&oneWire);
+
+enum State { ST_NORMAL, ST_ALARM, ST_SENSOR_FAULT };
+State state = ST_NORMAL;
+
+float tIn = NAN, tOut = NAN;
+uint8_t badIn = 0, badOut = 0;      // gagal berturut-turut
+uint8_t okStreak = 0;               // sukses berturut-turut (buat recovery)
+bool latestOkIn = false, latestOkOut = false;
+bool sensorFaultReported = false;
+bool simulateSensorFault = false;
+uint8_t simulatedSensor = SIMULATED_SENSOR;
+uint32_t setupAt = 0;
+uint32_t simulationStartedAt = 0;
+bool automaticSimulationStarted = false;
+uint32_t abnormalSince = 0, normalSince = 0;
+uint32_t lastSample = 0, lastBeat = 0;
+
+struct EventRecord {
+  char type[20];
+  char detail[80];
+  char state[20];
+  float inlet;
+  float outlet;
+  float delta;
+  bool inletValid;
+  bool outletValid;
+  bool deltaValid;
+};
+
+// One queue per destination so a slow or offline system never delays the other.
+struct EventQueue {
+  const char* name;
+  portMUX_TYPE* mux;
+  EventRecord items[EVENT_QUEUE_CAPACITY];
+  uint8_t head;
+  uint8_t count;
+};
+
+portMUX_TYPE helpdeskQueueMux = portMUX_INITIALIZER_UNLOCKED;
+portMUX_TYPE registryQueueMux = portMUX_INITIALIZER_UNLOCKED;
+EventQueue helpdeskQueue = {"HELPDESK", &helpdeskQueueMux, {}, 0, 0};
+EventQueue registryQueue = {"REGISTRY", &registryQueueMux, {}, 0, 0};
+
+portMUX_TYPE readingMux = portMUX_INITIALIZER_UNLOCKED;
+EventRecord pendingReading = {};
+bool readingPending = false;
+
+// ================= HELPERS =================
+const char* stateName(State s) {
+  switch (s) {
+    case ST_NORMAL:       return "NORMAL";
+    case ST_ALARM:        return "ALARM";
+    default:              return "SENSOR_FAULT";
+  }
+}
+
+void printTemperature(bool valid, float temperature) {
+  if (valid) Serial.printf("%.2f", temperature);
+  else       Serial.print("INVALID");
+}
+
+bool isHeartbeat(const EventRecord &event) {
+  return strcmp(event.type, "HEARTBEAT") == 0;
+}
+
+bool enqueueEvent(EventQueue &queue, const EventRecord &event) {
+  bool accepted = false;
+  bool droppedHeartbeat = false;
+  portENTER_CRITICAL(queue.mux);
+  if (queue.count < EVENT_QUEUE_CAPACITY) {
+    queue.items[(queue.head + queue.count) % EVENT_QUEUE_CAPACITY] = event;
+    ++queue.count;
+    accepted = true;
+  } else if (!isHeartbeat(event)) {
+    // Evict the oldest heartbeat first; preserve transition/fault events.
+    for (uint8_t i = 0; i < queue.count; ++i) {
+      uint8_t index = (queue.head + i) % EVENT_QUEUE_CAPACITY;
+      if (isHeartbeat(queue.items[index])) {
+        for (uint8_t j = i; j + 1 < queue.count; ++j) {
+          queue.items[(queue.head + j) % EVENT_QUEUE_CAPACITY] =
+              queue.items[(queue.head + j + 1) % EVENT_QUEUE_CAPACITY];
+        }
+        --queue.count;
+        droppedHeartbeat = true;
+        break;
+      }
+    }
+    if (queue.count < EVENT_QUEUE_CAPACITY) {
+      queue.items[(queue.head + queue.count) % EVENT_QUEUE_CAPACITY] = event;
+      ++queue.count;
+      accepted = true;
+    }
+  }
+  portEXIT_CRITICAL(queue.mux);
+
+  if (droppedHeartbeat) Serial.printf("[QUEUE:%s] Dropped oldest HEARTBEAT to retain important event\n", queue.name);
+  if (!accepted) Serial.printf("[QUEUE:%s] REJECTED %s: queue full of important events\n", queue.name, event.type);
+  return accepted;
+}
+
+bool dequeueEvent(EventQueue &queue, EventRecord &event) {
+  bool available = false;
+  portENTER_CRITICAL(queue.mux);
+  if (queue.count > 0) {
+    event = queue.items[queue.head];
+    queue.head = (queue.head + 1) % EVENT_QUEUE_CAPACITY;
+    --queue.count;
+    available = true;
+  }
+  portEXIT_CRITICAL(queue.mux);
+  return available;
+}
+
+bool mqttConfigured() {
+  return net.mqttHost[0] != '\0' && net.token[0] != '\0';
+}
+
+// True when the IoT site is reachable by MQTT or, failing that, by HTTP.
+bool registryConfigured() {
+  return mqttConfigured() || (IOT_REGISTRY_URL[0] != '\0' && net.token[0] != '\0');
+}
+
+bool helpdeskConfigured() {
+  return ENABLE_HELPDESK && IOT_API_URL[0] != '\0' && IOT_API_KEY[0] != '\0';
+}
+
+EventRecord snapshot(const char* type, const char* detail) {
+  EventRecord event = {};
+  snprintf(event.type, sizeof(event.type), "%s", type);
+  snprintf(event.detail, sizeof(event.detail), "%s", detail ? detail : "");
+  snprintf(event.state, sizeof(event.state), "%s", stateName(state));
+  event.inletValid = latestOkIn;
+  event.outletValid = latestOkOut;
+  event.deltaValid = latestOkIn && latestOkOut;
+  event.inlet = tIn;
+  event.outlet = tOut;
+  event.delta = event.deltaValid ? tIn - tOut : NAN;
+  return event;
+}
+
+// Capture the event-time readings, then let a separate task handle all I/O.
+void sendEvent(const char* type, const char* detail) {
+  Serial.printf("[EVENT] %-14s | %s | in=", type, detail);
+  printTemperature(latestOkIn, tIn);
+  Serial.print(" out=");
+  printTemperature(latestOkOut, tOut);
+  Serial.print(" dT=");
+  if (latestOkIn && latestOkOut) Serial.printf("%.2f", tIn - tOut);
+  else                           Serial.print("INVALID");
+  Serial.println();
+
+  EventRecord event = snapshot(type, detail);
+  // Skip a disabled destination, or its queue fills up and never drains.
+  if (helpdeskConfigured()) enqueueEvent(helpdeskQueue, event);
+  // HEARTBEAT temperatures already reach the IoT site as live readings.
+  if (registryConfigured() && !isHeartbeat(event)) enqueueEvent(registryQueue, event);
+}
+
+// Latest sample for the IoT site's live view. Only the newest one matters, so
+// it is a single slot that each sample overwrites, not a queue.
+void publishReading() {
+  if (!registryConfigured()) return;
+  EventRecord reading = snapshot("READING", "");
+  portENTER_CRITICAL(&readingMux);
+  pendingReading = reading;
+  readingPending = true;
+  portEXIT_CRITICAL(&readingMux);
+}
+
+bool takeReading(EventRecord &reading) {
+  bool available = false;
+  portENTER_CRITICAL(&readingMux);
+  if (readingPending) {
+    reading = pendingReading;
+    readingPending = false;
+    available = true;
+  }
+  portEXIT_CRITICAL(&readingMux);
+  return available;
+}
+
+// IoT Management event body: same readings, without Helpdesk order fields.
+bool makeRegistryPayload(const EventRecord &event, char *payload, size_t capacity) {
+  char inlet[20], outlet[20], delta[20];
+  if (event.inletValid) snprintf(inlet, sizeof(inlet), "%.2f", event.inlet);
+  else snprintf(inlet, sizeof(inlet), "null");
+  if (event.outletValid) snprintf(outlet, sizeof(outlet), "%.2f", event.outlet);
+  else snprintf(outlet, sizeof(outlet), "null");
+  if (event.deltaValid) snprintf(delta, sizeof(delta), "%.2f", event.delta);
+  else snprintf(delta, sizeof(delta), "null");
+  int written = snprintf(payload, capacity,
+      "{\"event_type\":\"%s\",\"state\":\"%s\","
+      "\"temperature_in\":%s,\"temperature_out\":%s,\"delta\":%s,\"details\":\"%s\"}",
+      event.type, event.state, inlet, outlet, delta, event.detail);
+  return written > 0 && static_cast<size_t>(written) < capacity;
+}
+
+bool makePayload(const EventRecord &event, char *payload, size_t capacity) {
+  char inlet[20], outlet[20], delta[20];
+  if (event.inletValid) snprintf(inlet, sizeof(inlet), "%.2f", event.inlet);
+  else snprintf(inlet, sizeof(inlet), "null");
+  if (event.outletValid) snprintf(outlet, sizeof(outlet), "%.2f", event.outlet);
+  else snprintf(outlet, sizeof(outlet), "null");
+  if (event.deltaValid) snprintf(delta, sizeof(delta), "%.2f", event.delta);
+  else snprintf(delta, sizeof(delta), "null");
+  int written = snprintf(payload, capacity,
+      "{\"event_type\":\"%s\",\"device_id\":\"%s\","
+      "\"kategori_order\":\"%s\",\"lokasi\":%d,\"gedung\":\"%s\","
+      "\"keluhan\":\"%s\",\"state\":\"%s\","
+      "\"temperature_in\":%s,\"temperature_out\":%s,\"delta\":%s,\"details\":\"%s\"}",
+      event.type, net.deviceId, AC_MONITOR_ORDER_CATEGORY, AC_MONITOR_LOCATION_ID,
+      AC_MONITOR_BUILDING, event.detail, event.state, inlet, outlet, delta, event.detail);
+  return written > 0 && static_cast<size_t>(written) < capacity;
+}
+
+const char* wifiStatusName(wl_status_t status) {
+  switch (status) {
+    case WL_IDLE_STATUS:     return "IDLE";
+    case WL_NO_SSID_AVAIL:   return "NO_SSID_AVAILABLE";
+    case WL_SCAN_COMPLETED:  return "SCAN_COMPLETED";
+    case WL_CONNECTED:       return "CONNECTED";
+    case WL_CONNECT_FAILED:  return "CONNECT_FAILED";
+    case WL_CONNECTION_LOST: return "CONNECTION_LOST";
+    case WL_DISCONNECTED:    return "DISCONNECTED";
+    default:                 return "UNKNOWN";
+  }
+}
+
+const char* registryAuthorization() {
+  static char authorization[128] = "";
+  if (authorization[0] == '\0') snprintf(authorization, sizeof(authorization), "Bearer %s", net.token);
+  return authorization;
+}
+
+void logRegistryStatus(const char* what, int status) {
+  if (status == 200 || status == 201) Serial.printf("[REGISTRY] %s OK (HTTP %d)\n", what, status);
+  else if (status == 401) Serial.printf("[REGISTRY] %s rejected: invalid token (HTTP 401)\n", what);
+  else if (status == 403) Serial.printf("[REGISTRY] %s rejected: device disabled (HTTP 403)\n", what);
+  else if (status == 404) Serial.printf("[REGISTRY] %s rejected: device not registered (HTTP 404)\n", what);
+  else if (status == 422) Serial.printf("[REGISTRY] %s rejected: invalid data (HTTP 422)\n", what);
+  else                    Serial.printf("[REGISTRY] %s failed (HTTP %d)\n", what, status);
+}
+
+// Delivers one queued event to IoT Management, with the same retry policy as
+// Helpdesk. 4xx responses are final, so those are not retried.
+void deliverRegistryEvent(const EventRecord &event) {
+  static char url[192] = "";
+  if (url[0] == '\0') snprintf(url, sizeof(url), "%s/api/v1/devices/%s/events", IOT_REGISTRY_URL, net.deviceId);
+  char payload[320];
+  if (!makeRegistryPayload(event, payload, sizeof(payload))) return;
+  for (uint8_t attempt = 0; attempt < HTTP_RETRY_LIMIT; ++attempt) {
+    if (WiFi.status() != WL_CONNECTED) break;
+    HTTPClient http;
+    http.setConnectTimeout(REGISTRY_CONNECT_TIMEOUT_MS);
+    http.setTimeout(REGISTRY_TIMEOUT_MS);
+    if (!http.begin(url)) {
+      Serial.printf("[REGISTRY] %s could not initialize request\n", event.type);
+    } else {
+      http.addHeader("Content-Type", "application/json");
+      http.addHeader("Accept", "application/json");
+      http.addHeader("Authorization", registryAuthorization());
+      int status = http.POST(reinterpret_cast<uint8_t*>(payload), strlen(payload));
+      http.end();
+      logRegistryStatus(event.type, status);
+      if (status >= 200 && status < 500) return;
+    }
+    if (attempt + 1 < HTTP_RETRY_LIMIT) vTaskDelay(pdMS_TO_TICKS(500U << attempt));
+  }
+  Serial.printf("[REGISTRY] Dropped %s after %u attempts\n", event.type, HTTP_RETRY_LIMIT);
+}
+
+void makeReadingPayload(const EventRecord &reading, char *payload, size_t capacity) {
+  char inlet[20], outlet[20], delta[20];
+  if (reading.inletValid) snprintf(inlet, sizeof(inlet), "%.2f", reading.inlet);
+  else snprintf(inlet, sizeof(inlet), "null");
+  if (reading.outletValid) snprintf(outlet, sizeof(outlet), "%.2f", reading.outlet);
+  else snprintf(outlet, sizeof(outlet), "null");
+  if (reading.deltaValid) snprintf(delta, sizeof(delta), "%.2f", reading.delta);
+  else snprintf(delta, sizeof(delta), "null");
+  snprintf(payload, capacity,
+      "{\"state\":\"%s\",\"temperature_in\":%s,\"temperature_out\":%s,\"delta\":%s}",
+      reading.state, inlet, outlet, delta);
+}
+
+// ================= MQTT =================
+// Topics: <MQTT_TOPIC_PREFIX>/<DEVICE_ID>/reading (QoS 0, every sample),
+// /event (QoS 1), /status ("online" retained; "offline" is the Last Will the
+// broker publishes if the device disappears), /cmd (reserved for commands).
+#define MQTT_TOPIC_PREFIX "rsazra/devices"
+#define MQTT_RECONNECT_MS 5000UL
+
+WiFiClient mqttNet;
+MQTTClient mqtt(512);
+
+const char* mqttTopic(const char* kind) {
+  static char topics[5][96];
+  static const char* kinds[5] = {"reading", "event", "status", "cmd", "config"};
+  for (uint8_t i = 0; i < 5; ++i) {
+    if (strcmp(kind, kinds[i]) == 0) {
+      if (topics[i][0] == '\0') snprintf(topics[i], sizeof(topics[i]), "%s/%s/%s", MQTT_TOPIC_PREFIX, net.deviceId, kind);
+      return topics[i];
+    }
+  }
+  return "";
+}
+
+void onMqttMessage(String &topic, String &payload) {
+  if (topic == mqttTopic("config")) {
+    applyRemoteConfig(payload);
+    return;
+  }
+  Serial.printf("[MQTT] Command received on %s: %s\n", topic.c_str(), payload.c_str());
+}
+
+// "name.local" is resolved with mDNS on every connect, so the server's IP may
+// change (office Wi-Fi vs hotspot) without reconfiguring the device.
+bool resolveBroker(IPAddress &ip) {
+  size_t len = strlen(net.mqttHost);
+  const char *suffix = ".local";
+  if (len <= 6 || strcasecmp(net.mqttHost + len - 6, suffix) != 0) return false;
+  static bool mdnsStarted = false;
+  if (!mdnsStarted) mdnsStarted = MDNS.begin(net.deviceId);
+  char name[64];
+  copyText(name, sizeof(name), net.mqttHost);
+  name[len - 6] = '\0';
+  ip = MDNS.queryHost(name, 2000);
+  return true;
+}
+
+// Plain-language reason for the last failed connect (lwmqtt error/return codes).
+const char* mqttFailureReason() {
+  switch (mqtt.returnCode()) {
+    case LWMQTT_BAD_USERNAME_OR_PASSWORD: return "wrong device token (check registry_token)";
+    case LWMQTT_NOT_AUTHORIZED:           return "device has no broker account or is disabled";
+    case LWMQTT_IDENTIFIER_REJECTED:      return "client id rejected";
+    case LWMQTT_SERVER_UNAVAILABLE:       return "broker unavailable";
+    default: break;
+  }
+  switch (mqtt.lastError()) {
+    case LWMQTT_NETWORK_FAILED_CONNECT:   return "cannot reach broker (wrong mqtt_host, broker stopped, firewall, or network blocks devices)";
+    case LWMQTT_NETWORK_TIMEOUT:
+    case LWMQTT_MISSING_OR_WRONG_PACKET:  return "no MQTT answer from that address (wrong mqtt_host, or network blocks devices)";
+    case LWMQTT_NETWORK_FAILED_READ:
+    case LWMQTT_NETWORK_FAILED_WRITE:     return "connection dropped";
+    default:                              return "unknown";
+  }
+}
+
+// Connects (or reconnects) to the broker. Returns true when connected.
+bool ensureMqtt() {
+  static bool started = false;
+  static uint32_t lastAttempt = 0;
+  if (mqtt.connected()) return true;
+  if (started && millis() - lastAttempt < MQTT_RECONNECT_MS) return false;
+  lastAttempt = millis();
+
+  if (!started) {
+    mqtt.begin(net.mqttHost, net.mqttPort, mqttNet);
+    mqtt.setKeepAlive(15);
+    mqtt.setTimeout(REGISTRY_TIMEOUT_MS);
+    mqtt.setWill(mqttTopic("status"), "offline", true, 1);
+    mqtt.onMessage(onMqttMessage);
+    started = true;
+  }
+
+  IPAddress brokerIp;
+  if (resolveBroker(brokerIp)) {
+    if (brokerIp == IPAddress((uint32_t)0)) {
+      Serial.printf("[MQTT] Cannot find %s on this network (mDNS). Is the server on the same Wi-Fi?\n", net.mqttHost);
+      return false;
+    }
+    mqtt.setHost(brokerIp, net.mqttPort);
+  }
+
+  if (!mqtt.connect(net.deviceId, net.deviceId, net.token)) {
+    Serial.printf("[MQTT] Connect to %s:%d failed: %s (error=%d, return code=%d)\n",
+                  net.mqttHost, net.mqttPort, mqttFailureReason(),
+                  (int)mqtt.lastError(), (int)mqtt.returnCode());
+    return false;
+  }
+  mqtt.publish(mqttTopic("status"), "online", true, 1);
+  mqtt.subscribe(mqttTopic("cmd"), 1);
+  mqtt.subscribe(mqttTopic("config"), 1);
+  Serial.printf("[MQTT] Connected to %s:%d as %s\n", net.mqttHost, net.mqttPort, net.deviceId);
+  return true;
+}
+
+// One attempt, short timeouts: a missed reading is replaced by the next sample.
+// Logs only on failure and on recovery to keep the serial output readable.
+void sendRegistryReading(const EventRecord &reading) {
+  static char url[192] = "";
+  static bool lastFailed = false;
+  if (url[0] == '\0') snprintf(url, sizeof(url), "%s/api/v1/devices/%s/telemetry", IOT_REGISTRY_URL, net.deviceId);
+  char payload[160];
+  makeReadingPayload(reading, payload, sizeof(payload));
+
+  HTTPClient http;
+  http.setConnectTimeout(REGISTRY_CONNECT_TIMEOUT_MS);
+  http.setTimeout(REGISTRY_TIMEOUT_MS);
+  if (!http.begin(url)) return;
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Accept", "application/json");
+  http.addHeader("Authorization", registryAuthorization());
+  int status = http.POST(reinterpret_cast<uint8_t*>(payload), strlen(payload));
+  http.end();
+  bool ok = status == 201;
+  if (!ok) logRegistryStatus("Reading", status);
+  else if (lastFailed) Serial.println("[REGISTRY] Readings delivered again (HTTP 201)");
+  lastFailed = !ok;
+}
+
+// Bodyless POST with a Bearer token. One attempt only: a missed beat is simply
+// replaced by the next one, so it never retries or uses an event queue.
+void sendRegistryHeartbeat() {
+  static char url[192] = "";
+  if (url[0] == '\0') snprintf(url, sizeof(url), "%s/api/v1/devices/%s/heartbeat", IOT_REGISTRY_URL, net.deviceId);
+  HTTPClient http;
+  http.setConnectTimeout(REGISTRY_CONNECT_TIMEOUT_MS);
+  http.setTimeout(REGISTRY_TIMEOUT_MS);
+  if (!http.begin(url)) {
+    Serial.println("[REGISTRY] Heartbeat could not initialize request");
+    return;
+  }
+  http.addHeader("Accept", "application/json");
+  http.addHeader("Authorization", registryAuthorization());
+  int status = http.POST(static_cast<uint8_t*>(nullptr), 0);
+  http.end();
+  logRegistryStatus("Heartbeat", status);
+}
+
+void networkWorker(void *parameter) {
+  (void)parameter;
+  WiFi.mode(WIFI_STA);
+  bool wifiBeginRequested = false;
+  bool wifiWasConnected = false;
+  uint32_t lastWifiAttempt = 0;
+  bool registryBeatPending = true;   // first beat as soon as Wi-Fi is up
+  uint32_t lastRegistryBeat = 0;
+
+  for (;;) {
+    uint32_t now = millis();
+    wl_status_t wifiStatus = WiFi.status();
+    bool wifiConnected = wifiStatus == WL_CONNECTED;
+    if (wifiConnected && !wifiWasConnected) {
+      Serial.printf("[WiFi] Connected. IP=%s RSSI=%d dBm\n",
+                    WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    } else if (!wifiConnected && wifiWasConnected) {
+      Serial.printf("[WiFi] Connection lost. Status=%s (%d)\n",
+                    wifiStatusName(wifiStatus), static_cast<int>(wifiStatus));
+    }
+    wifiWasConnected = wifiConnected;
+
+    if (!wifiConnected && net.wifiSsid[0] != '\0' &&
+        (!wifiBeginRequested || now - lastWifiAttempt >= 10000UL)) {
+      if (!wifiBeginRequested) {
+        Serial.printf("[WiFi] Connecting to SSID '%s' (password hidden)\n", net.wifiSsid);
+        WiFi.begin(net.wifiSsid, net.wifiPass);
+      } else {
+        Serial.printf("[WiFi] Previous attempt did not connect (status=%s / %d); reconnecting to SSID '%s'\n",
+                      wifiStatusName(wifiStatus), static_cast<int>(wifiStatus), net.wifiSsid);
+        WiFi.reconnect();
+        Serial.printf("[WiFi] Reconnection requested; current status=%s (%d)\n",
+                      wifiStatusName(WiFi.status()), static_cast<int>(WiFi.status()));
+      }
+      wifiBeginRequested = true;
+      lastWifiAttempt = now;
+    }
+
+#if ENABLE_HELPDESK
+    EventRecord event;
+    if (wifiConnected && IOT_API_URL[0] != '\0' &&
+        IOT_API_KEY[0] != '\0' && dequeueEvent(helpdeskQueue, event)) {
+      Serial.printf("[NET] HTTP gate: Wi-Fi connected (status=%s); attempting POST for %s\n",
+                    wifiStatusName(wifiStatus), event.type);
+      bool delivered = false;
+      for (uint8_t attempt = 0; attempt < HTTP_RETRY_LIMIT && !delivered; ++attempt) {
+        if (WiFi.status() != WL_CONNECTED) {
+          Serial.printf("[NET] HTTP retry gate denied for %s: Wi-Fi status=%s\n",
+                        event.type, wifiStatusName(WiFi.status()));
+          break;
+        }
+        char payload[512];
+        if (!makePayload(event, payload, sizeof(payload))) break;
+        HTTPClient http;
+        http.setConnectTimeout(1200);
+        http.setTimeout(1500);
+        if (http.begin(IOT_API_URL)) {
+          http.addHeader("Content-Type", "application/json");
+          http.addHeader("X-IOT-API-Key", IOT_API_KEY);
+          int status = http.POST(reinterpret_cast<uint8_t*>(payload), strlen(payload));
+          delivered = status >= 200 && status < 300;
+          http.end();
+          if (delivered) Serial.printf("[HTTP] %s delivered (HTTP %d)\n", event.type, status);
+          else Serial.printf("[HTTP] %s attempt %u failed (HTTP %d)\n", event.type, attempt + 1, status);
+        } else {
+          Serial.printf("[HTTP] %s could not initialize request\n", event.type);
+        }
+        if (!delivered && attempt + 1 < HTTP_RETRY_LIMIT) vTaskDelay(pdMS_TO_TICKS(500U << attempt));
+      }
+      if (!delivered) Serial.printf("[HTTP] Dropped %s after %u attempts\n", event.type, HTTP_RETRY_LIMIT);
+    }
+#endif
+
+    if (mqttConfigured()) {
+      // MQTT: the broker connection itself is the heartbeat (keep-alive + Last Will).
+      if (wifiConnected && ensureMqtt()) {
+        mqtt.loop();
+        EventRecord registryEvent;
+        if (dequeueEvent(registryQueue, registryEvent)) {
+          char payload[320];
+          if (makeRegistryPayload(registryEvent, payload, sizeof(payload))) {
+            if (mqtt.publish(mqttTopic("event"), payload, false, 1)) {
+              Serial.printf("[MQTT] %s published\n", registryEvent.type);
+            } else {
+              Serial.printf("[MQTT] %s publish failed (error=%d); will retry\n", registryEvent.type, (int)mqtt.lastError());
+              enqueueEvent(registryQueue, registryEvent);
+            }
+          }
+        }
+        EventRecord reading;
+        if (takeReading(reading)) {
+          char payload[160];
+          makeReadingPayload(reading, payload, sizeof(payload));
+          mqtt.publish(mqttTopic("reading"), payload, false, 0);
+        }
+      }
+      vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+
+    EventRecord registryEvent;
+    if (wifiConnected && registryConfigured() && dequeueEvent(registryQueue, registryEvent)) {
+      deliverRegistryEvent(registryEvent);
+    }
+
+    EventRecord reading;
+    if (wifiConnected && registryConfigured() && takeReading(reading)) {
+      sendRegistryReading(reading);
+    }
+
+    if (wifiConnected && registryConfigured() &&
+        (registryBeatPending || millis() - lastRegistryBeat >= REGISTRY_HEARTBEAT_MS)) {
+      registryBeatPending = false;
+      lastRegistryBeat = millis();
+      sendRegistryHeartbeat();
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
+}
+
+bool validTemp(float t) {
+  return t != DEVICE_DISCONNECTED_C && t != 85.0f && t >= -20.0f && t <= 100.0f;
+}
+
+// Satu siklus baca: retry full request+read, bukan cuma baca ulang scratchpad.
+void sampleSensors(bool &okIn, bool &okOut) {
+  okIn = okOut = false;
+  for (uint8_t i = 0; i < READ_ATTEMPTS && !(okIn && okOut); i++) {
+    sensors.requestTemperatures();
+    if (!okIn)  { float t = sensors.getTempC(ADDR_INLET);  if (validTemp(t)) { tIn = t;  okIn = true; } }
+    if (!okOut) { float t = sensors.getTempC(ADDR_OUTLET); if (validTemp(t)) { tOut = t; okOut = true; } }
+    if (!(okIn && okOut)) delay(100);
+  }
+}
+
+void handleSerialCommands() {
+  while (Serial.available()) {
+    char command = Serial.read();
+    if (command == 'f' || command == 'F') {
+      simulateSensorFault = !simulateSensorFault;
+      Serial.printf("[SIM] Sensor fault simulation %s (%s)\n",
+                    simulateSensorFault ? "ON" : "OFF",
+                    simulatedSensor == 1 ? "INLET" : "OUTLET");
+    } else if (command == 'i' || command == 'I') {
+      simulatedSensor = 1;
+      Serial.println("[SIM] Selected sensor: INLET");
+    } else if (command == 'o' || command == 'O') {
+      simulatedSensor = 2;
+      Serial.println("[SIM] Selected sensor: OUTLET");
+    }
+  }
+}
+
+void setState(State s, const char* why) {
+  if (s == state) return;
+  Serial.printf("[STATE] %s -> %s\n", stateName(state), stateName(s));
+  state = s;
+  sendEvent(stateName(s), why);
+}
+
+// ================= SETUP / LOOP =================
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+  Serial.println("\n=== AC Monitor Tahap 2 (offline) ===");
+  Serial.printf("Simulasi SENSOR_FAULT: %s (%s); Serial: f=toggle, i=INLET, o=OUTLET\n",
+                SIMULATE_SENSOR_FAULT ? "AUTO (menunggu)" : "OFF",
+                simulatedSensor == 1 ? "INLET" : "OUTLET");
+  Serial.printf("Durasi simulasi otomatis: %lu ms setelah jeda %lu ms\n",
+                (unsigned long)SENSOR_FAULT_SIM_DURATION_MS,
+                (unsigned long)SENSOR_FAULT_SIM_START_DELAY_MS);
+
+  loadConfig();
+  if (net.wifiSsid[0] == '\0' || net.token[0] == '\0') {
+    Serial.println("[SETUP] Belum diatur (Wi-Fi atau token kosong).");
+    runSetupPortal();
+  } else if (setupButtonPressedAtBoot()) {
+    runSetupPortal();
+  }
+
+  sensors.begin();
+  sensors.setResolution(ADDR_INLET, 12);
+  sensors.setResolution(ADDR_OUTLET, 12);
+
+  Serial.printf("Sensor di bus: %u\n", sensors.getDeviceCount());
+  Serial.printf("INLET  terdaftar: %s\n", sensors.isConnected(ADDR_INLET)  ? "YA" : "TIDAK");
+  Serial.printf("OUTLET terdaftar: %s\n", sensors.isConnected(ADDR_OUTLET) ? "YA" : "TIDAK");
+  Serial.printf("Ambang: TEMP_HIGH=%.1f  DELTA_MIN=%.1f  (TEST_MODE=%d)\n",
+                cfg.tempHigh, cfg.deltaMin, TEST_MODE);
+  setupAt = millis();
+  if (net.wifiSsid[0] == '\0') Serial.println("[NET] Wi-Fi belum diatur; restart lalu tekan BOOT untuk mode setup");
+#if ENABLE_HELPDESK
+  if (IOT_API_URL[0] == '\0' || IOT_API_KEY[0] == '\0')
+    Serial.println("[NET] API URL/key not configured; event delivery is disabled");
+#endif
+  if (mqttConfigured())
+    Serial.printf("[MQTT] IoT site over MQTT: broker %s:%d, topics %s/%s/... (token hidden)\n",
+                  net.mqttHost, net.mqttPort, MQTT_TOPIC_PREFIX, net.deviceId);
+  else if (registryConfigured())
+    Serial.printf("[REGISTRY] Heartbeat every %lu ms to %s (token hidden)\n",
+                  (unsigned long)REGISTRY_HEARTBEAT_MS, IOT_REGISTRY_URL);
+  else
+    Serial.println("[REGISTRY] Registry URL/token not configured; registry heartbeat is disabled");
+  xTaskCreatePinnedToCore(networkWorker, "iot-network", NETWORK_TASK_STACK,
+                          nullptr, NETWORK_TASK_PRIORITY, nullptr, 0);
+}
+
+void loop() {
+  handleSerialCommands();
+  uint32_t now = millis();
+
+#if SIMULATE_SENSOR_FAULT
+  if (!automaticSimulationStarted && now - setupAt >= SENSOR_FAULT_SIM_START_DELAY_MS) {
+    automaticSimulationStarted = true;
+    simulationStartedAt = now;
+    simulateSensorFault = true;
+    Serial.printf("[SIM] Automatic %s sensor fault started for %lu ms\n",
+                  simulatedSensor == 1 ? "INLET" : "OUTLET",
+                  (unsigned long)SENSOR_FAULT_SIM_DURATION_MS);
+  }
+  if (automaticSimulationStarted && simulateSensorFault &&
+      now - simulationStartedAt >= SENSOR_FAULT_SIM_DURATION_MS) {
+    simulateSensorFault = false;
+    Serial.println("[SIM] Automatic sensor fault ended; evaluating physical readings");
+  }
+#endif
+
+  if (now - lastSample >= cfg.sampleMs) {
+    lastSample = now;
+
+    sampleSensors(latestOkIn, latestOkOut);
+
+    // Mask validity after real sensor reads; temperature values remain untouched.
+    if (simulateSensorFault) {
+      if (simulatedSensor == 1) latestOkIn = false;
+      else                      latestOkOut = false;
+    }
+
+    if (latestOkIn) badIn = 0;
+    else if (badIn < 255) ++badIn;
+    if (latestOkOut) badOut = 0;
+    else if (badOut < 255) ++badOut;
+    okStreak = (latestOkIn && latestOkOut) ? okStreak + 1 : 0;
+
+    bool sensorDead = (badIn >= FAULT_AFTER_BAD) || (badOut >= FAULT_AFTER_BAD);
+    if (okStreak >= RECOVER_AFTER_OK) sensorFaultReported = false;
+
+    if (sensorDead) {
+      // Data nggak bisa dipercaya: jangan hitung dT, jangan bikin alarm AC.
+      abnormalSince = normalSince = 0;
+      const char* fault = badIn >= FAULT_AFTER_BAD ? "INLET gagal baca" : "OUTLET gagal baca";
+      if (state == ST_ALARM) {
+        if (!sensorFaultReported) sendEvent("SENSOR_FAULT", fault);
+        sensorFaultReported = true;
+      } else {
+        setState(ST_SENSOR_FAULT, fault);
+      }
+    }
+    else {
+      // In ALARM, SENSOR_FAULT is an event overlay; wait for three valid
+      // cycles before trusting temperatures and restarting AC evaluation.
+      // Keep ST_SENSOR_FAULT until AC condition debounce selects the next state.
+      bool awaitingAlarmSensorRecovery = state == ST_ALARM && sensorFaultReported;
+      bool sensorsRecovered = okStreak >= RECOVER_AFTER_OK;
+      if ((state != ST_SENSOR_FAULT || sensorsRecovered) &&
+          !awaitingAlarmSensorRecovery &&
+          latestOkIn && latestOkOut) {
+        float dT = tIn - tOut;
+        bool abnormal = (tIn > cfg.tempHigh) || (dT < cfg.deltaMin);
+
+        if (abnormal) {
+          normalSince = 0;
+          if (abnormalSince == 0) abnormalSince = now;
+          if (state != ST_ALARM && now - abnormalSince >= cfg.confirmMs) {
+            setState(ST_ALARM, tIn > cfg.tempHigh ? "suhu ruangan tinggi" : "dT terlalu kecil");
+          }
+        } else {
+          abnormalSince = 0;
+          if (normalSince == 0) normalSince = now;
+          if ((state == ST_ALARM || state == ST_SENSOR_FAULT) &&
+              now - normalSince >= cfg.clearMs) {
+            setState(ST_NORMAL, "kembali normal");
+          }
+        }
+      } else if (state != ST_ALARM || !awaitingAlarmSensorRecovery) {
+        abnormalSince = 0;
+        normalSince = 0;
+      }
+    }
+
+    Serial.print("in=");
+    printTemperature(latestOkIn, tIn);
+    Serial.print(" out=");
+    printTemperature(latestOkOut, tOut);
+    Serial.print(" dT=");
+    if (latestOkIn && latestOkOut) Serial.printf("%.2f", tIn - tOut);
+    else                           Serial.print("INVALID");
+    Serial.printf("  badIn=%u badOut=%u  state=%s\n",
+                  badIn, badOut, stateName(state));
+    publishReading();
+  }
+
+#if ENABLE_HELPDESK
+  // HEARTBEAT events only feed Helpdesk; the IoT site gets live readings instead.
+  if (now - lastBeat >= HEARTBEAT_MS) {
+    lastBeat = now;
+    sendEvent("HEARTBEAT", stateName(state));
+  }
+#endif
+}
