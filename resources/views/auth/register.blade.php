@@ -1,5 +1,5 @@
 <x-guest-layout>
-    <div class="mb-6"><p class="text-xs font-semibold uppercase tracking-[.18em] text-teal-700">Penyiapan awal</p><h2 class="mt-2 text-2xl font-bold tracking-tight text-slate-900">Buat akun Admin</h2><p class="mt-2 text-sm text-slate-500">Akun pertama menjadi Admin dan digunakan untuk mengelola pengguna.</p></div>
+    <div class="mb-6"><p class="text-xs font-semibold uppercase tracking-[.18em] text-azra-500">Penyiapan awal</p><h2 class="mt-2 text-2xl font-bold tracking-tight text-slate-900">Buat akun Admin</h2><p class="mt-2 text-sm text-slate-500">Akun pertama menjadi Admin dan digunakan untuk mengelola pengguna.</p></div>
     <form method="POST" action="{{ route('register') }}">
         @csrf
 

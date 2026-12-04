@@ -6,6 +6,8 @@
         <meta name="csrf-token" content="{{ csrf_token() }}">
 
         <title>{{ config('app.name', 'Manajemen Perangkat IoT') }}</title>
+        <link rel="icon" type="image/png" href="{{ asset('images/favicon-64.png') }}">
+        <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
 
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link href="https://fonts.bunny.net/css?family=ibm-plex-sans:400,500,600|ibm-plex-mono:400,500,600&display=swap" rel="stylesheet" />
@@ -17,7 +19,7 @@
             @include('layouts.navigation')
 
             <div class="flex min-w-0 flex-1 flex-col">
-                <header class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4">
+                <header class="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4">
                     <div class="flex min-w-0 items-center gap-3">
                         <button type="button" @click="open = true" class="text-zinc-500 hover:text-zinc-900 lg:hidden" aria-label="Buka menu">
                             <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>

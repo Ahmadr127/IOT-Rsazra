@@ -24,7 +24,7 @@
                 <div class="flex items-center gap-3 px-3 py-2">
                     <dt class="w-28 shrink-0 text-xs text-zinc-500">{{ $label }}</dt>
                     <dd class="min-w-0 flex-1 break-all font-mono text-xs text-zinc-900">{{ $value }}</dd>
-                    <button type="button" class="text-xs text-teal-700 hover:underline" @click="navigator.clipboard.writeText(@js($value)); copied = @js($label); setTimeout(() => copied = '', 1500)" x-text="copied === @js($label) ? 'Tersalin' : 'Salin'">Salin</button>
+                    <button type="button" class="text-xs text-azra-500 hover:underline" @click="navigator.clipboard.writeText(@js($value)); copied = @js($label); setTimeout(() => copied = '', 1500)" x-text="copied === @js($label) ? 'Tersalin' : 'Salin'">Salin</button>
                 </div>
             @endforeach
         </dl>

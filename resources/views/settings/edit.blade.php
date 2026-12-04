@@ -18,7 +18,7 @@
             <div class="notice-ok">Pengaturan sistem tersimpan.</div>
         @endif
 
-        <p class="text-sm text-zinc-600">Aturan deteksi (batas suhu, ΔT, waktu konfirmasi, batas offline) diatur per perangkat di halaman <a href="{{ route('devices.index') }}" class="text-teal-700 hover:underline">Perangkat</a>.</p>
+        <p class="text-sm text-zinc-600">Aturan deteksi (batas suhu, ΔT, waktu konfirmasi, batas offline) diatur per perangkat di halaman <a href="{{ route('devices.index') }}" class="text-azra-500 hover:underline">Perangkat</a>.</p>
 
         <section class="panel">
             <div class="panel-head"><h2 class="panel-title">Koneksi perangkat</h2></div>

@@ -53,7 +53,7 @@
     @endforeach
     <div class="md:col-span-2">
         <label class="inline-flex items-start gap-2">
-            <input type="checkbox" name="is_enabled" value="1" @checked(old('is_enabled', $device->exists ? $device->is_enabled : true)) class="mt-0.5 rounded-sm border-zinc-300 text-teal-700 focus:ring-teal-600">
+            <input type="checkbox" name="is_enabled" value="1" @checked(old('is_enabled', $device->exists ? $device->is_enabled : true)) class="mt-0.5 rounded-sm border-zinc-300 text-azra-500 focus:ring-azra-500">
             <span class="text-sm"><span class="font-medium text-zinc-800">Aktif</span><span class="block text-xs text-zinc-500">Perangkat nonaktif tidak dapat mengirim data.</span></span>
         </label>
         <x-input-error :messages="$errors->get('is_enabled')" class="mt-1" />

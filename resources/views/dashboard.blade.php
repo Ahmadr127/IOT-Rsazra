@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <h1 class="page-title">Monitoring</h1>
+        <h1 class="page-title">Dashboard</h1>
     </x-slot>
 
     @php
@@ -22,10 +22,10 @@
         <section id="ops-devices" class="panel overflow-hidden">
             <div class="panel-head">
                 <h2 class="panel-title">Perangkat</h2>
-                <a href="{{ route('devices.index') }}" class="text-xs text-teal-700 hover:underline">Kelola perangkat</a>
+                <a href="{{ route('devices.index') }}" class="text-xs text-azra-500 hover:underline">Kelola perangkat</a>
             </div>
             @if ($allDevices->isEmpty())
-                <p class="panel-body text-sm text-zinc-500">Belum ada perangkat. <a href="{{ route('devices.index') }}" class="text-teal-700 hover:underline">Daftarkan perangkat</a>.</p>
+                <p class="panel-body text-sm text-zinc-500">Belum ada perangkat. <a href="{{ route('devices.index') }}" class="text-azra-500 hover:underline">Daftarkan perangkat</a>.</p>
             @else
                 <div class="overflow-x-auto">
                     <table class="table-ops">
@@ -34,7 +34,7 @@
                             @foreach ($allDevices as $d)
                                 @php $c = $conditions[$d->id]; $online = $d->isOnline(); @endphp
                                 <tr class="{{ $online ? '' : 'text-zinc-400' }}">
-                                    <td><a href="{{ route('devices.show', $d) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-teal-700">{{ $d->identifier }}</a><p class="text-xs text-zinc-500">{{ $d->name }}</p></td>
+                                    <td><a href="{{ route('devices.show', $d) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-azra-500">{{ $d->identifier }}</a><p class="text-xs text-zinc-500">{{ $d->name }}</p></td>
                                     <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[10px] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
                                     <td><span class="status {{ ! $d->is_enabled ? 'status-disabled' : ($online ? 'status-online' : 'status-offline') }}" data-live="{{ $d->identifier }}" data-field="online">{{ ! $d->is_enabled ? 'NONAKTIF' : ($online ? 'ONLINE' : 'OFFLINE') }}</span></td>
                                     <td>@if ($c)<span class="status status-{{ strtolower($c['state']) }}" data-live="{{ $d->identifier }}" data-field="state">{{ $c['state'] }}</span>@else<span class="text-xs text-zinc-400">—</span>@endif</td>
@@ -106,7 +106,7 @@
                     data: {
                         labels: data.labels,
                         datasets: [
-                            { label: 'Inlet', data: data.inlet, borderColor: '#0f766e', backgroundColor: '#0f766e', borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true },
+                            { label: 'Inlet', data: data.inlet, borderColor: '#007774', backgroundColor: '#007774', borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true },
                             { label: 'Outlet', data: data.outlet, borderColor: '#71717a', backgroundColor: '#71717a', borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true },
                             { label: 'Batas inlet', data: data.labels.map(() => data.limit), borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 },
                         ],

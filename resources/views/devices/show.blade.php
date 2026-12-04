@@ -49,7 +49,7 @@
                 <h2 class="panel-title">Riwayat suhu</h2>
                 <div class="flex overflow-hidden rounded border border-zinc-300 text-xs">
                     @foreach (['24h' => '24 jam', '30d' => '30 hari', '12m' => '12 bulan'] as $key => $label)
-                        <button type="button" class="px-2.5 py-1" :class="range === '{{ $key }}' ? 'bg-zinc-800 text-white' : 'bg-white text-zinc-600 hover:bg-zinc-50'" @click="range = '{{ $key }}'; window.showHistory('{{ $key }}')">{{ $label }}</button>
+                        <button type="button" class="px-2.5 py-1" :class="range === '{{ $key }}' ? 'bg-azra-500 text-white' : 'bg-white text-zinc-600 hover:bg-azra-50'" @click="range = '{{ $key }}'; window.showHistory('{{ $key }}')">{{ $label }}</button>
                     @endforeach
                 </div>
             </div>
@@ -93,7 +93,7 @@
                 <section class="panel">
                     <div class="panel-head">
                         <h2 class="panel-title">Informasi</h2>
-                        @if ($canManage)<a href="{{ route('devices.edit', $device) }}" class="text-xs text-teal-700 hover:underline">Ubah</a>@endif
+                        @if ($canManage)<a href="{{ route('devices.edit', $device) }}" class="text-xs text-azra-500 hover:underline">Ubah</a>@endif
                     </div>
                     <dl class="divide-y divide-zinc-100 text-sm">
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Nama</dt><dd class="text-right text-zinc-900">{{ $device->name }}</dd></div>
@@ -120,7 +120,7 @@
                 <section class="panel">
                     <div class="panel-head">
                         <h2 class="panel-title">Aturan deteksi</h2>
-                        @if ($canManage)<a href="{{ route('devices.edit', $device) }}" class="text-xs text-teal-700 hover:underline">Ubah</a>@endif
+                        @if ($canManage)<a href="{{ route('devices.edit', $device) }}" class="text-xs text-azra-500 hover:underline">Ubah</a>@endif
                     </div>
                     <dl class="divide-y divide-zinc-100 text-sm">
                         @foreach ($ruleRows as $key => [$label, $unit])
@@ -168,7 +168,7 @@
                     data: {
                         labels: d.labels,
                         datasets: [
-                            { label: 'Inlet rata-rata', data: d.in_avg, borderColor: '#0f766e', backgroundColor: '#0f766e', borderWidth: 1.5, pointRadius: d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: true },
+                            { label: 'Inlet rata-rata', data: d.in_avg, borderColor: '#007774', backgroundColor: '#007774', borderWidth: 1.5, pointRadius: d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: true },
                             { label: 'Outlet rata-rata', data: d.out_avg, borderColor: '#71717a', backgroundColor: '#71717a', borderWidth: 1.5, pointRadius: d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: true },
                             { label: 'Inlet tertinggi', data: d.in_max, borderColor: '#dc2626', backgroundColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0, tension: 0.2, spanGaps: true },
                         ],

@@ -24,13 +24,13 @@
         </div>
 
         <label for="remember_me" class="inline-flex items-center gap-2 text-sm text-zinc-600">
-            <input id="remember_me" type="checkbox" class="rounded-sm border-zinc-300 text-teal-700 focus:ring-teal-600" name="remember">
+            <input id="remember_me" type="checkbox" class="rounded-sm border-zinc-300 text-azra-500 focus:ring-azra-500" name="remember">
             {{ __('Remember me') }}
         </label>
 
         <div class="flex items-center justify-between gap-3 pt-1">
             @if (! \App\Models\User::query()->exists())
-                <a class="text-sm text-teal-700 hover:underline" href="{{ route('register') }}">Daftarkan Admin pertama</a>
+                <a class="text-sm text-azra-500 hover:underline" href="{{ route('register') }}">Daftarkan Admin pertama</a>
             @else
                 <span></span>
             @endif

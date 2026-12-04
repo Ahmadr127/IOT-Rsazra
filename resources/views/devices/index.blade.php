@@ -28,7 +28,7 @@
                         @forelse ($devices as $device)
                             @php $online = $device->isOnline(); @endphp
                             <tr>
-                                <td><a href="{{ route('devices.show', $device) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-teal-700">{{ $device->identifier }}</a></td>
+                                <td><a href="{{ route('devices.show', $device) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-azra-500">{{ $device->identifier }}</a></td>
                                 <td>{{ $device->name }}@if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
                                 <td><span class="tag">{{ $device->device_type }}</span></td>
                                 <td class="text-zinc-600">{{ $device->location ?: '—' }}</td>
@@ -39,12 +39,12 @@
                                     <td class="whitespace-nowrap text-right text-xs">
                                         <a href="{{ route('devices.show', $device) }}" class="text-zinc-600 hover:text-zinc-900">Detail</a>
                                         <span class="mx-1 text-zinc-300">·</span>
-                                        <a href="{{ route('devices.edit', $device) }}" class="text-teal-700 hover:underline">Ubah</a>
+                                        <a href="{{ route('devices.edit', $device) }}" class="text-azra-500 hover:underline">Ubah</a>
                                     </td>
                                 @endif
                             </tr>
                         @empty
-                            <tr><td colspan="{{ $canManage ? 8 : 7 }}" class="py-10 text-center text-sm text-zinc-500">Belum ada perangkat terdaftar.@if ($canManage) <a href="{{ route('devices.create') }}" class="text-teal-700 hover:underline">Daftarkan perangkat pertama</a>.@endif</td></tr>
+                            <tr><td colspan="{{ $canManage ? 8 : 7 }}" class="py-10 text-center text-sm text-zinc-500">Belum ada perangkat terdaftar.@if ($canManage) <a href="{{ route('devices.create') }}" class="text-azra-500 hover:underline">Daftarkan perangkat pertama</a>.@endif</td></tr>
                         @endforelse
                     </tbody>
                 </table>

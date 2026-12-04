@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div><p class="text-xs font-semibold uppercase tracking-[.18em] text-teal-700">Pengaturan akun</p><h2 class="mt-1 text-2xl font-bold tracking-tight text-slate-900">{{ __('Profile') }}</h2></div>
+        <div><p class="text-xs font-semibold uppercase tracking-[.18em] text-azra-500">Pengaturan akun</p><h2 class="mt-1 text-2xl font-bold tracking-tight text-slate-900">{{ __('Profile') }}</h2></div>
     </x-slot>
 
     <div class="py-12">

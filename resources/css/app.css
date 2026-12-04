@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /*
- * Ops console look: neutral greys, one accent (teal), status colours only
+ * Ops console look: neutral greys, RS Azra brand teal (rsazra.co.id) as the one accent, status colours only
  * where they mean something, small radii, hairline borders, no shadows.
  */
 @layer base {
@@ -24,13 +24,13 @@
     .page-sub { @apply text-xs text-zinc-500; }
 
     /* Buttons */
-    .btn { @apply inline-flex items-center justify-center gap-1.5 rounded border px-3 py-1.5 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-teal-600/40 disabled:opacity-50; }
-    .btn-primary { @apply btn border-teal-700 bg-teal-700 text-white hover:bg-teal-800; }
+    .btn { @apply inline-flex items-center justify-center gap-1.5 rounded border px-3 py-1.5 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-azra-500/40 disabled:opacity-50; }
+    .btn-primary { @apply btn border-azra-500 bg-azra-500 text-white hover:bg-azra-700; }
     .btn-secondary { @apply btn border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50; }
     .btn-danger { @apply btn border-red-300 bg-white text-red-700 hover:bg-red-50; }
 
     /* Form fields */
-    .field { @apply block w-full rounded border-zinc-300 text-sm focus:border-teal-600 focus:ring-teal-600; }
+    .field { @apply block w-full rounded border-zinc-300 text-sm focus:border-azra-500 focus:ring-azra-500; }
     .label { @apply block text-xs font-semibold uppercase tracking-wide text-zinc-500; }
     .hint { @apply mt-1 text-xs text-zinc-500; }
 
@@ -62,6 +62,6 @@
     .metric-unit { @apply ml-0.5 text-xs font-normal text-zinc-500; }
 
     /* Sidebar */
-    .side-link { @apply flex items-center gap-2.5 rounded px-2.5 py-1.5 text-sm text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100; }
-    .side-link-active { @apply bg-zinc-800 text-white; }
+    .side-link { @apply flex items-center gap-2.5 rounded px-2.5 py-1.5 text-sm text-zinc-600 transition hover:bg-azra-50 hover:text-azra-700; }
+    .side-link-active { @apply bg-azra-50 font-medium text-azra-700 shadow-[inset_3px_0_0_theme(colors.azra.500)]; }
 }

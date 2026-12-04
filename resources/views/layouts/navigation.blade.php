@@ -1,6 +1,6 @@
 @php
     $links = [
-        ['route' => 'dashboard', 'match' => 'dashboard', 'label' => 'Monitoring', 'show' => true,
+        ['route' => 'dashboard', 'match' => 'dashboard', 'label' => 'Dashboard', 'show' => true,
             'icon' => 'M3 13h4v8H3zM10 9h4v12h-4zM17 4h4v17h-4z'],
         ['route' => 'devices.index', 'match' => 'devices.*', 'label' => 'Perangkat', 'show' => Auth::user()->hasPermission('devices.view'),
             'icon' => 'M4 5h16v10H4zM8 19h8M12 15v4'],
@@ -14,10 +14,10 @@
 {{-- Mobile backdrop --}}
 <div x-show="open" x-cloak @click="open = false" class="fixed inset-0 z-30 bg-black/40 lg:hidden"></div>
 
-<aside :class="open ? 'translate-x-0' : '-translate-x-full'" class="fixed inset-y-0 left-0 z-40 flex w-56 -translate-x-full flex-col bg-zinc-900 transition-transform lg:static lg:translate-x-0">
-    <a href="{{ route('dashboard') }}" class="flex h-12 items-center gap-2 border-b border-zinc-800 px-4">
-        <span class="flex h-6 w-6 items-center justify-center rounded-sm bg-teal-600 font-mono text-xs font-semibold text-white">AZ</span>
-        <span class="text-sm font-semibold tracking-wide text-white">RS Azra <span class="font-normal text-zinc-400">IoT</span></span>
+<aside :class="open ? 'translate-x-0' : '-translate-x-full'" class="fixed inset-y-0 left-0 z-40 flex w-56 -translate-x-full flex-col border-r border-zinc-200 bg-white transition-transform lg:static lg:translate-x-0">
+    <a href="{{ route('dashboard') }}" class="flex h-16 flex-col justify-center border-b border-zinc-200 px-4">
+        <img src="{{ asset('images/logo-azra.png') }}" alt="RS Azra" class="h-7 w-fit">
+        <span class="mt-1 block font-mono text-[10px] font-semibold uppercase tracking-[.16em] text-azra-500">Manajemen IoT</span>
     </a>
     <nav class="flex-1 space-y-0.5 p-2">
         @foreach ($links as $link)
@@ -28,5 +28,5 @@
             </a>
         @endforeach
     </nav>
-    <div class="border-t border-zinc-800 px-4 py-3 font-mono text-[10px] uppercase tracking-wider text-zinc-500">Ruang server · Sistem internal</div>
+    <div class="border-t border-zinc-200 px-4 py-3 font-mono text-[10px] uppercase tracking-wider text-zinc-500">Ruang server · Sistem internal</div>
 </aside>
