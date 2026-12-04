@@ -126,6 +126,25 @@ class DeviceController extends Controller
             ->with('mqttWarning', $this->syncBroker(fn ($broker) => $broker->setEnabled($device)));
     }
 
+    // Empty field = use the default from the Settings page.
+    public function updateRules(Request $request, Device $device): RedirectResponse
+    {
+        $data = $request->validate([
+            'temp_high' => ['nullable', 'numeric', 'between:0,80'],
+            'delta_min' => ['nullable', 'numeric', 'between:0,30'],
+            'confirm_seconds' => ['nullable', 'integer', 'between:1,3600'],
+            'clear_seconds' => ['nullable', 'integer', 'between:1,3600'],
+            'online_timeout_seconds' => ['nullable', 'integer', 'between:30,3600'],
+        ]);
+
+        foreach (Device::RULE_KEYS as $key) {
+            $device->setAttribute("rule_{$key}", $data[$key] ?? null);
+        }
+        $device->save();
+
+        return redirect()->route('devices.show', $device)->with('status', 'device-rules-updated');
+    }
+
     public function regenerateCredential(Device $device): RedirectResponse
     {
         $token = $this->newToken();

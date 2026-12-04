@@ -42,8 +42,6 @@ class DeviceIngest
         ];
     }
 
-    public function __construct(private Settings $settings) {}
-
     /** @param array<string, mixed> $data validated against eventRules() */
     public function recordEvent(Device $device, array $data): DeviceEvent
     {
@@ -115,7 +113,7 @@ class DeviceIngest
     }
 
     /**
-     * Decides the condition from one reading using the Settings page rules.
+     * Decides the condition from one reading using the device's rules (its own values, else the Settings page defaults).
      * A condition only takes effect after it has held for its confirmation
      * time, so a single odd reading changes nothing. Updates the timers on
      * $device (saved by the caller).
@@ -124,7 +122,7 @@ class DeviceIngest
      */
     private function evaluate(Device $device, ?float $in, ?float $out, ?float $delta, $now): array
     {
-        $rules = $this->settings->all();
+        $rules = $device->rules();
         $state = $device->live_state;
         $held = fn ($since) => $since === null ? 0 : $since->diffInSeconds($now, true);
 

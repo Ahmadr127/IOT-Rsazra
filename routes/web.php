@@ -21,6 +21,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/devices/{device}/edit', [DeviceController::class, 'edit'])->middleware('permission:devices.manage')->name('devices.edit');
     Route::put('/devices/{device}', [DeviceController::class, 'update'])->middleware('permission:devices.manage')->name('devices.update');
     Route::patch('/devices/{device}/status', [DeviceController::class, 'updateStatus'])->middleware('permission:devices.manage')->name('devices.status.update');
+    Route::put('/devices/{device}/rules', [DeviceController::class, 'updateRules'])->middleware('permission:devices.manage')->name('devices.rules.update');
     Route::post('/devices/{device}/credentials/regenerate', [DeviceController::class, 'regenerateCredential'])->middleware('permission:devices.manage')->name('devices.credentials.regenerate');
 
     Route::get('/settings', [SettingsController::class, 'edit'])->middleware('permission:devices.manage')->name('settings.edit');

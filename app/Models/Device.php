@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Settings;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -34,6 +35,11 @@ class Device extends Model
             'abnormal_since' => 'datetime',
             'normal_since' => 'datetime',
             'fault_since' => 'datetime',
+            'rule_temp_high' => 'float',
+            'rule_delta_min' => 'float',
+            'rule_confirm_seconds' => 'integer',
+            'rule_clear_seconds' => 'integer',
+            'rule_online_timeout_seconds' => 'integer',
         ];
     }
 
@@ -82,13 +88,40 @@ class Device extends Model
             : null;
     }
 
+    /** Rule keys a device may override; each maps to a rule_* column. */
+    public const RULE_KEYS = ['temp_high', 'delta_min', 'confirm_seconds', 'clear_seconds', 'online_timeout_seconds'];
+
+    /**
+     * The detection rules for this device: its own value where set,
+     * otherwise the default from the Settings page.
+     *
+     * @return array{temp_high: float, delta_min: float, confirm_seconds: int, clear_seconds: int, online_timeout_seconds: int}
+     */
+    public function rules(): array
+    {
+        $defaults = app(Settings::class)->all();
+        $rules = [];
+        foreach (self::RULE_KEYS as $key) {
+            $value = $this->getAttribute("rule_{$key}") ?? $defaults[$key];
+            $rules[$key] = in_array($key, ['temp_high', 'delta_min'], true) ? (float) $value : (int) $value;
+        }
+
+        return $rules;
+    }
+
+    /** @return list<string> rule keys this device sets itself */
+    public function customRuleKeys(): array
+    {
+        return array_values(array_filter(self::RULE_KEYS, fn ($key) => $this->getAttribute("rule_{$key}") !== null));
+    }
+
     public function isOnline(): bool
     {
         return $this->is_enabled
             && $this->connection_status !== 'offline'
             && $this->last_seen_at !== null
             && $this->last_seen_at->greaterThanOrEqualTo(
-                now()->subSeconds(max(1, (int) app(\App\Services\Settings::class)->get('online_timeout_seconds')))
+                now()->subSeconds(max(1, $this->rules()['online_timeout_seconds']))
             );
     }
 }

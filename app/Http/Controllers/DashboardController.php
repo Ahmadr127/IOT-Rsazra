@@ -76,7 +76,7 @@ class DashboardController extends Controller
                 'inlet' => $points->map(fn ($p) => $p->temperature_in === null ? null : (float) $p->temperature_in),
                 'outlet' => $points->map(fn ($p) => $p->temperature_out === null ? null : (float) $p->temperature_out),
             ],
-            'inletLimit' => (float) app(Settings::class)->get('temp_high'),
+            'inletLimit' => $chartDevice ? $chartDevice->rules()['temp_high'] : (float) app(Settings::class)->get('temp_high'),
         ]);
     }
 }

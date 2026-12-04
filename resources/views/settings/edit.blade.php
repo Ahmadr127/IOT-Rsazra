@@ -18,7 +18,7 @@
             <div class="notice-ok">Pengaturan tersimpan dan langsung dipakai untuk pembacaan berikutnya.</div>
         @endif
         <section class="panel">
-            <div class="panel-head"><h2 class="panel-title">Deteksi kondisi AC</h2><span class="text-xs text-zinc-500">Dinilai di server untuk semua perangkat</span></div>
+            <div class="panel-head"><h2 class="panel-title">Deteksi kondisi AC · nilai bawaan</h2><span class="text-xs text-zinc-500">Dipakai semua perangkat, kecuali yang punya aturan sendiri di halaman perangkatnya</span></div>
             <div class="panel-body grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {!! $field('temp_high', 'Batas suhu inlet', '°C', 'ALARM bila suhu inlet di atas nilai ini.', 'number', '0.1') !!}
                 {!! $field('delta_min', 'ΔT minimum', '°C', 'ALARM bila inlet − outlet di bawah nilai ini (AC tidak mendinginkan).', 'number', '0.1') !!}
@@ -37,7 +37,7 @@
                     @error('broker_host')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                 </div>
                 {!! $field('broker_port', 'Port broker', '', 'Biasanya 1883.') !!}
-                {!! $field('online_timeout_seconds', 'Batas offline', 'detik', 'Perangkat dianggap offline bila tidak mengirim data selama ini.') !!}
+                {!! $field('online_timeout_seconds', 'Batas offline', 'detik', 'Bawaan: perangkat dianggap offline bila tidak mengirim data selama ini.') !!}
             </div>
         </section>
 

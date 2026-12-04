@@ -89,6 +89,43 @@ class ServerSideConditionTest extends TestCase
         $this->assertSame('Sensor INLET tidak terbaca', $device->events()->sole()->details);
     }
 
+    public function test_a_device_can_use_its_own_rules_instead_of_the_defaults(): void
+    {
+        $cold = $this->device();
+        $other = Device::query()->create([
+            'identifier' => 'AC-SERVER-02', 'name' => 'AC 2', 'device_type' => 'temperature_monitor',
+            'is_enabled' => true, 'api_token_hash' => hash('sha256', 'y'),
+        ]);
+
+        $operator = User::factory()->create(['role' => User::ROLE_OPERATOR]);
+        $this->actingAs($operator)->put(route('devices.rules.update', $cold), [
+            'temp_high' => '25', 'delta_min' => '', 'confirm_seconds' => '2', 'clear_seconds' => '', 'online_timeout_seconds' => '',
+        ])->assertRedirect(route('devices.show', $cold));
+
+        $cold->refresh();
+        $this->assertSame(['temp_high', 'confirm_seconds'], $cold->customRuleKeys());
+        $this->assertSame(25.0, $cold->rules()['temp_high']);
+        $this->assertSame(3.0, $cold->rules()['delta_min']);          // default from Settings
+        $this->assertSame(30.0, $other->rules()['temp_high']);        // other device unchanged
+
+        $this->travelTo(now()->startOfMinute());
+        foreach ([$cold, $other] as $device) {
+            $this->read($device, 24.0, 18.0);
+        }
+        $this->travel(2)->seconds();
+        foreach ([$cold, $other] as $device) {
+            $this->read($device, 27.0, 18.0);                          // 27 °C: above 25, below 30
+        }
+        $this->travel(3)->seconds();
+        $this->assertSame('ALARM', $this->read($cold, 27.0, 18.0));   // own limit 25 °C, own 2 s confirm
+        $this->assertSame('NORMAL', $this->read($other, 27.0, 18.0)); // default limit 30 °C
+
+        $this->actingAs($operator)->get(route('devices.show', $cold))->assertOk()->assertSee('2 khusus');
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))
+            ->put(route('devices.rules.update', $cold), ['temp_high' => '40'])
+            ->assertForbidden();
+    }
+
     public function test_hourly_summaries_are_built_and_shown_on_the_device_page(): void
     {
         $device = $this->device();
