@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Ops console look: neutral greys, one accent (teal), status colours only
+ * where they mean something, small radii, hairline borders, no shadows.
+ */
+@layer base {
+    body { @apply bg-zinc-100 text-zinc-800; font-feature-settings: "tnum" 1; }
+    h1, h2, h3, h4 { @apply text-zinc-900; }
+    [x-cloak] { display: none !important; }
+}
+
+@layer components {
+    /* Panels */
+    .panel { @apply rounded-md border border-zinc-200 bg-white; }
+    .panel-head { @apply flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-2.5; }
+    .panel-title { @apply text-xs font-semibold uppercase tracking-wider text-zinc-500; }
+    .panel-body { @apply p-4; }
+
+    /* Page heading */
+    .page-title { @apply text-lg font-semibold text-zinc-900; }
+    .page-sub { @apply text-xs text-zinc-500; }
+
+    /* Buttons */
+    .btn { @apply inline-flex items-center justify-center gap-1.5 rounded border px-3 py-1.5 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-teal-600/40 disabled:opacity-50; }
+    .btn-primary { @apply btn border-teal-700 bg-teal-700 text-white hover:bg-teal-800; }
+    .btn-secondary { @apply btn border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50; }
+    .btn-danger { @apply btn border-red-300 bg-white text-red-700 hover:bg-red-50; }
+
+    /* Form fields */
+    .field { @apply block w-full rounded border-zinc-300 text-sm focus:border-teal-600 focus:ring-teal-600; }
+    .label { @apply block text-xs font-semibold uppercase tracking-wide text-zinc-500; }
+    .hint { @apply mt-1 text-xs text-zinc-500; }
+
+    /* Notices */
+    .notice { @apply rounded border px-3 py-2 text-sm; }
+    .notice-ok { @apply notice border-emerald-200 bg-emerald-50 text-emerald-800; }
+    .notice-warn { @apply notice border-amber-200 bg-amber-50 text-amber-900; }
+    .notice-err { @apply notice border-red-200 bg-red-50 text-red-800; }
+
+    /* Tables */
+    .table-ops { @apply min-w-full text-sm; }
+    .table-ops thead th { @apply border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-zinc-500; }
+    .table-ops tbody td { @apply border-b border-zinc-100 px-4 py-2 align-middle; }
+    .table-ops tbody tr:hover { @apply bg-zinc-50; }
+
+    /* Status: a dot plus an uppercase word, never colour alone */
+    .status { @apply inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[11px] font-semibold uppercase tracking-wide; }
+    .status::before { content: ""; @apply h-2 w-2 rounded-full bg-current; }
+    .status-normal, .status-online { @apply text-emerald-700; }
+    .status-alarm { @apply text-red-600; }
+    .status-sensor_fault { @apply text-amber-600; }
+    .status-offline, .status-unknown, .status-disabled, .status-heartbeat { @apply text-zinc-400; }
+
+    .tag { @apply inline-flex items-center rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600; }
+
+    /* Numbers */
+    .metric-label { @apply text-[11px] font-semibold uppercase tracking-wider text-zinc-500; }
+    .metric-value { @apply font-mono text-2xl font-semibold tabular-nums text-zinc-900; }
+    .metric-unit { @apply ml-0.5 text-xs font-normal text-zinc-500; }
+
+    /* Sidebar */
+    .side-link { @apply flex items-center gap-2.5 rounded px-2.5 py-1.5 text-sm text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100; }
+    .side-link-active { @apply bg-zinc-800 text-white; }
+}

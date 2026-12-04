@@ -1,0 +1,54 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\Device;
+use App\Services\Mqtt\BrokerAccounts;
+use Illuminate\Console\Command;
+
+class MqttSetup extends Command
+{
+    protected $signature = 'mqtt:setup
+        {--device= : Also create or replace the broker account of this device}
+        {--token-stdin : Read that device\'s API token from standard input instead of prompting}';
+
+    protected $description = 'Prepare broker permissions for the website, and optionally a device account';
+
+    public function handle(BrokerAccounts $broker): int
+    {
+        $broker->ensureBackendRole();
+        $this->info('Website account can now read all device topics.');
+
+        foreach (Device::query()->get() as $existing) {
+            $broker->syncRole($existing);
+        }
+        $this->info('Device permissions refreshed.');
+
+        if (! $identifier = $this->option('device')) {
+            return self::SUCCESS;
+        }
+
+        $device = Device::query()->where('identifier', $identifier)->first();
+        if (! $device) {
+            $this->error("Unknown device {$identifier}.");
+
+            return self::FAILURE;
+        }
+
+        $token = $this->option('token-stdin')
+            ? trim((string) stream_get_contents(STDIN))
+            : (string) $this->secret("API token of {$identifier}");
+
+        // Never create a broker login that the website itself would reject.
+        if (! is_string($device->api_token_hash) || ! hash_equals($device->api_token_hash, hash('sha256', $token))) {
+            $this->error('That token does not match the device. Nothing was changed.');
+
+            return self::FAILURE;
+        }
+
+        $broker->syncDevice($device, $token);
+        $this->info("Broker account for {$identifier} is ready.");
+
+        return self::SUCCESS;
+    }
+}

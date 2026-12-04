@@ -1,0 +1,32 @@
+@php
+    $links = [
+        ['route' => 'dashboard', 'match' => 'dashboard', 'label' => 'Monitoring', 'show' => true,
+            'icon' => 'M3 13h4v8H3zM10 9h4v12h-4zM17 4h4v17h-4z'],
+        ['route' => 'devices.index', 'match' => 'devices.*', 'label' => 'Perangkat', 'show' => Auth::user()->hasPermission('devices.view'),
+            'icon' => 'M4 5h16v10H4zM8 19h8M12 15v4'],
+        ['route' => 'settings.edit', 'match' => 'settings.*', 'label' => 'Pengaturan', 'show' => Route::has('settings.edit') && Auth::user()->hasPermission('devices.manage'),
+            'icon' => 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z'],
+        ['route' => 'admin.users.index', 'match' => 'admin.users.*', 'label' => 'Pengguna', 'show' => Auth::user()->hasPermission('users.manage'),
+            'icon' => 'M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM22 21v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8'],
+    ];
+@endphp
+
+{{-- Mobile backdrop --}}
+<div x-show="open" x-cloak @click="open = false" class="fixed inset-0 z-30 bg-black/40 lg:hidden"></div>
+
+<aside :class="open ? 'translate-x-0' : '-translate-x-full'" class="fixed inset-y-0 left-0 z-40 flex w-56 -translate-x-full flex-col bg-zinc-900 transition-transform lg:static lg:translate-x-0">
+    <a href="{{ route('dashboard') }}" class="flex h-12 items-center gap-2 border-b border-zinc-800 px-4">
+        <span class="flex h-6 w-6 items-center justify-center rounded-sm bg-teal-600 font-mono text-xs font-semibold text-white">AZ</span>
+        <span class="text-sm font-semibold tracking-wide text-white">RS Azra <span class="font-normal text-zinc-400">IoT</span></span>
+    </a>
+    <nav class="flex-1 space-y-0.5 p-2">
+        @foreach ($links as $link)
+            @continue(! $link['show'])
+            <a href="{{ route($link['route']) }}" class="side-link {{ request()->routeIs($link['match']) ? 'side-link-active' : '' }}">
+                <svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $link['icon'] }}"/></svg>
+                {{ $link['label'] }}
+            </a>
+        @endforeach
+    </nav>
+    <div class="border-t border-zinc-800 px-4 py-3 font-mono text-[10px] uppercase tracking-wider text-zinc-500">Ruang server · Sistem internal</div>
+</aside>

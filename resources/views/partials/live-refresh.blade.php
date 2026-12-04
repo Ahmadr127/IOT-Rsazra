@@ -1,0 +1,96 @@
+{{-- Live page updates. A WebSocket message from Reverb ("device.updated" on the
+     private "devices" channel) triggers an immediate re-fetch of this page, and
+     the listed elements are swapped in place. A slow poll covers the cases no
+     message announces (a device going OFFLINE) and works when Reverb is down.
+     Usage: @include('partials.live-refresh', ['ids' => [...]])
+     Pages can listen for "live-refresh:swapped" to re-initialise widgets. --}}
+<script src="https://cdn.jsdelivr.net/npm/pusher-js@8.4.0/dist/web/pusher.min.js"></script>
+<script>
+    (() => {
+        const ids = @json($ids);
+        const fallbackMs = {{ (int) ($fallbackMs ?? 15000) }};
+        let busy = false;
+        let again = false;
+
+        async function refresh() {
+            if (document.hidden) return;
+            if (busy) { again = true; return; }
+            busy = true;
+            try {
+                const response = await fetch(window.location.href, {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'text/html' },
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                });
+                // A redirect here usually means the session expired; leave the page as is.
+                if (!response.ok || response.redirected) return;
+                const next = new DOMParser().parseFromString(await response.text(), 'text/html');
+                document.dispatchEvent(new CustomEvent('live-refresh:before-swap'));
+                for (const id of ids) {
+                    const current = document.getElementById(id);
+                    const incoming = next.getElementById(id);
+                    if (current && incoming) current.replaceWith(document.importNode(incoming, true));
+                }
+                document.dispatchEvent(new CustomEvent('live-refresh:swapped'));
+            } catch (error) {
+                // Server briefly unreachable; the next message or poll retries.
+            } finally {
+                busy = false;
+                if (again) { again = false; refresh(); }
+            }
+        }
+
+        function format(value, style) {
+            if (value === null || value === undefined) return '—';
+            if (style === '1') return value.toFixed(1);
+            if (style === '2') return value.toFixed(2);
+            if (style === 'signed1') return (value >= 0 ? '+' : '') + value.toFixed(1);
+            if (style === '2c') return value.toFixed(2) + ' °C';
+            return String(value);
+        }
+
+        // Fills a live reading into the page without a request to the server.
+        // Returns false when the page needs a full refresh instead (a state or
+        // online change, which also changes colours).
+        function applyReading({ identifier, live }) {
+            const fields = document.querySelectorAll(`[data-live="${CSS.escape(identifier)}"]`);
+            if (fields.length === 0) return false;
+            for (const el of fields) {
+                const field = el.dataset.field;
+                if (field === 'online' && el.textContent.trim().toUpperCase() !== 'ONLINE') return false;
+                if (field === 'state' && el.textContent.trim() !== live.state) return false;
+            }
+            for (const el of fields) {
+                const field = el.dataset.field;
+                if (field in live && field !== 'state') el.textContent = format(live[field], el.dataset.format);
+            }
+            document.dispatchEvent(new CustomEvent('live-refresh:reading', { detail: { identifier, live } }));
+            return true;
+        }
+
+        setInterval(refresh, fallbackMs);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+        if (window.Pusher) {
+            const pusher = new Pusher(@json(config('broadcasting.connections.reverb.key')), {
+                cluster: 'mt1',
+                wsHost: window.location.hostname,
+                wsPort: {{ (int) config('broadcasting.connections.reverb.options.port', 8080) }},
+                forceTLS: false,
+                enabledTransports: ['ws'],
+                channelAuthorization: {
+                    endpoint: '/broadcasting/auth',
+                    transport: 'ajax',
+                    headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '' },
+                },
+            });
+            pusher.subscribe('private-devices').bind('device.updated', (message) => {
+                if (message.kind === 'reading' && message.live && applyReading(message)) return;
+                refresh();
+            });
+            pusher.connection.bind('state_change', ({ current }) => {
+                document.documentElement.dataset.live = current === 'connected' ? 'websocket' : 'polling';
+            });
+        }
+    })();
+</script>

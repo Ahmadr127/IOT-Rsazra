@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="id">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="csrf-token" content="{{ csrf_token() }}">
+
+        <title>{{ config('app.name', 'Manajemen Perangkat IoT') }}</title>
+
+        <link rel="preconnect" href="https://fonts.bunny.net">
+        <link href="https://fonts.bunny.net/css?family=ibm-plex-sans:400,500,600|ibm-plex-mono:400,500,600&display=swap" rel="stylesheet" />
+
+        @vite(['resources/css/app.css', 'resources/js/app.js'])
+    </head>
+    <body class="font-sans antialiased">
+        <div x-data="{ open: false }" class="flex min-h-screen">
+            @include('layouts.navigation')
+
+            <div class="flex min-w-0 flex-1 flex-col">
+                <header class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4">
+                    <div class="flex min-w-0 items-center gap-3">
+                        <button type="button" @click="open = true" class="text-zinc-500 hover:text-zinc-900 lg:hidden" aria-label="Buka menu">
+                            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                        </button>
+                        <div class="min-w-0 truncate">{{ $header ?? '' }}</div>
+                    </div>
+                    <div class="flex items-center gap-4">
+                        <span class="hidden font-mono text-xs tabular-nums text-zinc-500 sm:inline" data-clock data-tz="{{ app(\App\Services\Settings::class)->get('display_timezone') }}" title="Waktu lokal">{{ now()->inDisplayTz()->format('d/m/Y H:i:s T') }}</span>
+                        <x-dropdown align="right" width="48">
+                            <x-slot name="trigger">
+                                <button class="inline-flex items-center gap-2 text-sm text-zinc-700 hover:text-zinc-900">
+                                    <span class="flex h-6 w-6 items-center justify-center rounded bg-zinc-200 text-[11px] font-semibold text-zinc-700">{{ mb_strtoupper(mb_substr(Auth::user()->name, 0, 1)) }}</span>
+                                    <span class="hidden sm:inline">{{ Auth::user()->name }}</span>
+                                    <span class="tag hidden sm:inline-flex">{{ Auth::user()->role }}</span>
+                                </button>
+                            </x-slot>
+                            <x-slot name="content">
+                                <x-dropdown-link :href="route('profile.edit')">Profil saya</x-dropdown-link>
+                                <form method="POST" action="{{ route('logout') }}">@csrf<x-dropdown-link :href="route('logout')" onclick="event.preventDefault(); this.closest('form').submit();">Keluar</x-dropdown-link></form>
+                            </x-slot>
+                        </x-dropdown>
+                    </div>
+                </header>
+
+                <main class="flex-1 p-4 lg:p-5">
+                    {{ $slot }}
+                </main>
+            </div>
+        </div>
+        <script>
+            // Header clock in the display timezone.
+            (() => {
+                const el = document.querySelector('[data-clock]');
+                if (!el) return;
+                const fmt = new Intl.DateTimeFormat('id-ID', { timeZone: el.dataset.tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' });
+                const tick = () => { el.textContent = fmt.format(new Date()).replace(/\./g, ':').replace(',', ''); };
+                tick();
+                setInterval(tick, 1000);
+            })();
+        </script>
+    </body>
+</html>
