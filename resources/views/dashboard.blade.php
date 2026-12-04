@@ -35,7 +35,7 @@
                                 @php $c = $conditions[$d->id]; $online = $d->isOnline(); @endphp
                                 <tr class="{{ $online ? '' : 'text-zinc-400' }}">
                                     <td><a href="{{ route('devices.show', $d) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-azra-500">{{ $d->identifier }}</a><p class="text-xs text-zinc-500">{{ $d->name }}</p></td>
-                                    <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[10px] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
+                                    <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
                                     <td><x-device.connection-badge :device="$d" live /></td>
                                     <td>@if ($c)<x-device.state-badge :state="$c['state']" :identifier="$d->identifier" />@else<span class="text-xs text-zinc-400">—</span>@endif</td>
                                     <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_in" data-format="1">{{ $fmt($c['temperature_in'] ?? null) }}</span></td>
@@ -56,7 +56,7 @@
                 <script type="application/json" id="chart-data">@json($chart + ['device' => $chartDevice?->identifier, 'maxPoints' => 600, 'limit' => $inletLimit])</script>
                 <div class="panel-head">
                     <h2 class="panel-title">Tren suhu{{ $chartDevice ? ' · '.$chartDevice->identifier : '' }}</h2>
-                    <span class="font-mono text-[11px] text-zinc-500">{{ $chartMinutes }} menit @if ($inletLimit !== null)· batas inlet {{ number_format($inletLimit, 1) }} °C @endif</span>
+                    <span class="font-mono text-[0.6875rem] text-zinc-500">{{ $chartMinutes }} menit @if ($inletLimit !== null)· batas inlet {{ number_format($inletLimit, 1) }} °C @endif</span>
                 </div>
                 <div class="panel-body">
                     @if (count($chart['labels']) === 0)
@@ -69,7 +69,7 @@
 
             {{-- Event log --}}
             <section id="ops-events" class="panel">
-                <div class="panel-head"><h2 class="panel-title">Event terbaru</h2><span class="font-mono text-[11px] text-zinc-500">{{ $tz }}</span></div>
+                <div class="panel-head"><h2 class="panel-title">Event terbaru</h2><span class="font-mono text-[0.6875rem] text-zinc-500">{{ $tz }}</span></div>
                 @if ($recentEvents->isEmpty())
                     <p class="panel-body text-sm text-zinc-500">Belum ada event.</p>
                 @else
@@ -77,10 +77,10 @@
                         @foreach ($recentEvents as $e)
                             @php $at = $e->received_at->inDisplayTz(); @endphp
                             <li class="flex items-start gap-3 px-4 py-2">
-                                <span class="w-16 shrink-0 font-mono text-xs tabular-nums text-zinc-500">{{ $at->format('H:i:s') }}@unless ($at->isToday())<span class="block text-[10px] text-zinc-400">{{ $at->format('d/m') }}</span>@endunless</span>
+                                <span class="w-16 shrink-0 font-mono text-xs tabular-nums text-zinc-500">{{ $at->format('H:i:s') }}@unless ($at->isToday())<span class="block text-[0.625rem] text-zinc-400">{{ $at->format('d/m') }}</span>@endunless</span>
                                 <span class="min-w-0 flex-1">
                                     <x-device.state-badge :state="$e->event_type" />
-                                    <span class="ml-1 font-mono text-[11px] text-zinc-500">{{ $e->device?->identifier }}</span>
+                                    <span class="ml-1 font-mono text-[0.6875rem] text-zinc-500">{{ $e->device?->identifier }}</span>
                                     @if ($e->details)<span class="block truncate text-xs text-zinc-600">{{ $e->details }}</span>@endif
                                 </span>
                             </li>

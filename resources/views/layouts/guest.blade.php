@@ -12,11 +12,11 @@
     <main class="flex min-h-screen items-center justify-center bg-azra-50 px-4 py-10">
         <div class="w-full max-w-sm">
             <div class="mb-6 flex flex-col items-center gap-2">
-                <img src="{{ asset('images/logo-azra.png') }}" alt="RS Azra" class="h-12 w-auto">
-                <span class="font-mono text-[10px] font-semibold uppercase tracking-[.16em] text-azra-700">Manajemen IoT</span>
+                <img src="{{ asset('images/logo-azra.png') }}" alt="RS Azra" class="h-20 w-auto">
+                <span class="font-mono text-[0.625rem] font-semibold uppercase tracking-[.16em] text-azra-700">Manajemen IoT</span>
             </div>
             <div class="rounded-md border border-zinc-200 border-t-azra-green bg-white p-6 [border-top-width:3px]">{{ $slot }}</div>
-            <p class="mt-4 text-center font-mono text-[10px] uppercase tracking-wider text-zinc-500">Sistem internal · pemantauan perangkat</p>
+            <p class="mt-4 text-center font-mono text-[0.625rem] uppercase tracking-wider text-zinc-500">Sistem internal · pemantauan perangkat</p>
         </div>
     </main>
 </body>

@@ -15,9 +15,9 @@
 <div x-show="open" x-cloak @click="open = false" class="fixed inset-0 z-30 bg-black/40 lg:hidden"></div>
 
 <aside :class="open ? 'translate-x-0' : '-translate-x-full'" class="fixed inset-y-0 left-0 z-40 flex w-56 -translate-x-full flex-col border-r border-zinc-200 bg-white transition-transform lg:static lg:translate-x-0">
-    <a href="{{ route('dashboard') }}" class="flex h-16 flex-col justify-center border-b border-zinc-200 px-4">
-        <img src="{{ asset('images/logo-azra.png') }}" alt="RS Azra" class="h-7 w-fit">
-        <span class="mt-1 block font-mono text-[10px] font-semibold uppercase tracking-[.16em] text-azra-500">Manajemen IoT</span>
+    <a href="{{ route('dashboard') }}" class="flex h-20 flex-col justify-center border-b border-zinc-200 px-4">
+        <img src="{{ asset('images/logo-azra.png') }}" alt="RS Azra" class="h-12 w-fit">
+        <span class="mt-1 block font-mono text-[0.625rem] font-semibold uppercase tracking-[.16em] text-azra-500">Manajemen IoT</span>
     </a>
     <nav class="flex-1 space-y-0.5 p-2">
         @foreach ($links as $link)
@@ -28,5 +28,5 @@
             </a>
         @endforeach
     </nav>
-    <div class="border-t border-zinc-200 px-4 py-3 font-mono text-[10px] uppercase tracking-wider text-zinc-500">Ruang server · Sistem internal</div>
+    <div class="border-t border-zinc-200 px-4 py-3 font-mono text-[0.625rem] uppercase tracking-wider text-zinc-500">Ruang server · Sistem internal</div>
 </aside>

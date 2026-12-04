@@ -19,7 +19,7 @@
             @include('layouts.navigation')
 
             <div class="flex min-w-0 flex-1 flex-col">
-                <header class="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4">
+                <header class="flex h-20 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4">
                     <div class="flex min-w-0 items-center gap-3">
                         <button type="button" @click="open = true" class="text-zinc-500 hover:text-zinc-900 lg:hidden" aria-label="Buka menu">
                             <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
@@ -31,7 +31,7 @@
                         <x-dropdown align="right" width="48">
                             <x-slot name="trigger">
                                 <button class="inline-flex items-center gap-2 text-sm text-zinc-700 hover:text-zinc-900">
-                                    <span class="flex h-6 w-6 items-center justify-center rounded bg-zinc-200 text-[11px] font-semibold text-zinc-700">{{ mb_strtoupper(mb_substr(Auth::user()->name, 0, 1)) }}</span>
+                                    <span class="flex h-6 w-6 items-center justify-center rounded bg-zinc-200 text-[0.6875rem] font-semibold text-zinc-700">{{ mb_strtoupper(mb_substr(Auth::user()->name, 0, 1)) }}</span>
                                     <span class="hidden sm:inline">{{ Auth::user()->name }}</span>
                                     <span class="tag hidden sm:inline-flex">{{ Auth::user()->role }}</span>
                                 </button>

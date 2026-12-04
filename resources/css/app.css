@@ -9,6 +9,8 @@
 @layer base {
     body { @apply bg-zinc-100 text-zinc-800; font-feature-settings: "tnum" 1; }
     h1, h2, h3, h4 { @apply text-zinc-900; }
+    /* Base text one step up (16px to 18px); rem-based sizes and spacing scale with it. */
+    html { font-size: 112.5%; }
     [x-cloak] { display: none !important; }
 }
 
@@ -42,22 +44,22 @@
 
     /* Tables */
     .table-ops { @apply min-w-full text-sm; }
-    .table-ops thead th { @apply border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-zinc-500; }
+    .table-ops thead th { @apply border-b border-zinc-200 bg-zinc-50 whitespace-nowrap px-4 py-2 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-zinc-500; }
     .table-ops tbody td { @apply border-b border-zinc-100 px-4 py-2 align-middle; }
     .table-ops tbody tr:hover { @apply bg-zinc-50; }
 
     /* Status: a dot plus an uppercase word, never colour alone */
-    .status { @apply inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[11px] font-semibold uppercase tracking-wide; }
+    .status { @apply inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[0.6875rem] font-semibold uppercase tracking-wide; }
     .status::before { content: ""; @apply h-2 w-2 rounded-full bg-current; }
     .status-normal, .status-online { @apply text-emerald-700; }
     .status-alarm { @apply text-red-600; }
     .status-sensor_fault { @apply text-amber-600; }
     .status-offline, .status-unknown, .status-disabled { @apply text-zinc-400; }
 
-    .tag { @apply inline-flex items-center rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600; }
+    .tag { @apply inline-flex items-center rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-600; }
 
     /* Numbers */
-    .metric-label { @apply text-[11px] font-semibold uppercase tracking-wider text-zinc-500; }
+    .metric-label { @apply text-[0.6875rem] font-semibold uppercase tracking-wider text-zinc-500; }
     .metric-value { @apply font-mono text-2xl font-semibold tabular-nums text-zinc-900; }
     .metric-unit { @apply ml-0.5 text-xs font-normal text-zinc-500; }
 
