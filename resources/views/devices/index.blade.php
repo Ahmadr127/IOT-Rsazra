@@ -26,13 +26,12 @@
                     </thead>
                     <tbody>
                         @forelse ($devices as $device)
-                            @php $online = $device->isOnline(); @endphp
                             <tr>
                                 <td><a href="{{ route('devices.show', $device) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-azra-500">{{ $device->identifier }}</a></td>
                                 <td>{{ $device->name }}@if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
                                 <td><span class="tag">{{ $device->device_type }}</span></td>
                                 <td class="text-zinc-600">{{ $device->location ?: '—' }}</td>
-                                <td><span class="status {{ ! $device->is_enabled ? 'status-disabled' : ($online ? 'status-online' : 'status-offline') }}">{{ ! $device->is_enabled ? 'NONAKTIF' : ($online ? 'ONLINE' : 'OFFLINE') }}</span></td>
+                                <td><x-device.connection-badge :device="$device" /></td>
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</td>
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->created_at?->inDisplayTz()->format('d/m/Y') ?? '—' }}</td>
                                 @if ($canManage)

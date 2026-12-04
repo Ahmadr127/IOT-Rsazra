@@ -10,7 +10,6 @@
     @php
         $temp = fn (?float $t) => $t === null ? '—' : number_format($t, 2);
         $tz = now()->inDisplayTz()->format('T');
-        $online = $device->isOnline();
         $canManage = Auth::user()->hasPermission('devices.manage');
     @endphp
 
@@ -34,8 +33,8 @@
 
         {{-- Live status strip --}}
         <section id="device-monitoring" class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-3 lg:grid-cols-6">
-            <div class="bg-white px-4 py-3"><p class="metric-label">Koneksi</p><p class="mt-1.5"><span class="status {{ ! $device->is_enabled ? 'status-disabled' : ($online ? 'status-online' : 'status-offline') }}" data-live="{{ $device->identifier }}" data-field="online">{{ ! $device->is_enabled ? 'NONAKTIF' : ($online ? 'ONLINE' : 'OFFLINE') }}</span></p></div>
-            <div class="bg-white px-4 py-3"><p class="metric-label">Kondisi</p><p class="mt-1.5">@if ($current)<span class="status status-{{ strtolower($current['state']) }}" data-live="{{ $device->identifier }}" data-field="state">{{ $current['state'] }}</span>@else<span class="text-sm text-zinc-400">—</span>@endif</p></div>
+            <div class="bg-white px-4 py-3"><p class="metric-label">Koneksi</p><p class="mt-1.5"><x-device.connection-badge :device="$device" live /></p></div>
+            <div class="bg-white px-4 py-3"><p class="metric-label">Kondisi</p><p class="mt-1.5">@if ($current)<x-device.state-badge :state="$current['state']" :identifier="$device->identifier" />@else<span class="text-sm text-zinc-400">—</span>@endif</p></div>
             <div class="bg-white px-4 py-3"><p class="metric-label">Inlet</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="temperature_in" data-format="2">{{ $temp($current['temperature_in'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
             <div class="bg-white px-4 py-3"><p class="metric-label">Outlet</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="temperature_out" data-format="2">{{ $temp($current['temperature_out'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
             <div class="bg-white px-4 py-3"><p class="metric-label">ΔT</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="delta" data-format="2">{{ $temp($current['delta'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
@@ -75,7 +74,7 @@
                                     <tr>
                                         <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $event->received_at->inDisplayTz()->format('d/m H:i:s') }}</td>
                                         <td class="font-mono text-xs">{{ $event->event_type }}</td>
-                                        <td><span class="status status-{{ strtolower($event->state) }}">{{ $event->state }}</span></td>
+                                        <td><x-device.state-badge :state="$event->state" /></td>
                                         <td class="text-right font-mono tabular-nums">{{ $temp($event->temperature_in) }}</td>
                                         <td class="text-right font-mono tabular-nums">{{ $temp($event->temperature_out) }}</td>
                                         <td class="text-right font-mono tabular-nums">{{ $temp($event->delta) }}</td>
