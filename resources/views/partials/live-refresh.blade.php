@@ -1,14 +1,26 @@
 {{-- Live page updates. A WebSocket message from Reverb ("device.updated" on the
-     private "devices" channel) triggers an immediate re-fetch of this page, and
-     the listed elements are swapped in place. A slow poll covers the cases no
-     message announces (a device going OFFLINE) and works when Reverb is down.
+     private "devices" channel) either fills a new reading into the page or
+     triggers a re-fetch of this page, and the listed elements are swapped in
+     place. Messages about devices not shown on the page are ignored.
+     While the WebSocket is down the page polls every 15 s. While it is up, the
+     page only re-fetches when a device shown as ONLINE has been silent longer
+     than the silence window, so a device timing out to OFFLINE still shows.
      Usage: @include('partials.live-refresh', ['ids' => [...]])
+     Options: 'only' => [identifiers] limits messages to those devices (default:
+     any device on the page plus events from others, which change summaries).
      Pages can listen for "live-refresh:swapped" to re-initialise widgets. --}}
 <script src="https://cdn.jsdelivr.net/npm/pusher-js@8.4.0/dist/web/pusher.min.js"></script>
 <script>
     (() => {
         const ids = @json($ids);
+        const only = @json($only ?? null);
         const fallbackMs = {{ (int) ($fallbackMs ?? 15000) }};
+        const silenceMs = {{ (int) ($silenceMs ?? 60000) }};
+        let connected = false;
+        let everConnected = false;
+        // Values on a freshly loaded page count as just heard.
+        const lastHeard = new Map();
+        document.querySelectorAll('[data-live]').forEach((el) => lastHeard.set(el.dataset.live, Date.now()));
         let busy = false;
         let again = false;
 
@@ -18,7 +30,7 @@
             busy = true;
             try {
                 const response = await fetch(window.location.href, {
-                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'text/html' },
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Live-Refresh': '1', 'Accept': 'text/html' },
                     credentials: 'same-origin',
                     cache: 'no-store',
                 });
@@ -68,7 +80,24 @@
             return true;
         }
 
-        setInterval(refresh, fallbackMs);
+        function onPage(identifier) {
+            return document.querySelector(`[data-live="${CSS.escape(identifier)}"]`) !== null;
+        }
+
+        // True when a device shown as ONLINE has sent nothing for silenceMs.
+        function someoneSilent() {
+            const now = Date.now();
+            for (const el of document.querySelectorAll('[data-live][data-field="online"]')) {
+                if (el.textContent.trim().toUpperCase() !== 'ONLINE') continue;
+                const heard = lastHeard.get(el.dataset.live) ?? 0;
+                if (now - heard > silenceMs) return true;
+            }
+            return false;
+        }
+
+        setInterval(() => {
+            if (!connected || someoneSilent()) refresh();
+        }, fallbackMs);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
         if (window.Pusher) {
@@ -85,11 +114,29 @@
                 },
             });
             pusher.subscribe('private-devices').bind('device.updated', (message) => {
-                if (message.kind === 'reading' && message.live && applyReading(message)) return;
+                const identifier = message.identifier;
+                if (only && !only.includes(identifier)) return;
+                lastHeard.set(identifier, Date.now());
+                if (message.kind === 'reading') {
+                    // A reading only matters to the page if that device is on it.
+                    if (!onPage(identifier)) return;
+                    if (message.live && applyReading(message)) return;
+                } else if (!onPage(identifier) && only) {
+                    return;
+                }
                 refresh();
             });
             pusher.connection.bind('state_change', ({ current }) => {
-                document.documentElement.dataset.live = current === 'connected' ? 'websocket' : 'polling';
+                const wasConnected = connected;
+                connected = current === 'connected';
+                document.documentElement.dataset.live = connected ? 'websocket' : 'polling';
+                // After a reconnect, messages sent while down were missed: catch up once.
+                if (connected && !wasConnected) {
+                    const now = Date.now();
+                    document.querySelectorAll('[data-live]').forEach((el) => lastHeard.set(el.dataset.live, now));
+                    if (everConnected) refresh();
+                    everConnected = true;
+                }
             });
         }
     })();

@@ -54,7 +54,9 @@ class DeviceController extends Controller
         $current = $device->currentCondition();
         $recentEvents = $device->events()->where('event_type', '!=', 'HEARTBEAT')->latest('received_at')->limit(20)->get();
 
-        $history = $this->history($device);
+        // Background live refreshes only swap the status and event panels,
+        // so skip building the long-term history for them.
+        $history = $request->hasHeader('X-Live-Refresh') ? [] : $this->history($device);
 
         return view('devices.show', compact('device', 'issuedToken', 'current', 'recentEvents', 'history'));
     }

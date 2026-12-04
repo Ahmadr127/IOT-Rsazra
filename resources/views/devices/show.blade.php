@@ -188,5 +188,5 @@
             window.showHistory('24h');
         })();
     </script>
-    @include('partials.live-refresh', ['ids' => ['device-monitoring', 'device-events']])
+    @include('partials.live-refresh', ['ids' => ['device-monitoring', 'device-events'], 'only' => [$device->identifier]])
 </x-app-layout>
