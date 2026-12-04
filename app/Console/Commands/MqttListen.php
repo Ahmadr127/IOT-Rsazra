@@ -17,7 +17,7 @@ class MqttListen extends Command
 {
     protected $signature = 'mqtt:listen';
 
-    protected $description = 'Receive device readings, events and online/offline status from the MQTT broker';
+    protected $description = 'Receive device readings and online/offline status from the MQTT broker';
 
     private const SUMMARY_EVERY_SECONDS = 600;
 

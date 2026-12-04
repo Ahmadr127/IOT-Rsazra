@@ -130,8 +130,8 @@ class DeviceRegistryTest extends TestCase
 
     public function test_device_status_is_offline_when_disabled_or_last_seen_is_stale(): void
     {
-        config(['devices.online_timeout_seconds' => 120]);
         $device = $this->makeDevice('AC-SERVER-03', hash('sha256', bin2hex(random_bytes(32))));
+        $device->rule_online_timeout_seconds = 120;
         $device->forceFill(['last_seen_at' => now()]);
 
         $this->assertTrue($device->isOnline());

@@ -1,6 +1,6 @@
-﻿# IoT Device Management
+# IoT Device Management
 
-A separate Laravel application for managing IoT devices. The current foundation provides username/password authentication, basic role-based access control, and a placeholder dashboard. Device registration, telemetry ingestion, device APIs, and command handling are planned for later stages.
+A Laravel application for registering and monitoring the RS Azra IoT temperature devices. Devices publish raw temperatures over MQTT (Mosquitto); the website decides NORMAL / ALARM / SENSOR_FAULT with each device's own rules, keeps history, and updates open pages live through Laravel Reverb.
 
 ## Requirements
 
@@ -11,7 +11,7 @@ A separate Laravel application for managing IoT devices. The current foundation 
 
 ## Local setup
 
-1. Create the PostgreSQL database configured in `.env` (default: `iot_device_management`).
+1. Create the PostgreSQL database configured in `.env` (default: `iot_management`), and a separate `iot_management_test` database for the test suite.
 2. Set the PostgreSQL username and password in `.env`.
 3. Install PHP and frontend dependencies:
 
@@ -28,11 +28,17 @@ A separate Laravel application for managing IoT devices. The current foundation 
    php artisan migrate
    ```
 
-5. Start the local server:
+5. Start the three processes (each in its own terminal):
 
    ```sh
-   php artisan serve
+   php artisan serve --host=0.0.0.0 --port=8000
+   php artisan reverb:start
+   php artisan mqtt:listen
    ```
+
+   Restart `mqtt:listen` after code changes; it is long-running.
+
+Tests always run against `iot_management_test` (set in `phpunit.xml`) and refuse to run against any database whose name does not end in `_test`, because they reset the database.
 
 All application pages require login. Guests are redirected to the login page. On an empty users table, the first account registered at `/register` becomes Admin; registration closes afterward. This initial account requires only a username and password. Passwords must be non-empty and have no minimum length.
 
@@ -50,12 +56,12 @@ php artisan iot:bootstrap-admin admin
 
 Admins can create additional accounts with only a username and password, choose their role, and update existing roles from the **Pengguna** page. Roles are `admin`, `operator`, and `viewer`; the last Admin cannot be demoted.
 
-The device registry supports device identity and metadata management. It does not communicate with `AC-SERVER-01`, receive telemetry, or report connectivity yet. Apply pending migrations with `php artisan migrate` before opening the device registry.
+Registering a device creates its MQTT broker account (username = device identifier, password = the token shown once). The identifier cannot be changed afterwards.
 
 ## Application areas
 
-- `app/Domain/Devices` — future device registration and management domain
-- `app/Domain/Telemetry` — future telemetry and event domain
-- `app/Domain/Commands` — future reusable command domain
-- `app/Http/Controllers/Api` — future device API endpoints, grouped by area
+- `app/Console/Commands/MqttListen.php` — receives device readings and online/offline status
+- `app/Services/DeviceIngest.php` — stores readings and decides each device's condition
+- `app/Services/ReadingSummaries.php` — hourly summaries and retention
+- `app/Services/Mqtt/BrokerAccounts.php` — device accounts on the broker
 - `resources/views` — Blade web interface

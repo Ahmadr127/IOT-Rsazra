@@ -62,11 +62,6 @@ class Device extends Model
         return $this->hasMany(DeviceReading::class);
     }
 
-    public function latestReading(): HasOne
-    {
-        return $this->hasOne(DeviceReading::class)->latestOfMany('recorded_at');
-    }
-
     /**
      * The most recent condition, from whichever arrived last: the live
      * reading or an event. Null when the device has sent neither.
