@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <h1 class="page-title">Pengaturan</h1>
+        <h1 class="page-title">Pengaturan sistem</h1>
     </x-slot>
 
     @php
@@ -15,17 +15,10 @@
         @method('PUT')
 
         @if (session('status') === 'settings-saved')
-            <div class="notice-ok">Pengaturan tersimpan dan langsung dipakai untuk pembacaan berikutnya.</div>
+            <div class="notice-ok">Pengaturan sistem tersimpan.</div>
         @endif
-        <section class="panel">
-            <div class="panel-head"><h2 class="panel-title">Deteksi kondisi AC · nilai bawaan</h2><span class="text-xs text-zinc-500">Dipakai semua perangkat, kecuali yang punya aturan sendiri di halaman perangkatnya</span></div>
-            <div class="panel-body grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {!! $field('temp_high', 'Batas suhu inlet', '°C', 'ALARM bila suhu inlet di atas nilai ini.', 'number', '0.1') !!}
-                {!! $field('delta_min', 'ΔT minimum', '°C', 'ALARM bila inlet − outlet di bawah nilai ini (AC tidak mendinginkan).', 'number', '0.1') !!}
-                {!! $field('confirm_seconds', 'Konfirmasi ALARM', 'detik', 'Kondisi abnormal harus bertahan selama ini sebelum ALARM.') !!}
-                {!! $field('clear_seconds', 'Konfirmasi NORMAL', 'detik', 'Kondisi normal harus bertahan selama ini sebelum kembali NORMAL.') !!}
-            </div>
-        </section>
+
+        <p class="text-sm text-zinc-600">Aturan deteksi (batas suhu, ΔT, waktu konfirmasi, batas offline) diatur per perangkat di halaman <a href="{{ route('devices.index') }}" class="text-teal-700 hover:underline">Perangkat</a>.</p>
 
         <section class="panel">
             <div class="panel-head"><h2 class="panel-title">Koneksi perangkat</h2></div>
@@ -37,7 +30,6 @@
                     @error('broker_host')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                 </div>
                 {!! $field('broker_port', 'Port broker', '', 'Biasanya 1883.') !!}
-                {!! $field('online_timeout_seconds', 'Batas offline', 'detik', 'Bawaan: perangkat dianggap offline bila tidak mengirim data selama ini.') !!}
             </div>
         </section>
 

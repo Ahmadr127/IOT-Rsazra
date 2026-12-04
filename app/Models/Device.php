@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Services\Settings;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -17,6 +16,11 @@ class Device extends Model
         'description',
         'is_enabled',
         'api_token_hash',
+        'rule_temp_high',
+        'rule_delta_min',
+        'rule_confirm_seconds',
+        'rule_clear_seconds',
+        'rule_online_timeout_seconds',
     ];
 
     protected $hidden = [
@@ -88,31 +92,32 @@ class Device extends Model
             : null;
     }
 
-    /** Rule keys a device may override; each maps to a rule_* column. */
+    /** Detection rule keys; each is stored in a rule_* column of the device. */
     public const RULE_KEYS = ['temp_high', 'delta_min', 'confirm_seconds', 'clear_seconds', 'online_timeout_seconds'];
 
+    /** Values a new device starts with in the registration form. */
+    public const STARTING_RULES = [
+        'temp_high' => 30.0,
+        'delta_min' => 3.0,
+        'confirm_seconds' => 5,
+        'clear_seconds' => 5,
+        'online_timeout_seconds' => 120,
+    ];
+
     /**
-     * The detection rules for this device: its own value where set,
-     * otherwise the default from the Settings page.
+     * This device's own detection rules.
      *
      * @return array{temp_high: float, delta_min: float, confirm_seconds: int, clear_seconds: int, online_timeout_seconds: int}
      */
     public function rules(): array
     {
-        $defaults = app(Settings::class)->all();
         $rules = [];
         foreach (self::RULE_KEYS as $key) {
-            $value = $this->getAttribute("rule_{$key}") ?? $defaults[$key];
+            $value = $this->getAttribute("rule_{$key}") ?? self::STARTING_RULES[$key];
             $rules[$key] = in_array($key, ['temp_high', 'delta_min'], true) ? (float) $value : (int) $value;
         }
 
         return $rules;
-    }
-
-    /** @return list<string> rule keys this device sets itself */
-    public function customRuleKeys(): array
-    {
-        return array_values(array_filter(self::RULE_KEYS, fn ($key) => $this->getAttribute("rule_{$key}") !== null));
     }
 
     public function isOnline(): bool

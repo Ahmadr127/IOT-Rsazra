@@ -126,25 +126,6 @@ class DeviceController extends Controller
             ->with('mqttWarning', $this->syncBroker(fn ($broker) => $broker->setEnabled($device)));
     }
 
-    // Empty field = use the default from the Settings page.
-    public function updateRules(Request $request, Device $device): RedirectResponse
-    {
-        $data = $request->validate([
-            'temp_high' => ['nullable', 'numeric', 'between:0,80'],
-            'delta_min' => ['nullable', 'numeric', 'between:0,30'],
-            'confirm_seconds' => ['nullable', 'integer', 'between:1,3600'],
-            'clear_seconds' => ['nullable', 'integer', 'between:1,3600'],
-            'online_timeout_seconds' => ['nullable', 'integer', 'between:30,3600'],
-        ]);
-
-        foreach (Device::RULE_KEYS as $key) {
-            $device->setAttribute("rule_{$key}", $data[$key] ?? null);
-        }
-        $device->save();
-
-        return redirect()->route('devices.show', $device)->with('status', 'device-rules-updated');
-    }
-
     public function regenerateCredential(Device $device): RedirectResponse
     {
         $token = $this->newToken();
@@ -187,16 +168,29 @@ class DeviceController extends Controller
         return $token;
     }
 
-    /** @return array{identifier: string, name: string, device_type: string, location: ?string, description: ?string, is_enabled?: bool} */
+    /** @return array<string, mixed> device attributes, including its rule_* columns */
     private function validatedData(Request $request, ?Device $device = null): array
     {
-        return $request->validate([
+        $data = $request->validate([
             'identifier' => ['required', 'string', 'max:100', 'alpha_dash', Rule::unique('devices', 'identifier')->ignore($device?->id)],
             'name' => ['required', 'string', 'max:150'],
             'device_type' => ['required', 'string', 'max:100', 'alpha_dash'],
             'location' => ['nullable', 'string', 'max:150'],
             'description' => ['nullable', 'string', 'max:2000'],
             'is_enabled' => ['nullable', 'boolean'],
+            // Detection rules: every device has its own.
+            'temp_high' => ['required', 'numeric', 'between:0,80'],
+            'delta_min' => ['required', 'numeric', 'between:0,30'],
+            'confirm_seconds' => ['required', 'integer', 'between:1,3600'],
+            'clear_seconds' => ['required', 'integer', 'between:1,3600'],
+            'online_timeout_seconds' => ['required', 'integer', 'between:30,3600'],
         ]);
+
+        foreach (Device::RULE_KEYS as $key) {
+            $data["rule_{$key}"] = $data[$key];
+            unset($data[$key]);
+        }
+
+        return $data;
     }
 }

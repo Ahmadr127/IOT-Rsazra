@@ -5,8 +5,8 @@ namespace App\Services;
 use App\Models\Setting;
 use Throwable;
 
-// Values people change on the Settings page instead of in code or .env.
-// The detection rules are applied on the server to every device's readings.
+// System-wide values people change on the Settings page instead of in code
+// or .env. Detection rules are per device (see Device::rules()).
 class Settings
 {
     /** @var array<string, mixed>|null */
@@ -20,12 +20,6 @@ class Settings
             'broker_host' => (string) env('MQTT_PUBLIC_HOST', ''),
             'broker_port' => (int) config('mqtt.port', 1883),
             'display_timezone' => (string) config('app.display_timezone', 'Asia/Jakarta'),
-            'online_timeout_seconds' => (int) config('devices.online_timeout_seconds', 120),
-            // Condition rules, evaluated by DeviceIngest.
-            'temp_high' => 30.0,
-            'delta_min' => 3.0,
-            'confirm_seconds' => 5,
-            'clear_seconds' => 5,
         ];
     }
 

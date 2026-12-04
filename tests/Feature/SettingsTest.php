@@ -15,24 +15,18 @@ class SettingsTest extends TestCase
     {
         $operator = User::factory()->create(['role' => User::ROLE_OPERATOR]);
 
-        $this->actingAs($operator)->get(route('settings.edit'))->assertOk()->assertSee('Batas suhu inlet');
+        $this->actingAs($operator)->get(route('settings.edit'))->assertOk()->assertSee('Alamat server');
 
         $this->actingAs($operator)->put(route('settings.update'), [
             'broker_host' => 'server-iot.local',
             'broker_port' => 1883,
             'display_timezone' => 'Asia/Makassar',
-            'online_timeout_seconds' => 90,
-            'temp_high' => 28.5,
-            'delta_min' => 2.5,
-            'confirm_seconds' => 10,
-            'clear_seconds' => 20,
         ])->assertRedirect(route('settings.edit'))->assertSessionHas('status', 'settings-saved');
 
         $settings = app(Settings::class);
         $this->assertSame('server-iot.local', $settings->get('broker_host'));
         $this->assertSame('Asia/Makassar', $settings->get('display_timezone'));
-        $this->assertSame(28.5, $settings->get('temp_high'));
-        $this->assertSame(20, $settings->get('clear_seconds'));
+        $this->assertNull($settings->get('temp_high'));  // detection rules are per device
         $this->assertSame('WITA', now()->inDisplayTz()->format('T'));
     }
 
@@ -44,12 +38,7 @@ class SettingsTest extends TestCase
             'broker_host' => 'bad host!',
             'broker_port' => 70000,
             'display_timezone' => 'Europe/London',
-            'online_timeout_seconds' => 5,
-            'temp_high' => 200,
-            'delta_min' => 3,
-            'confirm_seconds' => 5,
-            'clear_seconds' => 0,
-        ])->assertSessionHasErrors(['broker_host', 'broker_port', 'display_timezone', 'online_timeout_seconds', 'temp_high', 'clear_seconds']);
+        ])->assertSessionHasErrors(['broker_host', 'broker_port', 'display_timezone']);
     }
 
     public function test_viewer_cannot_open_settings(): void

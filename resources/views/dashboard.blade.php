@@ -35,7 +35,7 @@
                                 @php $c = $conditions[$d->id]; $online = $d->isOnline(); @endphp
                                 <tr class="{{ $online ? '' : 'text-zinc-400' }}">
                                     <td><a href="{{ route('devices.show', $d) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-teal-700">{{ $d->identifier }}</a><p class="text-xs text-zinc-500">{{ $d->name }}</p></td>
-                                    <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}@if ($d->customRuleKeys())<span class="block text-[10px] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT {{ number_format($d->rules()['delta_min'], 1) }} °C</span>@endif</td>
+                                    <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[10px] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
                                     <td><span class="status {{ ! $d->is_enabled ? 'status-disabled' : ($online ? 'status-online' : 'status-offline') }}" data-live="{{ $d->identifier }}" data-field="online">{{ ! $d->is_enabled ? 'NONAKTIF' : ($online ? 'ONLINE' : 'OFFLINE') }}</span></td>
                                     <td>@if ($c)<span class="status status-{{ strtolower($c['state']) }}" data-live="{{ $d->identifier }}" data-field="state">{{ $c['state'] }}</span>@else<span class="text-xs text-zinc-400">—</span>@endif</td>
                                     <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_in" data-format="1">{{ $fmt($c['temperature_in'] ?? null) }}</span></td>
@@ -56,7 +56,7 @@
                 <script type="application/json" id="chart-data">@json($chart + ['device' => $chartDevice?->identifier, 'maxPoints' => 600, 'limit' => $inletLimit])</script>
                 <div class="panel-head">
                     <h2 class="panel-title">Tren suhu{{ $chartDevice ? ' · '.$chartDevice->identifier : '' }}</h2>
-                    <span class="font-mono text-[11px] text-zinc-500">{{ $chartMinutes }} menit · batas inlet {{ number_format($inletLimit, 1) }} °C</span>
+                    <span class="font-mono text-[11px] text-zinc-500">{{ $chartMinutes }} menit @if ($inletLimit !== null)· batas inlet {{ number_format($inletLimit, 1) }} °C @endif</span>
                 </div>
                 <div class="panel-body">
                     @if (count($chart['labels']) === 0)

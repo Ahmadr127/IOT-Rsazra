@@ -19,8 +19,6 @@
             <div class="notice-ok">Perangkat berhasil didaftarkan.</div>
         @elseif (session('status') === 'device-token-regenerated')
             <div class="notice-warn">Token baru aktif. Token sebelumnya sudah tidak berlaku.</div>
-        @elseif (session('status') === 'device-rules-updated')
-            <div class="notice-ok">Aturan deteksi perangkat tersimpan dan dipakai mulai pembacaan berikutnya.</div>
         @elseif (session('status') === 'device-enabled')
             <div class="notice-ok">Perangkat diaktifkan.</div>
         @elseif (session('status') === 'device-disabled')
@@ -110,45 +108,25 @@
 
                 {{-- Detection rules for this device --}}
                 @php
-                    $defaults = app(\App\Services\Settings::class)->all();
-                    $ruleFields = [
-                        'temp_high' => ['Batas suhu inlet', '°C', '0.1'],
-                        'delta_min' => ['ΔT minimum', '°C', '0.1'],
-                        'confirm_seconds' => ['Konfirmasi ALARM', 'detik', '1'],
-                        'clear_seconds' => ['Konfirmasi NORMAL', 'detik', '1'],
-                        'online_timeout_seconds' => ['Batas offline', 'detik', '1'],
+                    $rules = $device->rules();
+                    $ruleRows = [
+                        'temp_high' => ['Batas suhu inlet', '°C'],
+                        'delta_min' => ['ΔT minimum', '°C'],
+                        'confirm_seconds' => ['Konfirmasi ALARM', 'detik'],
+                        'clear_seconds' => ['Konfirmasi NORMAL', 'detik'],
+                        'online_timeout_seconds' => ['Batas offline', 'detik'],
                     ];
-                    $custom = $device->customRuleKeys();
                 @endphp
                 <section class="panel">
                     <div class="panel-head">
                         <h2 class="panel-title">Aturan deteksi</h2>
-                        <span class="tag">{{ $custom ? count($custom).' khusus' : 'bawaan' }}</span>
+                        @if ($canManage)<a href="{{ route('devices.edit', $device) }}" class="text-xs text-teal-700 hover:underline">Ubah</a>@endif
                     </div>
-                    @if ($canManage)
-                        <form method="POST" action="{{ route('devices.rules.update', $device) }}" class="panel-body space-y-3">
-                            @csrf
-                            @method('PUT')
-                            <p class="text-xs text-zinc-500">Kosongkan untuk memakai nilai bawaan dari <a href="{{ route('settings.edit') }}" class="text-teal-700 hover:underline">Pengaturan</a>.</p>
-                            @foreach ($ruleFields as $key => [$label, $unit, $step])
-                                <div class="flex items-center gap-3">
-                                    <label for="rule_{{ $key }}" class="w-36 shrink-0 text-sm text-zinc-700">{{ $label }}</label>
-                                    <div class="relative flex-1">
-                                        <input id="rule_{{ $key }}" name="{{ $key }}" type="number" step="{{ $step }}" value="{{ old($key, $device->getAttribute('rule_'.$key)) }}" placeholder="{{ $defaults[$key] }} (bawaan)" class="field py-1 pr-12 font-mono tabular-nums">
-                                        <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-zinc-500">{{ $unit }}</span>
-                                    </div>
-                                </div>
-                                @error($key)<p class="text-xs text-red-600">{{ $message }}</p>@enderror
-                            @endforeach
-                            <div class="flex justify-end"><button type="submit" class="btn-primary">Simpan aturan</button></div>
-                        </form>
-                    @else
-                        <dl class="divide-y divide-zinc-100 text-sm">
-                            @foreach ($ruleFields as $key => [$label, $unit])
-                                <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">{{ $label }}</dt><dd class="font-mono tabular-nums">{{ $device->rules()[$key] }} {{ $unit }}@if (in_array($key, $custom, true)) <span class="tag">khusus</span>@endif</dd></div>
-                            @endforeach
-                        </dl>
-                    @endif
+                    <dl class="divide-y divide-zinc-100 text-sm">
+                        @foreach ($ruleRows as $key => [$label, $unit])
+                            <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">{{ $label }}</dt><dd class="font-mono tabular-nums text-zinc-900">{{ in_array($key, ['temp_high', 'delta_min'], true) ? number_format($rules[$key], 1) : $rules[$key] }} {{ $unit }}</dd></div>
+                        @endforeach
+                    </dl>
                 </section>
 
                 @if ($canManage)

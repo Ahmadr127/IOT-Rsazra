@@ -26,6 +26,31 @@
         <textarea id="description" name="description" rows="3" maxlength="2000" class="field mt-1">{{ old('description', $device->description) }}</textarea>
         <x-input-error :messages="$errors->get('description')" class="mt-1" />
     </div>
+    <div class="md:col-span-2 border-t border-zinc-200 pt-4">
+        <p class="text-xs font-semibold uppercase tracking-wider text-zinc-500">Aturan deteksi perangkat ini</p>
+        <p class="hint">Sesuaikan dengan penempatan perangkat. Server menilai setiap pembacaan dengan nilai ini.</p>
+    </div>
+    @php
+        $ruleFields = [
+            'temp_high' => ['Batas suhu inlet', '°C', '0.1', 'ALARM bila suhu inlet di atas nilai ini.'],
+            'delta_min' => ['ΔT minimum', '°C', '0.1', 'ALARM bila inlet − outlet di bawah nilai ini (AC tidak mendinginkan).'],
+            'confirm_seconds' => ['Konfirmasi ALARM', 'detik', '1', 'Kondisi abnormal harus bertahan selama ini.'],
+            'clear_seconds' => ['Konfirmasi NORMAL', 'detik', '1', 'Kondisi normal harus bertahan selama ini.'],
+            'online_timeout_seconds' => ['Batas offline', 'detik', '1', 'Dianggap offline bila tidak mengirim data selama ini.'],
+        ];
+        $currentRules = $device->exists ? $device->rules() : \App\Models\Device::STARTING_RULES;
+    @endphp
+    @foreach ($ruleFields as $key => [$label, $unit, $step, $hint])
+        <div>
+            <x-input-label :for="$key" :value="$label" />
+            <div class="relative mt-1">
+                <input id="{{ $key }}" name="{{ $key }}" type="number" step="{{ $step }}" value="{{ old($key, $currentRules[$key]) }}" required class="field pr-14 font-mono tabular-nums">
+                <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-zinc-500">{{ $unit }}</span>
+            </div>
+            <p class="hint">{{ $hint }}</p>
+            <x-input-error :messages="$errors->get($key)" class="mt-1" />
+        </div>
+    @endforeach
     <div class="md:col-span-2">
         <label class="inline-flex items-start gap-2">
             <input type="checkbox" name="is_enabled" value="1" @checked(old('is_enabled', $device->exists ? $device->is_enabled : true)) class="mt-0.5 rounded-sm border-zinc-300 text-teal-700 focus:ring-teal-600">

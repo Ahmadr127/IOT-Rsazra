@@ -23,6 +23,11 @@ class DeviceRegistryTest extends TestCase
             'location' => 'Server room',
             'description' => 'ESP32 with two DS18B20 sensors',
             'is_enabled' => '1',
+            'temp_high' => '28.5',
+            'delta_min' => '2',
+            'confirm_seconds' => '10',
+            'clear_seconds' => '15',
+            'online_timeout_seconds' => '90',
         ]);
 
         $device = Device::query()->where('identifier', 'AC-SERVER-01')->firstOrFail();

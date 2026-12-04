@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\Device;
 use App\Models\DeviceEvent;
-use App\Services\Settings;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 
@@ -76,7 +75,7 @@ class DashboardController extends Controller
                 'inlet' => $points->map(fn ($p) => $p->temperature_in === null ? null : (float) $p->temperature_in),
                 'outlet' => $points->map(fn ($p) => $p->temperature_out === null ? null : (float) $p->temperature_out),
             ],
-            'inletLimit' => $chartDevice ? $chartDevice->rules()['temp_high'] : (float) app(Settings::class)->get('temp_high'),
+            'inletLimit' => $chartDevice?->rules()['temp_high'],
         ]);
     }
 }
