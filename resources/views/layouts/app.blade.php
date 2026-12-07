@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-tz="{{ config('app.display_timezone') }}">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,6 +12,7 @@
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link href="https://fonts.bunny.net/css?family=ibm-plex-sans:400,500,600|ibm-plex-mono:400,500,600&display=swap" rel="stylesheet" />
 
+        @include('layouts.partials.viewer-timezone')
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
     <body class="font-sans antialiased">
@@ -27,7 +28,7 @@
                         <div class="min-w-0 truncate">{{ $header ?? '' }}</div>
                     </div>
                     <div class="flex items-center gap-4">
-                        <span class="hidden font-mono text-xs tabular-nums text-zinc-500 sm:inline" data-clock data-tz="{{ app(\App\Services\Settings::class)->get('display_timezone') }}" title="Waktu lokal">{{ now()->inDisplayTz()->format('d/m/Y H:i:s T') }}</span>
+                        <span class="hidden font-mono text-xs tabular-nums text-zinc-500 sm:inline" data-clock title="Waktu lokal">{{ now()->inDisplayTz()->format('d/m/Y H:i:s T') }}</span>
                         <x-dropdown align="right" width="48">
                             <x-slot name="trigger">
                                 <button class="inline-flex items-center gap-2 text-sm text-zinc-700 hover:text-zinc-900">
@@ -50,11 +51,11 @@
             </div>
         </div>
         <script>
-            // Header clock in the display timezone.
+            // Header clock in the viewer's timezone.
             (() => {
                 const el = document.querySelector('[data-clock]');
                 if (!el) return;
-                const fmt = new Intl.DateTimeFormat('id-ID', { timeZone: el.dataset.tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' });
+                const fmt = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' });
                 const tick = () => { el.textContent = fmt.format(new Date()).replace(/\./g, ':').replace(',', ''); };
                 tick();
                 setInterval(tick, 1000);

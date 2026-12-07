@@ -38,7 +38,7 @@
             <div class="bg-white px-4 py-3"><p class="metric-label">Inlet</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="temperature_in" data-format="2">{{ $temp($current['temperature_in'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
             <div class="bg-white px-4 py-3"><p class="metric-label">Outlet</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="temperature_out" data-format="2">{{ $temp($current['temperature_out'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
             <div class="bg-white px-4 py-3"><p class="metric-label">ΔT</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="delta" data-format="2">{{ $temp($current['delta'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
-            <div class="bg-white px-4 py-3"><p class="metric-label">Terakhir terlihat</p><p class="mt-1 font-mono text-sm tabular-nums text-zinc-700"><span data-live="{{ $device->identifier }}" data-field="at">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></p><p class="font-mono text-[0.625rem] text-zinc-400">{{ $tz }}</p></div>
+            <div class="bg-white px-4 py-3"><p class="metric-label">Terakhir terlihat</p><p class="mt-1 font-mono text-sm tabular-nums text-zinc-700"><span data-live="{{ $device->identifier }}" data-field="at" data-format="datetime">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></p><p class="font-mono text-[0.625rem] text-zinc-400">{{ $tz }}</p></div>
         </section>
 
         {{-- Long-term history from hourly summaries --}}

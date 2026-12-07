@@ -67,7 +67,9 @@ return [
 
     'timezone' => 'UTC',
 
-    // Times are stored in UTC and shown to people in this timezone (WIB).
+    // Times are stored in UTC. Pages show them in the viewer's browser
+    // timezone (see UseViewerTimezone); this is the fallback when that is
+    // unknown, and the timezone of console output.
     'display_timezone' => env('APP_DISPLAY_TIMEZONE', 'Asia/Jakarta'),
 
     /*

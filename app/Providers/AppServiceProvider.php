@@ -21,10 +21,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        // $time->inDisplayTz()->format(...) shows a stored UTC time in local time (WIB).
+        // $time->inDisplayTz()->format(...) shows a stored UTC time in the viewer's
+        // timezone (set per request by UseViewerTimezone; WIB when unknown).
         Carbon::macro('inDisplayTz', function () {
             /** @var Carbon $this */
-            return $this->copy()->setTimezone(app(Settings::class)->get('display_timezone'));
+            return $this->copy()->setTimezone(config('app.display_timezone'));
         });
     }
 }

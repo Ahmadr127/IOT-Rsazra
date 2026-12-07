@@ -19,15 +19,8 @@ class Settings
             // Address devices use to reach the MQTT broker (IP or hostname.local).
             'broker_host' => (string) config('mqtt.public_host', ''),
             'broker_port' => (int) config('mqtt.port', 1883),
-            'display_timezone' => (string) config('app.display_timezone', 'Asia/Jakarta'),
         ];
     }
-
-    public const TIMEZONES = [
-        'Asia/Jakarta' => 'WIB (Asia/Jakarta)',
-        'Asia/Makassar' => 'WITA (Asia/Makassar)',
-        'Asia/Jayapura' => 'WIT (Asia/Jayapura)',
-    ];
 
     // Long-running processes (mqtt:listen) re-read the table this often, so a
     // change on the Settings page takes effect without a restart.

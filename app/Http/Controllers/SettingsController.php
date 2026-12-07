@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Services\Settings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class SettingsController extends Controller
@@ -14,7 +13,6 @@ class SettingsController extends Controller
     {
         return view('settings.edit', [
             'values' => $settings->all(),
-            'timezones' => Settings::TIMEZONES,
             'suggestedHost' => strtolower(gethostname()).'.local',
         ]);
     }
@@ -25,7 +23,6 @@ class SettingsController extends Controller
         $data = $request->validate([
             'broker_host' => ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9.\-]+$/'],
             'broker_port' => ['required', 'integer', 'between:1,65535'],
-            'display_timezone' => ['required', Rule::in(array_keys(Settings::TIMEZONES))],
         ]);
         $data['broker_host'] = (string) ($data['broker_host'] ?? '');
         $data['broker_port'] = (int) $data['broker_port'];

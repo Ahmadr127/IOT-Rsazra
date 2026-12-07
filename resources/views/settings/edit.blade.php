@@ -33,20 +33,6 @@
             </div>
         </section>
 
-        <section class="panel">
-            <div class="panel-head"><h2 class="panel-title">Tampilan</h2></div>
-            <div class="panel-body grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div>
-                    <label for="display_timezone" class="label">Zona waktu</label>
-                    <select id="display_timezone" name="display_timezone" class="field mt-1">
-                        @foreach ($timezones as $tzKey => $tzLabel)
-                            <option value="{{ $tzKey }}" @selected($v('display_timezone') === $tzKey)>{{ $tzLabel }}</option>
-                        @endforeach
-                    </select>
-                </div>
-            </div>
-        </section>
-
         <div class="flex justify-end">
             <button type="submit" class="btn-primary">Simpan pengaturan</button>
         </div>

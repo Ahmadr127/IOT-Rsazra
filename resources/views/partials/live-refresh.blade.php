@@ -58,6 +58,7 @@
             if (style === '2') return value.toFixed(2);
             if (style === 'signed1') return (value >= 0 ? '+' : '') + value.toFixed(1);
             if (style === '2c') return value.toFixed(2) + ' °C';
+            if (style === 'datetime') return window.formatViewerTime(value, 'datetime');
             return String(value);
         }
 

@@ -69,7 +69,7 @@ class DeviceController extends Controller
      */
     private function history(Device $device): array
     {
-        $tz = app(\App\Services\Settings::class)->get('display_timezone');
+        $tz = config('app.display_timezone');
         $rows = DB::table('device_reading_hourly')
             ->where('device_id', $device->id)
             ->where('hour', '>=', now()->subMonths(12)->startOfMonth())

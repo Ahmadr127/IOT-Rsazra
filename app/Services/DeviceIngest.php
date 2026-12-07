@@ -81,8 +81,8 @@ class DeviceIngest
             'temperature_in' => $in,
             'temperature_out' => $out,
             'delta' => $delta,
-            'time' => $now->inDisplayTz()->format('H:i:s'),
-            'at' => $now->inDisplayTz()->format('d/m/Y H:i:s'),
+            // UTC; the browser shows it in the viewer's timezone.
+            'at' => $now->copy()->utc()->toIso8601ZuluString(),
         ]);
     }
 

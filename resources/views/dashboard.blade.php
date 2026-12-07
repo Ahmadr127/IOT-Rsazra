@@ -41,7 +41,7 @@
                                     <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_in" data-format="1">{{ $fmt($c['temperature_in'] ?? null) }}</span></td>
                                     <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_out" data-format="1">{{ $fmt($c['temperature_out'] ?? null) }}</span></td>
                                     <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="delta" data-format="signed1">{{ isset($c['delta']) ? sprintf('%+.1f', $c['delta']) : '—' }}</span></td>
-                                    <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600"><span data-live="{{ $d->identifier }}" data-field="at">{{ $d->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></td>
+                                    <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600"><span data-live="{{ $d->identifier }}" data-field="at" data-format="datetime">{{ $d->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></td>
                                 </tr>
                             @endforeach
                         </tbody>
@@ -128,7 +128,7 @@
             document.addEventListener('live-refresh:reading', ({ detail }) => {
                 const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
                 if (!chart || detail.identifier !== data.device) return;
-                chart.data.labels.push(detail.live.time);
+                chart.data.labels.push(window.formatViewerTime(detail.live.at, 'time'));
                 chart.data.datasets[0].data.push(detail.live.temperature_in);
                 chart.data.datasets[1].data.push(detail.live.temperature_out);
                 chart.data.datasets[2].data.push(data.limit);
