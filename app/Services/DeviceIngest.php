@@ -4,18 +4,22 @@ namespace App\Services;
 
 use App\Events\DeviceUpdated;
 use App\Models\Device;
-use App\Models\DeviceReading;
+use App\Models\DeviceChannel;
+use Illuminate\Support\Facades\Validator;
+use InvalidArgumentException;
 
 // Stores what a device reports over MQTT (see mqtt:listen) and tells open
-// dashboards about it.
+// dashboards about it. The device only sends raw values per channel; the
+// condition (NORMAL / ALARM / SENSOR_FAULT) is decided here from the
+// device's profile and rules.
 class DeviceIngest
 {
     // Every reading updates the live view; only one per interval is kept as history.
     public const HISTORY_INTERVAL_SECONDS = 30;
 
     /**
-     * A raw reading. null means the sensor could not be read. The server
-     * decides the condition; any other field in the message is ignored.
+     * Reading from firmware 1.x: {"temperature_in":..,"temperature_out":..}.
+     * null means the sensor could not be read.
      *
      * @return array<string, array<int, mixed>>
      */
@@ -27,16 +31,76 @@ class DeviceIngest
         ];
     }
 
-    /** @param array<string, mixed> $data validated against readingRules() */
+    /**
+     * Reading from firmware 2.x: {"r":[{"k":"in","v":24.5},{"k":"p1","v":null}]}.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    public static function channelReadingRules(): array
+    {
+        return [
+            'r' => ['present', 'array', 'max:8'],
+            'r.*.k' => ['required', 'string', 'max:12'],
+            'r.*.v' => ['present', 'nullable', 'numeric', 'between:-100000,100000'],
+        ];
+    }
+
+    /**
+     * Turns a reading message into values per channel key, or an error text.
+     * Configured channels missing from the message count as unreadable;
+     * keys the device has no channel for are ignored.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, ?float>|string
+     */
+    public static function parse(Device $device, array $data): array|string
+    {
+        if (array_key_exists('r', $data)) {
+            $validator = Validator::make($data, self::channelReadingRules());
+            if ($validator->fails()) {
+                return $validator->errors()->first();
+            }
+            $values = collect($validator->validated()['r'])
+                ->mapWithKeys(fn ($r) => [$r['k'] => $r['v'] === null ? null : (float) $r['v']])
+                ->all();
+        } else {
+            $validator = Validator::make($data, self::readingRules());
+            if ($validator->fails()) {
+                return $validator->errors()->first();
+            }
+            $valid = $validator->validated();
+            $values = [
+                $device->roleKey('inlet') => $valid['temperature_in'] === null ? null : (float) $valid['temperature_in'],
+                $device->roleKey('outlet') => $valid['temperature_out'] === null ? null : (float) $valid['temperature_out'],
+            ];
+        }
+
+        if ($device->channels->isEmpty()) {
+            return $values;
+        }
+
+        return $device->channels->mapWithKeys(fn (DeviceChannel $c) => [$c->key => $values[$c->key] ?? null])->all();
+    }
+
+    /** @param array<string, mixed> $data a reading message, see parse() */
     public function recordReading(Device $device, array $data): void
     {
+        $values = self::parse($device, $data);
+        if (is_string($values)) {
+            throw new InvalidArgumentException($values);
+        }
+        $values = array_map(fn ($v) => $v === null ? null : round($v, 2), $values);
+
         $now = now();
-        $in = $data['temperature_in'] === null ? null : round((float) $data['temperature_in'], 2);
-        $out = $data['temperature_out'] === null ? null : round((float) $data['temperature_out'], 2);
-        $delta = $in !== null && $out !== null ? round($in - $out, 2) : null;
+        $in = $out = $delta = null;
+        if ($device->isAcTemperature()) {
+            $in = $values[$device->roleKey('inlet')] ?? null;
+            $out = $values[$device->roleKey('outlet')] ?? null;
+            $delta = $in !== null && $out !== null ? round($in - $out, 2) : null;
+        }
 
         $previousState = $device->live_state;
-        [$state, $reason] = $this->evaluate($device, $in, $out, $delta, $now);
+        [$state, $reason] = $this->evaluate($device, $values, $in, $out, $delta, $now);
         $stateChanged = $state !== $previousState;
 
         $keepInHistory = $stateChanged
@@ -55,9 +119,14 @@ class DeviceIngest
             'connection_status' => 'online',
         ])->save();
 
+        foreach ($device->channels as $channel) {
+            $channel->forceFill(['live_value' => $values[$channel->key] ?? null, 'live_at' => $now])->save();
+        }
+
         if ($keepInHistory) {
             $device->readings()->create([
-                'state' => $state, 'temperature_in' => $in, 'temperature_out' => $out, 'delta' => $delta, 'recorded_at' => $now,
+                'state' => $state, 'temperature_in' => $in, 'temperature_out' => $out, 'delta' => $delta,
+                'values' => $values, 'recorded_at' => $now,
             ]);
         }
 
@@ -65,7 +134,8 @@ class DeviceIngest
         if ($stateChanged && ! ($previousState === null && $state === 'NORMAL')) {
             $device->events()->create([
                 'event_type' => $state, 'state' => $state, 'details' => $reason,
-                'temperature_in' => $in, 'temperature_out' => $out, 'delta' => $delta, 'received_at' => $now,
+                'temperature_in' => $in, 'temperature_out' => $out, 'delta' => $delta,
+                'values' => $values, 'received_at' => $now,
             ]);
         }
 
@@ -76,14 +146,18 @@ class DeviceIngest
             return;
         }
 
-        DeviceUpdated::notify($device, 'reading', [
+        $live = [
             'state' => $state,
             'temperature_in' => $in,
             'temperature_out' => $out,
             'delta' => $delta,
             // UTC; the browser shows it in the viewer's timezone.
             'at' => $now->copy()->utc()->toIso8601ZuluString(),
-        ]);
+        ];
+        foreach ($values as $key => $value) {
+            $live["ch_{$key}"] = $value;
+        }
+        DeviceUpdated::notify($device, 'reading', $live);
     }
 
     /**
@@ -92,38 +166,36 @@ class DeviceIngest
      * time, so a single odd reading changes nothing. Updates the timers on
      * $device (saved by the caller).
      *
+     * @param  array<string, ?float>  $values
      * @return array{0: ?string, 1: ?string} [state, reason when it changes]
      */
-    private function evaluate(Device $device, ?float $in, ?float $out, ?float $delta, $now): array
+    private function evaluate(Device $device, array $values, ?float $in, ?float $out, ?float $delta, $now): array
     {
         $rules = $device->rules();
         $state = $device->live_state;
         $held = fn ($since) => $since === null ? 0 : $since->diffInSeconds($now, true);
 
-        if ($in === null || $out === null) {
+        [$fault, $abnormal] = $device->isAcTemperature()
+            ? $this->checkAcTemperature($rules, $in, $out, $delta)
+            : $this->checkLimits($device, $values);
+
+        if ($fault !== null) {
             $device->abnormal_since = null;
             $device->normal_since = null;
             $device->fault_since ??= $now;
             if ($state !== 'SENSOR_FAULT' && $held($device->fault_since) >= $rules['confirm_seconds']) {
-                $which = $in === null && $out === null ? 'INLET dan OUTLET' : ($in === null ? 'INLET' : 'OUTLET');
-
-                return ['SENSOR_FAULT', "Sensor {$which} tidak terbaca"];
+                return ['SENSOR_FAULT', $fault];
             }
 
             return [$state, null];
         }
 
         $device->fault_since = null;
-        $tooHot = $in > $rules['temp_high'];
-        $notCooling = $delta < $rules['delta_min'];
-
-        if ($tooHot || $notCooling) {
+        if ($abnormal !== null) {
             $device->normal_since = null;
             $device->abnormal_since ??= $now;
             if ($state !== 'ALARM' && $held($device->abnormal_since) >= $rules['confirm_seconds']) {
-                return ['ALARM', $tooHot
-                    ? sprintf('Suhu inlet %.1f °C di atas batas %.1f °C', $in, $rules['temp_high'])
-                    : sprintf('ΔT %.1f °C di bawah minimum %.1f °C (AC tidak mendinginkan)', $delta, $rules['delta_min'])];
+                return ['ALARM', $abnormal];
             }
 
             return [$state, null];
@@ -132,13 +204,64 @@ class DeviceIngest
         $device->abnormal_since = null;
         $device->normal_since ??= $now;
         if ($state === null) {
-            return ['NORMAL', null];  // first reading after registration: nothing to confirm
+            return ['NORMAL', null];  // first reading after adoption: nothing to confirm
         }
         if ($state !== 'NORMAL' && $held($device->normal_since) >= $rules['clear_seconds']) {
             return ['NORMAL', 'Kembali normal'];
         }
 
         return [$state, null];
+    }
+
+    /**
+     * AC profile: inlet above its limit, or inlet − outlet below the minimum ΔT.
+     *
+     * @return array{0: ?string, 1: ?string} [fault, abnormal reason]
+     */
+    private function checkAcTemperature(array $rules, ?float $in, ?float $out, ?float $delta): array
+    {
+        if ($in === null || $out === null) {
+            $which = $in === null && $out === null ? 'INLET dan OUTLET' : ($in === null ? 'INLET' : 'OUTLET');
+
+            return ["Sensor {$which} tidak terbaca", null];
+        }
+        if ($in > $rules['temp_high']) {
+            return [null, sprintf('Suhu inlet %.1f °C di atas batas %.1f °C', $in, $rules['temp_high'])];
+        }
+        if ($delta < $rules['delta_min']) {
+            return [null, sprintf('ΔT %.1f °C di bawah minimum %.1f °C (AC tidak mendinginkan)', $delta, $rules['delta_min'])];
+        }
+
+        return [null, null];
+    }
+
+    /**
+     * Limits profile (pressure): every channel between its own minimum and
+     * maximum, where set.
+     *
+     * @param  array<string, ?float>  $values
+     * @return array{0: ?string, 1: ?string} [fault, abnormal reason]
+     */
+    private function checkLimits(Device $device, array $values): array
+    {
+        $unreadable = $device->channels->filter(fn (DeviceChannel $c) => ($values[$c->key] ?? null) === null);
+        if ($device->channels->isEmpty() || $unreadable->isNotEmpty()) {
+            return [$device->channels->isEmpty()
+                ? 'Belum ada sensor yang diatur'
+                : 'Sensor '.$unreadable->pluck('label')->join(', ', ' dan ').' tidak terbaca', null];
+        }
+
+        $reasons = [];
+        foreach ($device->channels as $c) {
+            $v = $values[$c->key];
+            if ($c->rule_min !== null && $v < $c->rule_min) {
+                $reasons[] = sprintf('%s %.2f %s di bawah minimum %.2f %s', $c->label, $v, $c->unit, $c->rule_min, $c->unit);
+            } elseif ($c->rule_max !== null && $v > $c->rule_max) {
+                $reasons[] = sprintf('%s %.2f %s di atas maksimum %.2f %s', $c->label, $v, $c->unit, $c->rule_max, $c->unit);
+            }
+        }
+
+        return [null, $reasons ? implode('; ', $reasons) : null];
     }
 
     // From the device's MQTT status topic: "online" on connect, "offline" from

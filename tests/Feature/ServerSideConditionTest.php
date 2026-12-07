@@ -99,9 +99,9 @@ class ServerSideConditionTest extends TestCase
 
         $operator = User::factory()->create(['role' => User::ROLE_OPERATOR]);
         $this->actingAs($operator)->put(route('devices.update', $cold), [
-            'identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'temperature_monitor', 'is_enabled' => '1',
-            'temp_high' => '25', 'delta_min' => '3', 'confirm_seconds' => '2', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
-        ])->assertRedirect(route('devices.index'));
+            'identifier' => 'AC-SERVER-01', 'name' => 'AC', 'profile' => 'ac_temperature', 'is_enabled' => '1', 'onewire_pin' => '4',
+            'interval_seconds' => '2', 'temp_high' => '25', 'delta_min' => '3', 'confirm_seconds' => '2', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
+        ])->assertRedirect(route('devices.show', $cold));
 
         $cold->refresh();
         $this->assertSame(25.0, $cold->rules()['temp_high']);
@@ -123,11 +123,11 @@ class ServerSideConditionTest extends TestCase
         $this->actingAs($operator)->get(route('devices.show', $cold))->assertOk()->assertSee('25.0 °C');
     }
 
-    public function test_device_rules_are_required_when_registering(): void
+    public function test_device_rules_are_required_when_editing(): void
     {
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
-            ->post(route('devices.store'), ['identifier' => 'AC-X', 'name' => 'X', 'device_type' => 'temperature_monitor', 'temp_high' => ''])
-            ->assertSessionHasErrors(['temp_high', 'delta_min', 'confirm_seconds', 'clear_seconds', 'online_timeout_seconds']);
+            ->put(route('devices.update', $this->device()), ['name' => 'X', 'profile' => 'ac_temperature', 'temp_high' => ''])
+            ->assertSessionHasErrors(['temp_high', 'delta_min', 'confirm_seconds', 'clear_seconds', 'online_timeout_seconds', 'interval_seconds']);
     }
 
     public function test_hourly_summaries_are_built_and_shown_on_the_device_page(): void
@@ -137,22 +137,25 @@ class ServerSideConditionTest extends TestCase
         foreach ([[24.0, 18.0], [26.0, 20.0]] as $i => [$in, $out]) {
             $device->readings()->create([
                 'state' => 'NORMAL', 'temperature_in' => $in, 'temperature_out' => $out,
-                'delta' => $in - $out, 'recorded_at' => $hour->copy()->addMinutes(10 * $i),
+                'delta' => $in - $out, 'values' => ['in' => $in, 'out' => $out], 'recorded_at' => $hour->copy()->addMinutes(10 * $i),
             ]);
         }
+        $device->channels()->create(['key' => 'in', 'label' => 'INLET', 'type' => 'ds18b20', 'role' => 'inlet', 'unit' => '°C', 'settings' => ['rom' => null]]);
+        $device->channels()->create(['key' => 'out', 'label' => 'OUTLET', 'type' => 'ds18b20', 'role' => 'outlet', 'unit' => '°C', 'settings' => ['rom' => null], 'position' => 1]);
 
         app(ReadingSummaries::class)->run();
         app(ReadingSummaries::class)->run();  // re-running does not duplicate
 
-        $row = DB::table('device_reading_hourly')->where('device_id', $device->id)->sole();
-        $this->assertEquals(25.0, $row->temp_in_avg);
-        $this->assertEquals(26.0, $row->temp_in_max);
+        $row = DB::table('device_channel_hourly')->where('device_id', $device->id)->where('channel_key', 'in')->sole();
+        $this->assertEquals(25.0, $row->value_avg);
+        $this->assertEquals(26.0, $row->value_max);
         $this->assertSame(2, (int) $row->samples);
+        $this->assertSame(2, DB::table('device_channel_hourly')->where('device_id', $device->id)->count());
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))
             ->get(route('devices.show', $device))
             ->assertOk()
             ->assertSee('Riwayat suhu')
-            ->assertSee('"in_avg":[25', false);
+            ->assertSee('"label":"INLET rata-rata","color":"#007774","dashed":false,"data":[25', false);
     }
 }

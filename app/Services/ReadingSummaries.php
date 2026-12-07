@@ -17,25 +17,26 @@ class ReadingSummaries
         $from = now()->subDays(DeviceReading::RETENTION_DAYS)->startOfHour();
         $until = now()->startOfHour();  // only completed hours
 
+        // One row per channel per hour, from the values stored with each
+        // kept reading. (device_reading_hourly is no longer written; its
+        // history was copied into device_channel_hourly.)
         $rows = DB::affectingStatement(<<<'SQL'
-            INSERT INTO device_reading_hourly
-                (device_id, hour, temp_in_min, temp_in_avg, temp_in_max,
-                 temp_out_min, temp_out_avg, temp_out_max, delta_avg, samples, alarm_samples)
-            SELECT device_id, date_trunc('hour', recorded_at),
-                   MIN(temperature_in), ROUND(AVG(temperature_in), 2), MAX(temperature_in),
-                   MIN(temperature_out), ROUND(AVG(temperature_out), 2), MAX(temperature_out),
-                   ROUND(AVG(delta), 2), COUNT(*), COUNT(*) FILTER (WHERE state = 'ALARM')
-            FROM device_readings
-            WHERE recorded_at >= ? AND recorded_at < ?
-            GROUP BY device_id, date_trunc('hour', recorded_at)
-            ON CONFLICT (device_id, hour) DO UPDATE SET
-                temp_in_min = EXCLUDED.temp_in_min, temp_in_avg = EXCLUDED.temp_in_avg, temp_in_max = EXCLUDED.temp_in_max,
-                temp_out_min = EXCLUDED.temp_out_min, temp_out_avg = EXCLUDED.temp_out_avg, temp_out_max = EXCLUDED.temp_out_max,
-                delta_avg = EXCLUDED.delta_avg, samples = EXCLUDED.samples, alarm_samples = EXCLUDED.alarm_samples
+            INSERT INTO device_channel_hourly (device_id, channel_key, hour, value_min, value_avg, value_max, samples)
+            SELECT r.device_id, kv.key, date_trunc('hour', r.recorded_at),
+                   MIN(x.v), ROUND(AVG(x.v), 3), MAX(x.v), COUNT(x.v)
+            FROM device_readings r
+            CROSS JOIN LATERAL jsonb_each(r."values") AS kv(key, value)
+            CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(kv.value) = 'number' THEN kv.value::text::numeric END AS v) x
+            WHERE r."values" IS NOT NULL AND r.recorded_at >= ? AND r.recorded_at < ?
+            GROUP BY r.device_id, kv.key, date_trunc('hour', r.recorded_at)
+            HAVING COUNT(x.v) > 0
+            ON CONFLICT (device_id, channel_key, hour) DO UPDATE SET
+                value_min = EXCLUDED.value_min, value_avg = EXCLUDED.value_avg,
+                value_max = EXCLUDED.value_max, samples = EXCLUDED.samples
             SQL, [$from, $until]);
 
         DeviceReading::query()->where('recorded_at', '<', now()->subDays(DeviceReading::RETENTION_DAYS))->delete();
-        DB::table('device_reading_hourly')->where('hour', '<', now()->subDays(self::HOURLY_RETENTION_DAYS))->delete();
+        DB::table('device_channel_hourly')->where('hour', '<', now()->subDays(self::HOURLY_RETENTION_DAYS))->delete();
 
         return $rows;
     }

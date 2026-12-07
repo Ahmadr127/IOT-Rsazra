@@ -29,6 +29,16 @@ class DeviceUpdated implements ShouldBroadcastNow
         return 'device.updated';
     }
 
+    // The adoption lobby changed; only the page listing waiting boards reloads.
+    public static function notifyLobby(string $kind = 'status'): void
+    {
+        try {
+            broadcast(new self('', 'lobby', ['change' => $kind]));
+        } catch (Throwable $e) {
+            Log::warning('Live update broadcast failed: '.$e->getMessage());
+        }
+    }
+
     // A stopped Reverb server must never make the device API fail.
     public static function notify(Device $device, string $kind, array $live = []): void
     {

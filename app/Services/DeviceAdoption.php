@@ -1,0 +1,242 @@
+<?php
+
+namespace App\Services;
+
+use App\Events\DeviceUpdated;
+use App\Models\Device;
+use App\Models\PendingDevice;
+use App\Services\Mqtt\BrokerAccounts;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
+use RuntimeException;
+use Throwable;
+
+// Adoption of new boards and the sensor setup sent to adopted ones.
+//
+//   board ── <lobby>/hello/<claim> ──▶ website: "Perangkat baru menunggu"
+//   admin clicks Adopsi ──▶ broker login created ──▶ <lobby>/reply/<claim>
+//   {"id","token"} (retained) ──▶ board restarts as the device ──▶ /status
+//   "online" ──▶ retained reply removed.
+//
+// The sensor setup goes retained on <prefix>/<id>/config; the board reports
+// the version it applied in /info, and a mismatch is sent again.
+class DeviceAdoption
+{
+    public function __construct(private BrokerAccounts $broker) {}
+
+    /** @return array<string, array<int, mixed>> */
+    public static function announcementRules(): array
+    {
+        return [
+            'mac' => ['required', 'string', 'regex:/\A[0-9A-F]{2}(:[0-9A-F]{2}){5}\z/i'],
+            'fw' => ['nullable', 'string', 'max:20'],
+            'code' => ['nullable', 'string', 'max:4'],
+            'cfg' => ['nullable', 'integer', 'min:0'],
+            'probes' => ['nullable', 'array', 'max:10'],
+            'probes.*.rom' => ['required', 'string', 'regex:/\A[0-9A-F]{16}\z/i'],
+            'probes.*.t' => ['nullable', 'numeric', 'between:-55,125'],
+        ];
+    }
+
+    /** @return array{mac: string, fw: ?string, code: ?string, cfg: ?int, probes: list<array{rom: string, t: ?float}>}|null */
+    private function parseAnnouncement(string $message): ?array
+    {
+        $data = json_decode($message, true);
+        $validator = Validator::make(is_array($data) ? $data : [], self::announcementRules());
+        if ($validator->fails()) {
+            return null;
+        }
+        $data = $validator->validated();
+
+        return [
+            'mac' => strtoupper($data['mac']),
+            'fw' => $data['fw'] ?? null,
+            'code' => isset($data['code']) ? strtoupper($data['code']) : null,
+            'cfg' => isset($data['cfg']) ? (int) $data['cfg'] : null,
+            'probes' => collect($data['probes'] ?? [])
+                ->map(fn ($p) => ['rom' => strtoupper($p['rom']), 't' => isset($p['t']) ? round((float) $p['t'], 2) : null])
+                ->values()->all(),
+        ];
+    }
+
+    // A board in the lobby announced itself (every 30 s while waiting).
+    public function recordHello(string $claim, string $message): ?PendingDevice
+    {
+        if (preg_match('/\A[0-9a-f]{32}\z/', $claim) !== 1 || ! ($hello = $this->parseAnnouncement($message))) {
+            return null;
+        }
+
+        // A board that was released ("Lepas perangkat") is back in the lobby:
+        // its old login and the retained reset command can go now.
+        $released = Device::query()->where('mac_address', $hello['mac'])->where('release_pending', true)->first();
+        if ($released) {
+            $this->finishRelease($released);
+        }
+
+        $pending = PendingDevice::query()->where('claim', $claim)->first();
+        if (! $pending && PendingDevice::query()->count() >= PendingDevice::MAX_WAITING) {
+            Log::warning("Lobby full; ignored board {$hello['mac']}.");
+
+            return null;
+        }
+
+        // Same board with a new claim (it was reset): keep only the newest entry.
+        PendingDevice::query()->where('mac_address', $hello['mac'])->where('claim', '!=', $claim)->delete();
+
+        $isNew = $pending === null;
+        $pending ??= new PendingDevice(['claim' => $claim, 'first_seen_at' => now()]);
+        $pending->fill([
+            'mac_address' => $hello['mac'],
+            'code' => $hello['code'] ?? strtoupper(substr($claim, -4)),
+            'firmware_version' => $hello['fw'],
+            'hardware' => ['probes' => $hello['probes']],
+            'last_seen_at' => now(),
+        ])->save();
+
+        DeviceUpdated::notifyLobby($isNew ? 'event' : 'status');
+
+        return $pending;
+    }
+
+    // An adopted device reported its hardware (/info, retained).
+    public function recordInfo(Device $device, string $message): void
+    {
+        if (! $info = $this->parseAnnouncement($message)) {
+            return;
+        }
+
+        // The MAC is unique; a clash means a record still holds this board.
+        $macTaken = Device::query()->where('mac_address', $info['mac'])->whereKeyNot($device->getKey())->exists();
+        $device->forceFill(array_filter([
+            'mac_address' => $macTaken ? null : $info['mac'],
+            'firmware_version' => $info['fw'],
+            'hardware' => ['probes' => $info['probes']],
+            'hardware_at' => now(),
+            'applied_config_version' => $info['cfg'],
+        ], fn ($v) => $v !== null))->save();
+
+        if ($info['cfg'] !== $device->config_version) {
+            $this->publishConfig($device);
+        }
+        DeviceUpdated::notify($device, 'status');
+    }
+
+    // The device logged in with its own account: the adoption is complete.
+    public function confirmOnline(Device $device): void
+    {
+        if ($device->adoption_claim === null) {
+            return;
+        }
+        $claim = $device->adoption_claim;
+        $this->broker->publish($this->replyTopic($claim), '', retain: true);
+        $device->forceFill(['adoption_claim' => null])->save();
+        PendingDevice::query()->where('claim', $claim)->delete();
+    }
+
+    /**
+     * Adopts a waiting board, as a new device or onto an existing record
+     * (a replaced board keeps the history). Creates the broker login, sends
+     * the sensor setup and then the login to the board.
+     *
+     * @param  callable(Device): void  $configure  fills the device and its channels (inside the transaction)
+     */
+    public function adopt(PendingDevice $pending, Device $device, callable $configure): Device
+    {
+        if (! $this->broker->isConfigured()) {
+            throw new RuntimeException('Akun MQTT website belum diatur (MQTT_USERNAME / MQTT_PASSWORD).');
+        }
+
+        $token = bin2hex(random_bytes(32));
+
+        DB::transaction(function () use ($pending, $device, $configure, $token) {
+            // Another record that still holds this board's MAC lets go of it.
+            Device::query()->where('mac_address', $pending->mac_address)->whereKeyNot($device->getKey() ?? 0)
+                ->update(['mac_address' => null]);
+
+            $configure($device);
+            $device->forceFill([
+                'api_token_hash' => hash('sha256', $token),
+                'mac_address' => $pending->mac_address,
+                'adopted_at' => now(),
+                'release_pending' => false,
+                'adoption_claim' => $pending->claim,
+                'firmware_version' => $pending->firmware_version,
+                'hardware' => $pending->hardware,
+                'hardware_at' => $pending->last_seen_at,
+                'config_version' => $device->config_version + 1,
+                'connection_status' => null,
+            ])->save();
+
+            // Broker first: if it fails, nothing is saved and nothing is sent.
+            $this->broker->syncDevice($device, $token);
+        });
+
+        $device->load('channels');
+        $prefix = config('mqtt.topic_prefix');
+        // A "reset" left over from an earlier release must not hit the new login.
+        $this->broker->publish("{$prefix}/{$device->identifier}/cmd", '', retain: true);
+        $this->publishConfig($device);
+        $this->broker->publish($this->replyTopic($pending->claim), json_encode(['id' => $device->identifier, 'token' => $token]), retain: true);
+        // The claim stays on the device until it logs in (see confirmOnline).
+        $pending->delete();
+
+        DeviceUpdated::notifyLobby('event');
+
+        return $device;
+    }
+
+    // "Lepas perangkat": the board forgets its login and returns to the lobby.
+    // The reset is retained, so an offline board gets it when it comes back.
+    // Its broker login is removed once it shows up in the lobby again.
+    public function release(Device $device): void
+    {
+        $prefix = config('mqtt.topic_prefix');
+        $this->broker->publish("{$prefix}/{$device->identifier}/cmd", json_encode(['cmd' => 'reset']), retain: true);
+        $device->forceFill([
+            'adopted_at' => null,
+            'release_pending' => true,
+            'connection_status' => 'offline',
+        ])->save();
+        DeviceUpdated::notify($device, 'event');
+    }
+
+    private function finishRelease(Device $device): void
+    {
+        try {
+            $prefix = config('mqtt.topic_prefix');
+            // Clear everything the broker still keeps for this device, so a
+            // restarted listener does not read an old "online" back in.
+            foreach (['cmd', 'config', 'status', 'info'] as $topic) {
+                $this->broker->publish("{$prefix}/{$device->identifier}/{$topic}", '', retain: true);
+            }
+            $this->broker->deleteDevice($device);
+            $device->forceFill(['release_pending' => false])->save();
+        } catch (Throwable $e) {
+            Log::error("Finishing release of {$device->identifier} failed: ".$e->getMessage());
+        }
+    }
+
+    // Sends the sensor setup (retained). Safe to call any time.
+    public function publishConfig(Device $device): void
+    {
+        if (! $device->isAdopted() || ! $this->broker->isConfigured()) {
+            return;
+        }
+        $prefix = config('mqtt.topic_prefix');
+        $this->broker->publish("{$prefix}/{$device->identifier}/config", json_encode($device->sensorConfig()), retain: true);
+    }
+
+    // Boards that stopped announcing (switched off, adopted elsewhere).
+    public function prune(): int
+    {
+        return PendingDevice::query()
+            ->where('last_seen_at', '<', now()->subHours(PendingDevice::FORGET_AFTER_HOURS))
+            ->delete();
+    }
+
+    private function replyTopic(string $claim): string
+    {
+        return config('mqtt.lobby_prefix')."/reply/{$claim}";
+    }
+}

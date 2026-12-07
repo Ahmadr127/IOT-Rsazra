@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Device;
+use App\Services\DeviceAdoption;
 use App\Services\Mqtt\BrokerAccounts;
 use Illuminate\Console\Command;
 
@@ -12,17 +13,25 @@ class MqttSetup extends Command
         {--device= : Also create or replace the broker account of this device}
         {--token-stdin : Read that device\'s API token from standard input instead of prompting}';
 
-    protected $description = 'Prepare broker permissions for the website, and optionally a device account';
+    protected $description = 'Prepare broker permissions for the website, the adoption lobby, and optionally a device account';
 
-    public function handle(BrokerAccounts $broker): int
+    public function handle(BrokerAccounts $broker, DeviceAdoption $adoption): int
     {
         $broker->ensureBackendRole();
-        $this->info('Website account can now read all device topics.');
+        $this->info('Website account can now read all device topics and the adoption lobby.');
 
-        foreach (Device::query()->get() as $existing) {
-            $broker->syncRole($existing);
+        if ($broker->lobbyIsConfigured()) {
+            $broker->ensureLobby();
+            $this->info('Lobby account for new boards is ready.');
+        } else {
+            $this->warn('MQTT_LOBBY_PASSWORD is not set: new boards cannot announce themselves.');
         }
-        $this->info('Device permissions refreshed.');
+
+        foreach (Device::query()->with('channels')->get() as $existing) {
+            $broker->syncRole($existing);
+            $adoption->publishConfig($existing);
+        }
+        $this->info('Device permissions refreshed and sensor setups sent.');
 
         if (! $identifier = $this->option('device')) {
             return self::SUCCESS;

@@ -15,13 +15,14 @@ Route::get('/dashboard', DashboardController::class)->middleware('auth')->name('
 
 Route::middleware('auth')->group(function () {
     Route::get('/devices', [DeviceController::class, 'index'])->middleware('permission:devices.view')->name('devices.index');
-    Route::get('/devices/create', [DeviceController::class, 'create'])->middleware('permission:devices.manage')->name('devices.create');
-    Route::post('/devices', [DeviceController::class, 'store'])->middleware('permission:devices.manage')->name('devices.store');
+    Route::get('/devices/pending/{pending}/adopt', [DeviceController::class, 'adoptForm'])->middleware('permission:devices.manage')->name('devices.adopt.create');
+    Route::post('/devices/pending/{pending}/adopt', [DeviceController::class, 'adopt'])->middleware('permission:devices.manage')->name('devices.adopt.store');
+    Route::patch('/devices/pending/{pending}/ignore', [DeviceController::class, 'ignore'])->middleware('permission:devices.manage')->name('devices.pending.ignore');
     Route::get('/devices/{device}', [DeviceController::class, 'show'])->middleware('permission:devices.view')->name('devices.show');
     Route::get('/devices/{device}/edit', [DeviceController::class, 'edit'])->middleware('permission:devices.manage')->name('devices.edit');
     Route::put('/devices/{device}', [DeviceController::class, 'update'])->middleware('permission:devices.manage')->name('devices.update');
     Route::patch('/devices/{device}/status', [DeviceController::class, 'updateStatus'])->middleware('permission:devices.manage')->name('devices.status.update');
-    Route::post('/devices/{device}/credentials/regenerate', [DeviceController::class, 'regenerateCredential'])->middleware('permission:devices.manage')->name('devices.credentials.regenerate');
+    Route::post('/devices/{device}/release', [DeviceController::class, 'release'])->middleware('permission:devices.manage')->name('devices.release');
 
     Route::get('/settings', [SettingsController::class, 'edit'])->middleware('permission:devices.manage')->name('settings.edit');
     Route::put('/settings', [SettingsController::class, 'update'])->middleware('permission:devices.manage')->name('settings.update');

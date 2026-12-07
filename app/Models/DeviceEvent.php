@@ -16,6 +16,7 @@ class DeviceEvent extends Model
         'temperature_out',
         'delta',
         'details',
+        'values',
         'received_at',
     ];
 
@@ -25,6 +26,7 @@ class DeviceEvent extends Model
             'temperature_in' => 'float',
             'temperature_out' => 'float',
             'delta' => 'float',
+            'values' => 'array',
             'received_at' => 'datetime',
         ];
     }

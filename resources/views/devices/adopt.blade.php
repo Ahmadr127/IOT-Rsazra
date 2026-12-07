@@ -1,0 +1,47 @@
+<x-app-layout>
+    <x-slot name="header">
+        <div class="flex items-center gap-2 text-sm"><a href="{{ route('devices.index') }}" class="text-zinc-500 hover:text-zinc-900">Perangkat</a><span class="text-zinc-300">/</span><h1 class="font-semibold text-zinc-900">Adopsi papan {{ $pending->mac_address }}</h1></div>
+    </x-slot>
+
+    @if (session('mqttWarning'))
+        <div class="notice-err mb-4">{{ session('mqttWarning') }}</div>
+    @endif
+
+    <form method="POST" action="{{ route('devices.adopt.store', $pending) }}" class="space-y-4"
+          x-data="{ target: @js((string) old('target', 'new')) }">
+        @csrf
+        <section class="panel">
+            <div class="panel-head"><h2 class="panel-title">Papan yang menunggu</h2></div>
+            <dl class="grid gap-px bg-zinc-200 text-sm sm:grid-cols-4">
+                <div class="bg-white px-4 py-2"><dt class="metric-label">MAC</dt><dd class="font-mono">{{ $pending->mac_address }}</dd></div>
+                <div class="bg-white px-4 py-2"><dt class="metric-label">Kode</dt><dd class="font-mono font-semibold">{{ $pending->code }}</dd></div>
+                <div class="bg-white px-4 py-2"><dt class="metric-label">Firmware</dt><dd class="font-mono">{{ $pending->firmware_version ?: '—' }}</dd></div>
+                <div class="bg-white px-4 py-2"><dt class="metric-label">Probe DS18B20</dt><dd class="font-mono">{{ count($probes) }}</dd></div>
+            </dl>
+            <div class="panel-body space-y-3 text-sm">
+                <p class="text-zinc-600">Pastikan kode di atas sama dengan kode yang tercetak di serial monitor papan (<code class="font-mono">kode adopsi ...</code>), supaya yang diadopsi benar papan Anda.</p>
+                <div class="max-w-md space-y-2">
+                    <x-input-label for="target" value="Adopsi sebagai" />
+                    <select id="target" name="target" x-model="target" class="field font-mono text-sm">
+                        <option value="new">Perangkat baru</option>
+                        @foreach ($existing as $d)
+                            <option value="{{ $d->id }}">Gantikan papan {{ $d->identifier }} · {{ $d->name }}</option>
+                        @endforeach
+                    </select>
+                    <p class="hint" x-show="target !== 'new'">Riwayat, aturan dan pengaturan sensor perangkat itu tetap; login lamanya diganti, jadi papan lama (bila masih menyala) tidak bisa masuk lagi. Bila probe di papan ini berbeda, pilih ulang di halaman Ubah setelahnya.</p>
+                    @if ($previous)<p class="notice-warn text-xs">Papan ini sebelumnya terhubung sebagai <b class="font-mono">{{ $previous->identifier }}</b>. Pilih "Gantikan papan {{ $previous->identifier }}" untuk menyambungkannya kembali.</p>@endif
+                </div>
+            </div>
+        </section>
+
+        <section class="panel" x-show="target === 'new'">
+            <div class="panel-head"><h2 class="panel-title">Perangkat baru</h2></div>
+            <fieldset class="panel-body" :disabled="target !== 'new'">@include('devices._form')</fieldset>
+        </section>
+
+        <div class="flex justify-end gap-2">
+            <a href="{{ route('devices.index') }}" class="btn-secondary">Batal</a>
+            <button type="submit" class="btn-primary">Adopsi papan</button>
+        </div>
+    </form>
+</x-app-layout>

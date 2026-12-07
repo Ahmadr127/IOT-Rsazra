@@ -8,6 +8,7 @@
      Usage: @include('partials.live-refresh', ['ids' => [...]])
      Options: 'only' => [identifiers] limits messages to those devices (default:
      any device on the page plus events from others, which change summaries).
+     Changes in the adoption lobby only reload a page that shows #pending-devices.
      Pages can listen for "live-refresh:swapped" to re-initialise widgets. --}}
 <script src="https://cdn.jsdelivr.net/npm/pusher-js@8.4.0/dist/web/pusher.min.js"></script>
 <script>
@@ -116,6 +117,10 @@
             });
             pusher.subscribe('private-devices').bind('device.updated', (message) => {
                 const identifier = message.identifier;
+                if (message.kind === 'lobby') {
+                    if (document.getElementById('pending-devices')) refresh();
+                    return;
+                }
                 if (only && !only.includes(identifier)) return;
                 lastHeard.set(identifier, Date.now());
                 if (message.kind === 'reading') {

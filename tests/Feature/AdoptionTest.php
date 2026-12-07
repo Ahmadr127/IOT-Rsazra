@@ -1,0 +1,267 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Device;
+use App\Models\PendingDevice;
+use App\Models\User;
+use App\Services\DeviceAdoption;
+use App\Services\DeviceIngest;
+use App\Services\Mqtt\BrokerAccounts;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+// Adoption of new boards from the lobby, sensor setup per profile, and
+// release. The broker is replaced by a recorder: tests never touch Mosquitto.
+class AdoptionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const CLAIM = '0123456789abcdef0123456789abcdef';
+
+    /** Broker calls, in order: [method, ...arguments]. */
+    private \ArrayObject $calls;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->calls = new \ArrayObject;
+        $this->app->instance(BrokerAccounts::class, new class($this->calls) extends BrokerAccounts
+        {
+            public function __construct(private \ArrayObject $calls) {}
+
+            public function isConfigured(): bool
+            {
+                return true;
+            }
+
+            public function syncDevice(Device $device, string $token): void
+            {
+                $this->calls[] = ['syncDevice', $device->identifier, $token];
+            }
+
+            public function deleteDevice(Device $device): void
+            {
+                $this->calls[] = ['deleteDevice', $device->identifier];
+            }
+
+            public function setEnabled(Device $device): void {}
+
+            public function publish(string $topic, string $payload, bool $retain = false): void
+            {
+                $this->calls[] = ['publish', $topic, $payload, $retain];
+            }
+        });
+    }
+
+    private function hello(string $claim = self::CLAIM, string $mac = 'AA:BB:CC:DD:EE:01', array $probes = []): ?PendingDevice
+    {
+        return app(DeviceAdoption::class)->recordHello($claim, json_encode([
+            'mac' => $mac, 'fw' => '2.0.0', 'code' => strtoupper(substr($claim, -4)), 'cfg' => 0, 'probes' => $probes,
+        ]));
+    }
+
+    /** @return list<array> publishes to a topic */
+    private function published(string $topic): array
+    {
+        return array_values(array_filter($this->calls->getArrayCopy(), fn ($c) => $c[0] === 'publish' && $c[1] === $topic));
+    }
+
+    private function acForm(array $overrides = []): array
+    {
+        return array_merge([
+            'target' => 'new', 'identifier' => 'AC-SERVER-02', 'name' => 'AC ruang server 2', 'location' => 'Lantai 2',
+            'is_enabled' => '1', 'profile' => 'ac_temperature', 'onewire_pin' => '4', 'interval_seconds' => '2',
+            'inlet_rom' => '28B641DC0000009C', 'outlet_rom' => '282980D8000000E8',
+            'temp_high' => '30', 'delta_min' => '3', 'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
+        ], $overrides);
+    }
+
+    public function test_hello_lists_the_board_and_bad_messages_are_ignored(): void
+    {
+        $this->hello(probes: [['rom' => '28b641dc0000009c', 't' => 24.5]]);
+        $this->hello();  // repeated hello updates, does not duplicate
+
+        $pending = PendingDevice::query()->sole();
+        $this->assertSame('AA:BB:CC:DD:EE:01', $pending->mac_address);
+        $this->assertSame('CDEF', $pending->code);
+
+        $this->assertNull(app(DeviceAdoption::class)->recordHello('not-a-claim', '{"mac":"AA:BB:CC:DD:EE:02"}'));
+        $this->assertNull(app(DeviceAdoption::class)->recordHello(str_repeat('a', 32), '{"mac":"nope"}'));
+        $this->assertSame(1, PendingDevice::query()->count());
+
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin)->get(route('devices.index'))
+            ->assertOk()->assertSee('Perangkat baru menunggu')->assertSee('AA:BB:CC:DD:EE:01')->assertDontSee(self::CLAIM);
+    }
+
+    public function test_admin_adopts_a_board_as_a_new_ac_device(): void
+    {
+        $pending = $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5], ['rom' => '282980D8000000E8', 't' => 18.0]]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk()->assertSee('28B641DC0000009C · 24.50 °C');
+
+        $response = $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm());
+
+        $device = Device::query()->where('identifier', 'AC-SERVER-02')->firstOrFail();
+        $response->assertRedirect(route('devices.show', $device));
+        $this->assertSame('AA:BB:CC:DD:EE:01', $device->mac_address);
+        $this->assertTrue($device->isAdopted());
+        $this->assertSame(1, $device->config_version);
+        $this->assertSame(['in', 'out'], $device->channels->pluck('key')->all());
+
+        // The broker login matches the stored hash and goes to this board's reply topic only.
+        [, , $token] = collect($this->calls)->firstWhere(0, 'syncDevice');
+        $this->assertSame(hash('sha256', $token), $device->api_token_hash);
+        $reply = $this->published('rsazra/lobby/reply/'.self::CLAIM);
+        $this->assertSame(['id' => 'AC-SERVER-02', 'token' => $token], json_decode($reply[0][2], true));
+        $this->assertTrue($reply[0][3]);
+
+        $config = json_decode($this->published('rsazra/devices/AC-SERVER-02/config')[0][2], true);
+        $this->assertSame(1, $config['v']);
+        $this->assertSame(['key' => 'in', 'type' => 'ds18b20', 'rom' => '28B641DC0000009C'], $config['channels'][0]);
+
+        // The board logs in as itself: the retained login is removed and the lobby entry goes.
+        $this->assertSame(0, PendingDevice::query()->count());
+        app(DeviceAdoption::class)->confirmOnline($device);
+        $this->assertSame('', $this->published('rsazra/lobby/reply/'.self::CLAIM)[1][2]);
+        $this->assertNull($device->fresh()->adoption_claim);
+    }
+
+    public function test_duplicate_identifier_is_rejected_and_nothing_is_sent(): void
+    {
+        Device::query()->create(['identifier' => 'AC-SERVER-02', 'name' => 'x', 'device_type' => 'x', 'is_enabled' => true]);
+        $pending = $this->hello();
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('devices.adopt.store', $pending), $this->acForm())
+            ->assertSessionHasErrors('identifier');
+        $this->assertCount(0, $this->calls);
+    }
+
+    public function test_board_can_replace_the_board_of_an_existing_device_and_keep_its_history(): void
+    {
+        $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->forceFill(['adopted_at' => now()])->save();
+        $device->events()->create(['event_type' => 'ALARM', 'state' => 'ALARM', 'received_at' => now()]);
+        $pending = $this->hello();
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('devices.adopt.store', $pending), ['target' => (string) $device->id])
+            ->assertRedirect();
+
+        $device->refresh();
+        $this->assertSame('AA:BB:CC:DD:EE:01', $device->mac_address);
+        $this->assertSame(1, $device->events()->count());
+        $this->assertCount(1, $this->published('rsazra/lobby/reply/'.self::CLAIM));
+    }
+
+    public function test_pressure_device_is_judged_by_its_channel_limits(): void
+    {
+        $pending = $this->hello();
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('devices.adopt.store', $pending), [
+                'target' => 'new', 'identifier' => 'O2-LINE-01', 'name' => 'Jalur oksigen', 'profile' => 'pressure',
+                'interval_seconds' => '2', 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
+                'channels' => [['label' => 'O2 utama', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10',
+                    'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5', 'rule_min' => '3', 'rule_max' => '6']],
+            ])->assertRedirect();
+
+        $device = Device::query()->where('identifier', 'O2-LINE-01')->firstOrFail()->load('channels');
+        $config = json_decode($this->published('rsazra/devices/O2-LINE-01/config')[0][2], true);
+        $this->assertEquals(['key' => 'p1', 'type' => 'analog', 'pin' => 34, 'divider' => 1.5, 'v_min' => 0.5, 'v_max' => 4.5, 'min' => 0, 'max' => 10], $config['channels'][0]);
+
+        $ingest = app(DeviceIngest::class);
+        $read = function (?float $v) use ($ingest, $device) {
+            $ingest->recordReading($device, ['r' => [['k' => 'p1', 'v' => $v]]]);
+
+            return $device->live_state;
+        };
+        $this->travelTo(now()->startOfMinute());
+        $this->assertSame('NORMAL', $read(4.2));
+        $this->assertSame(4.2, $device->channels->first()->fresh()->live_value);
+        $this->travel(2)->seconds();
+        $read(2.5);                                  // below 3 bar: abnormal starts
+        $this->travel(3)->seconds();
+        $this->assertSame('ALARM', $read(2.5));      // held 3 s
+        $this->assertStringContainsString('O2 utama 2.50 bar di bawah minimum 3.00 bar', $device->events()->sole()->details);
+        $this->assertSame(['p1' => 2.5], $device->events()->sole()->values);
+
+        $this->travel(2)->seconds();
+        $read(null);
+        $this->travel(4)->seconds();
+        $this->assertSame('SENSOR_FAULT', $read(null));
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))
+            ->get(route('devices.show', $device))->assertOk()->assertSee('O2 utama')->assertSee('Riwayat pembacaan');
+    }
+
+    public function test_pressure_form_rejects_shared_pins_and_bad_ranges(): void
+    {
+        $pending = $this->hello();
+        $channel = ['label' => 'A', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10', 'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5'];
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('devices.adopt.store', $pending), [
+                'target' => 'new', 'identifier' => 'P-01', 'name' => 'P', 'profile' => 'pressure', 'interval_seconds' => '2',
+                'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
+                'channels' => [$channel, $channel + [], array_merge($channel, ['pin' => '25', 'v_max' => '0.2'])],
+            ])
+            ->assertSessionHasErrors(['channels.0.pin', 'channels.2.pin', 'channels.2.v_max']);
+        $this->assertSame(0, Device::query()->count());
+    }
+
+    public function test_info_with_an_old_config_version_resends_the_setup(): void
+    {
+        $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->forceFill(['adopted_at' => now()])->save();
+        $device->forceFill(['config_version' => 3])->save();
+
+        app(DeviceAdoption::class)->recordInfo($device, json_encode(['mac' => 'AA:BB:CC:DD:EE:09', 'fw' => '2.0.0', 'cfg' => 0, 'probes' => []]));
+        $this->assertCount(1, $this->published('rsazra/devices/AC-SERVER-01/config'));
+        $this->assertSame('AA:BB:CC:DD:EE:09', $device->fresh()->mac_address);
+
+        app(DeviceAdoption::class)->recordInfo($device->fresh(), json_encode(['mac' => 'AA:BB:CC:DD:EE:09', 'cfg' => 3]));
+        $this->assertCount(1, $this->published('rsazra/devices/AC-SERVER-01/config'));
+    }
+
+    public function test_release_sends_a_retained_reset_and_finishes_when_the_board_is_back_in_the_lobby(): void
+    {
+        $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->forceFill(['adopted_at' => now()])->save();
+        $device->forceFill(['mac_address' => 'AA:BB:CC:DD:EE:01'])->save();
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('devices.release', $device))->assertRedirect(route('devices.show', $device));
+
+        $device->refresh();
+        $this->assertFalse($device->isAdopted());
+        $this->assertTrue($device->release_pending);
+        $reset = $this->published('rsazra/devices/AC-SERVER-01/cmd');
+        $this->assertSame(['cmd' => 'reset'], json_decode($reset[0][2], true));
+        $this->assertTrue($reset[0][3]);
+
+        $this->hello();  // the board forgot its login and is back
+        $this->assertFalse($device->fresh()->release_pending);
+        $this->assertContains(['deleteDevice', 'AC-SERVER-01'], $this->calls);
+        $this->assertSame('', $this->published('rsazra/devices/AC-SERVER-01/cmd')[1][2]);
+        $this->assertSame('AC-SERVER-01', PendingDevice::query()->sole()->previousDevice()->identifier);
+    }
+
+    public function test_reading_in_firmware_2_format_is_accepted_for_ac_devices(): void
+    {
+        $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->channels()->create(['key' => 'in', 'label' => 'INLET', 'type' => 'ds18b20', 'role' => 'inlet', 'unit' => '°C', 'settings' => ['rom' => null]]);
+        $device->channels()->create(['key' => 'out', 'label' => 'OUTLET', 'type' => 'ds18b20', 'role' => 'outlet', 'unit' => '°C', 'settings' => ['rom' => null], 'position' => 1]);
+        $device->load('channels');
+
+        app(DeviceIngest::class)->recordReading($device, ['r' => [['k' => 'in', 'v' => 24.5], ['k' => 'out', 'v' => 18.25], ['k' => 'x', 'v' => 1]]]);
+
+        $device->refresh();
+        $this->assertSame(24.5, $device->live_temperature_in);
+        $this->assertSame(6.25, $device->live_delta);
+        $this->assertSame(['in' => 24.5, 'out' => 18.25], $device->readings()->sole()->values);
+        $this->assertIsString(DeviceIngest::parse($device, ['r' => [['k' => 'in', 'v' => 'hot']]]));
+    }
+}

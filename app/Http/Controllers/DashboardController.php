@@ -15,7 +15,7 @@ class DashboardController extends Controller
 
     public function __invoke(): View
     {
-        $allDevices = Device::query()->with('latestEvent')->orderBy('name')->get();
+        $allDevices = Device::query()->with(['latestEvent', 'channels'])->orderBy('name')->get();
         $devices = $allDevices->filter(fn (Device $d) => $d->live_at !== null || $d->latestEvent !== null)->values();
 
         $conditions = $allDevices->mapWithKeys(fn (Device $d) => [$d->id => $d->currentCondition()]);
@@ -32,7 +32,8 @@ class DashboardController extends Controller
             ->limit(20)
             ->get();
 
-        $chartDevice = $devices->first();
+        // The temperature trend shows the first AC device with data.
+        $chartDevice = $devices->first(fn (Device $d) => $d->isAcTemperature());
         $points = collect();
         if ($chartDevice) {
             $since = now()->subMinutes(self::CHART_MINUTES);

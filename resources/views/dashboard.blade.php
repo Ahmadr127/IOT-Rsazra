@@ -25,7 +25,7 @@
                 <a href="{{ route('devices.index') }}" class="text-xs text-azra-500 hover:underline">Kelola perangkat</a>
             </div>
             @if ($allDevices->isEmpty())
-                <p class="panel-body text-sm text-zinc-500">Belum ada perangkat. <a href="{{ route('devices.index') }}" class="text-azra-500 hover:underline">Daftarkan perangkat</a>.</p>
+                <p class="panel-body text-sm text-zinc-500">Belum ada perangkat. <a href="{{ route('devices.index') }}" class="text-azra-500 hover:underline">Adopsi papan baru</a>.</p>
             @else
                 <div class="overflow-x-auto">
                     <table class="table-ops">
@@ -35,12 +35,27 @@
                                 @php $c = $conditions[$d->id]; $online = $d->isOnline(); @endphp
                                 <tr class="{{ $online ? '' : 'text-zinc-400' }}">
                                     <td><a href="{{ route('devices.show', $d) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-azra-500">{{ $d->identifier }}</a><p class="text-xs text-zinc-500">{{ $d->name }}</p></td>
-                                    <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
+                                    @if ($d->isAcTemperature())
+                                        <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
+                                    @else
+                                        <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">{{ \App\Models\Device::PROFILES[$d->profile] ?? $d->profile }}</span></td>
+                                    @endif
                                     <td><x-device.connection-badge :device="$d" live /></td>
                                     <td>@if ($c)<x-device.state-badge :state="$c['state']" :identifier="$d->identifier" />@else<span class="text-xs text-zinc-400">—</span>@endif</td>
-                                    <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_in" data-format="1">{{ $fmt($c['temperature_in'] ?? null) }}</span></td>
-                                    <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_out" data-format="1">{{ $fmt($c['temperature_out'] ?? null) }}</span></td>
-                                    <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="delta" data-format="signed1">{{ isset($c['delta']) ? sprintf('%+.1f', $c['delta']) : '—' }}</span></td>
+                                    @if ($d->isAcTemperature())
+                                        <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_in" data-format="1">{{ $fmt($c['temperature_in'] ?? null) }}</span></td>
+                                        <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_out" data-format="1">{{ $fmt($c['temperature_out'] ?? null) }}</span></td>
+                                        <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="delta" data-format="signed1">{{ isset($c['delta']) ? sprintf('%+.1f', $c['delta']) : '—' }}</span></td>
+                                    @else
+                                        {{-- Other sensor types: their own channel values instead of inlet / outlet / ΔT. --}}
+                                        <td colspan="3" class="text-right font-mono text-xs tabular-nums">
+                                            @forelse ($d->channels as $ch)
+                                                <span class="ml-3 whitespace-nowrap"><span class="text-zinc-500">{{ $ch->label }}</span> <span data-live="{{ $d->identifier }}" data-field="ch_{{ $ch->key }}" data-format="2">{{ $ch->live_value === null ? '—' : number_format($ch->live_value, 2) }}</span> {{ $ch->unit }}</span>
+                                            @empty
+                                                —
+                                            @endforelse
+                                        </td>
+                                    @endif
                                     <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600"><span data-live="{{ $d->identifier }}" data-field="at" data-format="datetime">{{ $d->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></td>
                                 </tr>
                             @endforeach

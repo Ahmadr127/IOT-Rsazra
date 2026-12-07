@@ -21,10 +21,29 @@ class Device extends Model
         'rule_confirm_seconds',
         'rule_clear_seconds',
         'rule_online_timeout_seconds',
+        'profile',
+        'reading_interval_ms',
+        'onewire_pin',
     ];
 
     protected $hidden = [
         'api_token_hash',
+        'adoption_claim',
+    ];
+
+    /** Same as the column defaults, so a new model knows them before it is reloaded. */
+    protected $attributes = [
+        'profile' => 'ac_temperature',
+        'config_version' => 0,
+        'reading_interval_ms' => 2000,
+        'onewire_pin' => 4,
+        'release_pending' => false,
+    ];
+
+    /** What a device measures; decides its channels and detection rules. */
+    public const PROFILES = [
+        'ac_temperature' => 'Suhu AC (inlet / outlet)',
+        'pressure' => 'Tekanan',
     ];
 
     protected function casts(): array
@@ -44,6 +63,14 @@ class Device extends Model
             'rule_confirm_seconds' => 'integer',
             'rule_clear_seconds' => 'integer',
             'rule_online_timeout_seconds' => 'integer',
+            'adopted_at' => 'datetime',
+            'release_pending' => 'boolean',
+            'config_version' => 'integer',
+            'applied_config_version' => 'integer',
+            'reading_interval_ms' => 'integer',
+            'onewire_pin' => 'integer',
+            'hardware' => 'array',
+            'hardware_at' => 'datetime',
         ];
     }
 
@@ -60,6 +87,51 @@ class Device extends Model
     public function readings(): HasMany
     {
         return $this->hasMany(DeviceReading::class);
+    }
+
+    public function channels(): HasMany
+    {
+        return $this->hasMany(DeviceChannel::class)->orderBy('position')->orderBy('id');
+    }
+
+    public function isAdopted(): bool
+    {
+        return $this->adopted_at !== null;
+    }
+
+    public function isAcTemperature(): bool
+    {
+        return $this->profile === 'ac_temperature';
+    }
+
+    /** Channel key holding the given role (inlet/outlet); "in"/"out" when none is set. */
+    public function roleKey(string $role): string
+    {
+        $channel = $this->channels->firstWhere('role', $role);
+
+        return $channel?->key ?? ($role === 'inlet' ? 'in' : 'out');
+    }
+
+    /**
+     * The sensor setup sent to the board (retained on <prefix>/<id>/config).
+     * Channels that are not complete yet (probe not chosen) are left out.
+     *
+     * @return array<string, mixed>
+     */
+    public function sensorConfig(): array
+    {
+        return [
+            'v' => $this->config_version,
+            'interval_ms' => $this->reading_interval_ms,
+            'onewire_pin' => $this->onewire_pin,
+            'channels' => $this->channels->filter->isComplete()->map->toConfig()->values()->all(),
+        ];
+    }
+
+    /** @return list<array{rom: string, t: ?float}> DS18B20 probes the board last reported */
+    public function probes(): array
+    {
+        return $this->hardware['probes'] ?? [];
     }
 
     /**

@@ -22,6 +22,7 @@
         <!-- Never touch the real MQTT broker from tests. -->
         <env name="MQTT_USERNAME" value=""/>
         <env name="MQTT_PASSWORD" value=""/>
+        <env name="MQTT_LOBBY_PASSWORD" value=""/>
         <env name="CACHE_STORE" value="array"/>
         <!-- Tests wipe the database (RefreshDatabase): always use the separate
              test database, never the live one. Postgres-only SQL is used, so no SQLite. -->

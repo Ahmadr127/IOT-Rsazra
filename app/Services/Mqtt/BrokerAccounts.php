@@ -8,13 +8,20 @@ use PhpMqtt\Client\Exceptions\DataTransferException;
 use PhpMqtt\Client\MqttClient;
 use RuntimeException;
 
-// Manages device accounts on Mosquitto through its dynamic-security plugin.
-// Each device may only publish under its own topic and read its own /cmd topic.
+// Manages accounts on Mosquitto through its dynamic-security plugin.
+// - Each adopted device may only publish its own /reading, /status and /info
+//   and read its own /cmd and /config.
+// - The shared "lobby" account (used by boards that are not adopted yet) may
+//   only publish <lobby>/hello/<client id> and read <lobby>/reply/<client id>.
+//   A board's client ID is a random claim ID, so one board cannot read the
+//   login that the website sends to another.
 class BrokerAccounts
 {
     private const CONTROL_TOPIC = '$CONTROL/dynamic-security/v1';
 
     public const BACKEND_ROLE = 'iot-backend';
+
+    public const LOBBY_ROLE = 'iot-lobby';
 
     public function isConfigured(): bool
     {
@@ -25,6 +32,7 @@ class BrokerAccounts
     public function ensureBackendRole(): void
     {
         $prefix = config('mqtt.topic_prefix');
+        $lobby = config('mqtt.lobby_prefix');
 
         $this->run([
             ['command' => 'deleteRole', 'rolename' => self::BACKEND_ROLE],
@@ -33,8 +41,43 @@ class BrokerAccounts
             ['command' => 'createRole', 'rolename' => self::BACKEND_ROLE, 'acls' => [
                 ['acltype' => 'subscribePattern', 'topic' => "{$prefix}/#", 'allow' => true],
                 ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/cmd", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/config", 'allow' => true],
+                // Only to clear a released device's retained status and info.
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/status", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/info", 'allow' => true],
+                ['acltype' => 'subscribePattern', 'topic' => "{$lobby}/hello/+", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$lobby}/reply/+", 'allow' => true],
             ]],
             ['command' => 'addClientRole', 'username' => config('mqtt.username'), 'rolename' => self::BACKEND_ROLE],
+        ]);
+    }
+
+    public function lobbyIsConfigured(): bool
+    {
+        return filled(config('mqtt.lobby_password'));
+    }
+
+    // (Re)creates the shared lobby account with the password from .env
+    // (MQTT_LOBBY_PASSWORD, also built into the firmware as lobby_password).
+    public function ensureLobby(): void
+    {
+        if (! $this->lobbyIsConfigured()) {
+            throw new RuntimeException('MQTT_LOBBY_PASSWORD is not set.');
+        }
+        $lobby = config('mqtt.lobby_prefix');
+        $username = config('mqtt.lobby_username');
+
+        $this->run([
+            ['command' => 'deleteClient', 'username' => $username],
+            ['command' => 'deleteRole', 'rolename' => self::LOBBY_ROLE],
+        ], ignoreErrors: true);
+        $this->run([
+            ['command' => 'createRole', 'rolename' => self::LOBBY_ROLE, 'acls' => [
+                ['acltype' => 'publishClientSend', 'topic' => "{$lobby}/hello/%c", 'allow' => true],
+                ['acltype' => 'subscribePattern', 'topic' => "{$lobby}/reply/%c", 'allow' => true],
+            ]],
+            ['command' => 'createClient', 'username' => $username, 'password' => config('mqtt.lobby_password'),
+                'roles' => [['rolename' => self::LOBBY_ROLE]]],
         ]);
     }
 
@@ -48,8 +91,11 @@ class BrokerAccounts
         $this->run([['command' => 'deleteRole', 'rolename' => $role]], ignoreErrors: true);
         $this->run([
             ['command' => 'createRole', 'rolename' => $role, 'acls' => [
-                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/{$id}/#", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/{$id}/reading", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/{$id}/status", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/{$id}/info", 'allow' => true],
                 ['acltype' => 'subscribeLiteral', 'topic' => "{$prefix}/{$id}/cmd", 'allow' => true],
+                ['acltype' => 'subscribeLiteral', 'topic' => "{$prefix}/{$id}/config", 'allow' => true],
             ]],
             ['command' => 'addClientRole', 'username' => $id, 'rolename' => $role],
         ], ignoreErrors: true);
@@ -65,6 +111,22 @@ class BrokerAccounts
         $this->run([['command' => 'createClient', 'username' => $id, 'password' => $token]]);
         $this->syncRole($device);
         $this->setEnabled($device);
+    }
+
+    // Removes the device's broker login (after "Lepas perangkat").
+    public function deleteDevice(Device $device): void
+    {
+        $this->run([
+            ['command' => 'deleteClient', 'username' => $device->identifier],
+            ['command' => 'deleteRole', 'rolename' => "device-{$device->identifier}"],
+        ], ignoreErrors: true);
+    }
+
+    // Publishes one message with the website's account. An empty retained
+    // payload removes a retained message from the broker.
+    public function publish(string $topic, string $payload, bool $retain = false): void
+    {
+        $this->withClient(fn (MqttClient $client) => $client->publish($topic, $payload, 1, $retain));
     }
 
     public function setEnabled(Device $device): void

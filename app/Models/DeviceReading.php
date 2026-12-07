@@ -17,6 +17,7 @@ class DeviceReading extends Model
         'temperature_in',
         'temperature_out',
         'delta',
+        'values',
         'recorded_at',
     ];
 
@@ -26,6 +27,7 @@ class DeviceReading extends Model
             'temperature_in' => 'float',
             'temperature_out' => 'float',
             'delta' => 'float',
+            'values' => 'array',
             'recorded_at' => 'datetime',
         ];
     }

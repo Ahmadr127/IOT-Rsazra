@@ -3,15 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Models\Device;
+use App\Models\DeviceChannel;
+use App\Models\PendingDevice;
+use App\Services\DeviceAdoption;
 use App\Services\Mqtt\BrokerAccounts;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
-use Throwable;
+use App\Support\DeviceSetup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Crypt;
-use Illuminate\Validation\Rule;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Throwable;
 
 class DeviceController extends Controller
 {
@@ -19,38 +21,13 @@ class DeviceController extends Controller
     {
         return view('devices.index', [
             'devices' => Device::query()->orderBy('name')->paginate(15),
+            'pending' => PendingDevice::query()->orderByDesc('last_seen_at')->get(),
         ]);
-    }
-
-    public function create(): View
-    {
-        return view('devices.create', ['device' => new Device]);
-    }
-
-    public function store(Request $request): RedirectResponse
-    {
-        $data = $this->validatedData($request);
-        $data['is_enabled'] = $request->boolean('is_enabled');
-        $token = $this->newToken();
-        $data['api_token_hash'] = hash('sha256', $token);
-
-        $device = Device::create($data);
-
-        return redirect()->route('devices.show', $device)
-            ->with('status', 'device-created')
-            ->with('mqttWarning', $this->syncBroker(fn ($broker) => $broker->syncDevice($device, $token)))
-            ->with('issuedDeviceToken', Crypt::encryptString($token))
-            ->with('issuedDeviceTokenDeviceId', $device->getKey());
     }
 
     public function show(Request $request, Device $device): View
     {
-        $encryptedToken = $request->session()->pull('issuedDeviceToken');
-        $tokenDeviceId = $request->session()->pull('issuedDeviceTokenDeviceId');
-        $issuedToken = $tokenDeviceId === $device->getKey() && is_string($encryptedToken)
-            ? Crypt::decryptString($encryptedToken)
-            : null;
-
+        $device->load('channels');
         $current = $device->currentCondition();
         $recentEvents = $device->events()->latest('received_at')->limit(20)->get();
 
@@ -58,40 +35,66 @@ class DeviceController extends Controller
         // so skip building the long-term history for them.
         $history = $request->hasHeader('X-Live-Refresh') ? [] : $this->history($device);
 
-        return view('devices.show', compact('device', 'issuedToken', 'current', 'recentEvents', 'history'));
+        return view('devices.show', compact('device', 'current', 'recentEvents', 'history'));
     }
 
+    /** Line colours for history series, in channel order. */
+    private const SERIES_COLORS = ['#007774', '#71717a', '#2563eb', '#a16207'];
+
     /**
-     * Temperature history from the hourly summaries, in three ranges:
-     * last 24 hours per hour, last 30 days per day, last 12 months per month.
+     * History per channel from the hourly summaries, in three ranges: last
+     * 24 hours per hour, last 30 days per day, last 12 months per month.
+     * AC devices show inlet/outlet averages and the highest inlet; other
+     * devices show the average of every channel.
      *
-     * @return array<string, array{labels: list<string>, in_avg: list<?float>, out_avg: list<?float>, in_max: list<?float>}>
+     * @return array<string, array{labels: list<string>, unit: string, datasets: list<array<string, mixed>>}>
      */
     private function history(Device $device): array
     {
         $tz = config('app.display_timezone');
-        $rows = DB::table('device_reading_hourly')
+        $rows = DB::table('device_channel_hourly')
             ->where('device_id', $device->id)
             ->where('hour', '>=', now()->subMonths(12)->startOfMonth())
             ->orderBy('hour')
-            ->get(['hour', 'temp_in_avg', 'temp_out_avg', 'temp_in_max', 'samples'])
+            ->get(['channel_key', 'hour', 'value_avg', 'value_max', 'samples'])
             ->map(function ($r) use ($tz) {
                 $r->at = Carbon::parse($r->hour)->setTimezone($tz);
 
                 return $r;
             });
 
-        $series = function ($rows, string $keyFormat, string $labelFormat) {
+        $lines = [];
+        foreach ($device->channels->values() as $i => $channel) {
+            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} rata-rata", 'col' => 'value_avg',
+                'color' => self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => false];
+            if ($channel->role === 'inlet' || ! $device->isAcTemperature()) {
+                $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi", 'col' => 'value_max',
+                    'color' => $device->isAcTemperature() ? '#dc2626' : self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => true];
+            }
+        }
+        $unit = $device->channels->first()?->unit ?? '°C';
+
+        $series = function ($rows, string $keyFormat, string $labelFormat) use ($lines, $unit) {
             $groups = $rows->groupBy(fn ($r) => $r->at->format($keyFormat));
-            $weighted = fn ($g, $col) => $g->sum('samples') > 0 && $g->whereNotNull($col)->isNotEmpty()
-                ? round($g->sum(fn ($r) => (float) $r->{$col} * $r->samples) / $g->whereNotNull($col)->sum('samples'), 2)
-                : null;
+            $value = function ($group, string $key, string $col) {
+                $g = $group->where('channel_key', $key)->whereNotNull($col);
+                if ($g->isEmpty()) {
+                    return null;
+                }
+                if ($col === 'value_max') {
+                    return (float) $g->max($col);
+                }
+
+                return $g->sum('samples') > 0 ? round($g->sum(fn ($r) => (float) $r->{$col} * $r->samples) / $g->sum('samples'), 2) : null;
+            };
 
             return [
                 'labels' => $groups->map(fn ($g) => $g->first()->at->format($labelFormat))->values()->all(),
-                'in_avg' => $groups->map(fn ($g) => $weighted($g, 'temp_in_avg'))->values()->all(),
-                'out_avg' => $groups->map(fn ($g) => $weighted($g, 'temp_out_avg'))->values()->all(),
-                'in_max' => $groups->map(fn ($g) => $g->max('temp_in_max') === null ? null : (float) $g->max('temp_in_max'))->values()->all(),
+                'unit' => $unit,
+                'datasets' => array_map(fn ($line) => [
+                    'label' => $line['label'], 'color' => $line['color'], 'dashed' => $line['dashed'],
+                    'data' => $groups->map(fn ($g) => $value($g, $line['key'], $line['col']))->values()->all(),
+                ], $lines),
             ];
         };
 
@@ -104,16 +107,100 @@ class DeviceController extends Controller
 
     public function edit(Device $device): View
     {
-        return view('devices.edit', compact('device'));
+        $device->load('channels');
+
+        return view('devices.edit', [
+            'device' => $device,
+            'form' => DeviceSetup::formValues($device),
+            'probes' => $device->probes(),
+        ]);
     }
 
-    public function update(Request $request, Device $device): RedirectResponse
+    public function update(Request $request, Device $device, DeviceAdoption $adoption): RedirectResponse
     {
-        $data = $this->validatedData($request, $device);
-        $data['is_enabled'] = $request->boolean('is_enabled');
-        $device->update($data);
+        $data = DeviceSetup::validate($request);
+        $setupChanged = DB::transaction(function () use ($device, $data, $request) {
+            $changed = DeviceSetup::apply($device, $data, $request->boolean('is_enabled'));
+            if ($changed) {
+                $device->forceFill(['config_version' => $device->config_version + 1])->save();
+            }
 
-        return redirect()->route('devices.index')->with('status', 'device-updated');
+            return $changed;
+        });
+        // Also resend when the board has not confirmed the current setup yet.
+        $warning = $setupChanged || $device->config_version !== $device->applied_config_version
+            ? $this->syncBroker(fn () => $adoption->publishConfig($device->fresh('channels')))
+            : null;
+
+        return redirect()->route('devices.show', $device)->with('status', 'device-updated')->with('mqttWarning', $warning);
+    }
+
+    /** Sends a waiting board the adoption form. */
+    public function adoptForm(PendingDevice $pending): View
+    {
+        $previous = $pending->previousDevice();
+
+        return view('devices.adopt', [
+            'pending' => $pending,
+            'previous' => $previous,
+            'existing' => Device::query()->orderBy('identifier')->get(['id', 'identifier', 'name']),
+            'device' => new Device,
+            'form' => DeviceSetup::formValues(new Device),
+            'probes' => $pending->probes(),
+        ]);
+    }
+
+    public function adopt(Request $request, PendingDevice $pending, DeviceAdoption $adoption): RedirectResponse
+    {
+        $target = $request->input('target', 'new');
+        if ($target === 'new') {
+            $request->validate([
+                'identifier' => ['required', 'string', 'max:100', 'alpha_dash', 'unique:devices,identifier'],
+            ]);
+            $data = DeviceSetup::validate($request);
+            $device = new Device(['identifier' => $request->string('identifier')->toString()]);
+            $configure = fn (Device $d) => DeviceSetup::apply($d, $data, $request->boolean('is_enabled', true));
+        } else {
+            // Another board takes over an existing record: its history,
+            // settings and rules stay; only the probes may need choosing again.
+            $device = Device::query()->findOrFail((int) $target);
+            $configure = fn (Device $d) => null;
+        }
+
+        try {
+            $device = $adoption->adopt($pending, $device, $configure);
+        } catch (Throwable $e) {
+            report($e);
+
+            return back()->withInput()->with('mqttWarning', 'Adopsi gagal, tidak ada yang disimpan: '.$e->getMessage());
+        }
+
+        $needsProbes = $device->channels->contains(fn (DeviceChannel $c) => ! $c->isComplete());
+
+        return redirect()->route($needsProbes ? 'devices.edit' : 'devices.show', $device)
+            ->with('status', $needsProbes ? 'device-adopted-needs-setup' : 'device-adopted');
+    }
+
+    /** Hides a waiting board from the list, or shows it again. */
+    public function ignore(Request $request, PendingDevice $pending): RedirectResponse
+    {
+        $pending->update(['ignored' => $request->boolean('ignored')]);
+
+        return back();
+    }
+
+    /** "Lepas perangkat": the board returns to the lobby; history stays. */
+    public function release(Device $device, DeviceAdoption $adoption): RedirectResponse
+    {
+        try {
+            $adoption->release($device);
+        } catch (Throwable $e) {
+            report($e);
+
+            return back()->with('mqttWarning', 'Perangkat belum dilepas: '.$e->getMessage());
+        }
+
+        return redirect()->route('devices.show', $device)->with('status', 'device-released');
     }
 
     public function updateStatus(Request $request, Device $device): RedirectResponse
@@ -126,18 +213,6 @@ class DeviceController extends Controller
 
         return back()->with('status', $device->is_enabled ? 'device-enabled' : 'device-disabled')
             ->with('mqttWarning', $this->syncBroker(fn ($broker) => $broker->setEnabled($device)));
-    }
-
-    public function regenerateCredential(Device $device): RedirectResponse
-    {
-        $token = $this->newToken();
-        $device->update(['api_token_hash' => hash('sha256', $token)]);
-
-        return redirect()->route('devices.show', $device)
-            ->with('status', 'device-token-regenerated')
-            ->with('mqttWarning', $this->syncBroker(fn ($broker) => $broker->syncDevice($device, $token)))
-            ->with('issuedDeviceToken', Crypt::encryptString($token))
-            ->with('issuedDeviceTokenDeviceId', $device->getKey());
     }
 
     // Keeps the device's MQTT broker account in step with the website. The
@@ -158,46 +233,5 @@ class DeviceController extends Controller
 
             return 'Akun MQTT perangkat belum diperbarui: '.$e->getMessage();
         }
-    }
-
-    private function newToken(): string
-    {
-        do {
-            $token = bin2hex(random_bytes(32));
-            $hash = hash('sha256', $token);
-        } while (Device::query()->where('api_token_hash', $hash)->exists());
-
-        return $token;
-    }
-
-    /** @return array<string, mixed> device attributes, including its rule_* columns */
-    private function validatedData(Request $request, ?Device $device = null): array
-    {
-        // The identifier is the device's MQTT username and topic name, so it is
-        // fixed once the device exists; an edit never touches it.
-        $identifierRules = $device === null
-            ? ['identifier' => ['required', 'string', 'max:100', 'alpha_dash', Rule::unique('devices', 'identifier')]]
-            : [];
-
-        $data = $request->validate($identifierRules + [
-            'name' => ['required', 'string', 'max:150'],
-            'device_type' => ['required', 'string', 'max:100', 'alpha_dash'],
-            'location' => ['nullable', 'string', 'max:150'],
-            'description' => ['nullable', 'string', 'max:2000'],
-            'is_enabled' => ['nullable', 'boolean'],
-            // Detection rules: every device has its own.
-            'temp_high' => ['required', 'numeric', 'between:0,80'],
-            'delta_min' => ['required', 'numeric', 'between:0,30'],
-            'confirm_seconds' => ['required', 'integer', 'between:1,3600'],
-            'clear_seconds' => ['required', 'integer', 'between:1,3600'],
-            'online_timeout_seconds' => ['required', 'integer', 'between:30,3600'],
-        ]);
-
-        foreach (Device::RULE_KEYS as $key) {
-            $data["rule_{$key}"] = $data[$key];
-            unset($data[$key]);
-        }
-
-        return $data;
     }
 }
