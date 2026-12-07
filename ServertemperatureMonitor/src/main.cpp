@@ -20,7 +20,7 @@
 #include <MQTT.h>
 #include <Preferences.h>
 #include <WiFiManager.h>
-#include <ESPmDNS.h>
+#include <atomic>
 
 #ifndef IOT_WIFI_SSID
 #define IOT_WIFI_SSID ""
@@ -117,8 +117,10 @@ bool setupButtonPressedAtBoot() {
 }
 
 // Opens the "AZRA-SETUP" Wi-Fi network with a form for Wi-Fi, device ID,
-// token and server address. Blocks until saved or timed out.
+// token and server address. Blocks until saved or timed out; on a timeout
+// with nothing submitted the stored settings are left as they were.
 void runSetupPortal() {
+  bool submitted = false;
   char portText[6];
   snprintf(portText, sizeof(portText), "%u", net.mqttPort);
   WiFiManager wm;
@@ -135,9 +137,18 @@ void runSetupPortal() {
   wm.setTitle("RS Azra IoT");
   wm.setConfigPortalTimeout(SETUP_PORTAL_TIMEOUT_S);
   wm.setBreakAfterConfig(true);  // save our fields even if the Wi-Fi test fails
+  wm.setSaveConfigCallback([&submitted]() { submitted = true; });
+  wm.setSaveParamsCallback([&submitted]() { submitted = true; });
 
   Serial.printf("[SETUP] Mode setup: sambungkan HP ke Wi-Fi '%s', lalu buka http://192.168.4.1\n", SETUP_AP_NAME);
   wm.startConfigPortal(SETUP_AP_NAME);
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+
+  if (!submitted) {
+    Serial.println("[SETUP] Waktu habis tanpa isian; pengaturan tidak diubah.");
+    return;
+  }
 
   if (wm.getWiFiSSID().length() > 0) {
     copyText(net.wifiSsid, sizeof(net.wifiSsid), wm.getWiFiSSID().c_str());
@@ -151,8 +162,6 @@ void runSetupPortal() {
   saveConfig();
   Serial.printf("[SETUP] Tersimpan: Wi-Fi '%s', perangkat %s, server %s:%u (token disembunyikan)\n",
                 net.wifiSsid, net.deviceId, net.mqttHost, net.mqttPort);
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
 }
 
 // ================= SENSORS =================
@@ -236,19 +245,17 @@ bool takeReading(Reading &r) {
 // Topics: <prefix>/<device>/reading (QoS 0, every interval),
 // /status ("online" retained; "offline" is the Last Will the broker publishes
 // if the device disappears), /cmd (reserved for commands).
+// The network task owns the MQTT client; other tasks read mqttUp instead.
 WiFiClient mqttNet;
-MQTTClient mqtt(512);
+MQTTClient mqtt(256);
+std::atomic<bool> mqttUp(false);
 
-const char* mqttTopic(const char* kind) {
-  static char topics[3][96];
-  static const char* kinds[3] = {"reading", "status", "cmd"};
-  for (uint8_t i = 0; i < 3; ++i) {
-    if (strcmp(kind, kinds[i]) == 0) {
-      if (topics[i][0] == '\0') snprintf(topics[i], sizeof(topics[i]), "%s/%s/%s", MQTT_TOPIC_PREFIX, net.deviceId, kind);
-      return topics[i];
-    }
-  }
-  return "";
+char topicReading[96], topicStatus[96], topicCmd[96];
+
+void buildTopics() {
+  snprintf(topicReading, sizeof(topicReading), "%s/%s/reading", MQTT_TOPIC_PREFIX, net.deviceId);
+  snprintf(topicStatus, sizeof(topicStatus), "%s/%s/status", MQTT_TOPIC_PREFIX, net.deviceId);
+  snprintf(topicCmd, sizeof(topicCmd), "%s/%s/cmd", MQTT_TOPIC_PREFIX, net.deviceId);
 }
 
 void onMqttMessage(String &topic, String &payload) {
@@ -274,19 +281,9 @@ const char* mqttFailureReason() {
   }
 }
 
-// "name.local" is resolved with mDNS on every connect, so the server's IP may
+// A "name.local" server address needs no extra code: the ESP32 network stack
+// resolves .local names with mDNS on every connect, so the server's IP may
 // change (office Wi-Fi vs hotspot) without reconfiguring the device.
-bool resolveBroker(IPAddress &ip) {
-  size_t len = strlen(net.mqttHost);
-  if (len <= 6 || strcasecmp(net.mqttHost + len - 6, ".local") != 0) return false;
-  static bool mdnsStarted = false;
-  if (!mdnsStarted) mdnsStarted = MDNS.begin(net.deviceId);
-  char name[64];
-  copyText(name, sizeof(name), net.mqttHost);
-  name[len - 6] = '\0';
-  ip = MDNS.queryHost(name, 2000);
-  return true;
-}
 
 // Connects (or reconnects) to the broker. Returns true when connected.
 bool ensureMqtt() {
@@ -300,18 +297,9 @@ bool ensureMqtt() {
     mqtt.begin(net.mqttHost, net.mqttPort, mqttNet);
     mqtt.setKeepAlive(15);
     mqtt.setTimeout(MQTT_TIMEOUT_MS);
-    mqtt.setWill(mqttTopic("status"), "offline", true, 1);
+    mqtt.setWill(topicStatus, "offline", true, 1);
     mqtt.onMessage(onMqttMessage);
     started = true;
-  }
-
-  IPAddress brokerIp;
-  if (resolveBroker(brokerIp)) {
-    if (brokerIp == IPAddress((uint32_t)0)) {
-      Serial.printf("[MQTT] %s tidak ditemukan di jaringan ini (mDNS). Server di Wi-Fi yang sama?\n", net.mqttHost);
-      return false;
-    }
-    mqtt.setHost(brokerIp, net.mqttPort);
   }
 
   if (!mqtt.connect(net.deviceId, net.deviceId, net.token)) {
@@ -320,8 +308,8 @@ bool ensureMqtt() {
                   (int)mqtt.lastError(), (int)mqtt.returnCode());
     return false;
   }
-  mqtt.publish(mqttTopic("status"), "online", true, 1);
-  mqtt.subscribe(mqttTopic("cmd"), 1);
+  mqtt.publish(topicStatus, "online", true, 1);
+  mqtt.subscribe(topicCmd, 1);
   Serial.printf("[MQTT] Terhubung ke %s:%u sebagai %s\n", net.mqttHost, net.mqttPort, net.deviceId);
   return true;
 }
@@ -333,7 +321,7 @@ void sendReading(const Reading &r) {
   if (r.outletValid) snprintf(outlet, sizeof(outlet), "%.2f", r.outlet);
   else snprintf(outlet, sizeof(outlet), "null");
   snprintf(payload, sizeof(payload), "{\"temperature_in\":%s,\"temperature_out\":%s}", inlet, outlet);
-  mqtt.publish(mqttTopic("reading"), payload, false, 0);
+  mqtt.publish(topicReading, payload, false, 0);
 }
 
 const char* wifiStatusName(wl_status_t status) {
@@ -379,11 +367,13 @@ void networkWorker(void *parameter) {
       lastWifiAttempt = now;
     }
 
-    if (wifiConnected && ensureMqtt()) {
+    bool up = wifiConnected && ensureMqtt();
+    if (up) {
       mqtt.loop();
       Reading r;
       if (takeReading(r)) sendReading(r);
     }
+    mqttUp = up;
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 }
@@ -404,6 +394,13 @@ void setup() {
   } else if (setupButtonPressedAtBoot()) {
     runSetupPortal();
   }
+  if (!isConfigured()) {
+    // Portal timed out on an unconfigured device: restart to open it again.
+    Serial.println("[SETUP] Masih belum diatur; restart untuk membuka mode setup lagi.");
+    delay(1000);
+    ESP.restart();
+  }
+  buildTopics();
 
   sensors.begin();
   sensors.setResolution(ADDR_INLET, 12);
@@ -435,5 +432,5 @@ void loop() {
   if (r.outletValid) Serial.printf("%.2f", r.outlet); else Serial.print("INVALID");
   Serial.print(" dT=");
   if (r.inletValid && r.outletValid) Serial.printf("%.2f", r.inlet - r.outlet); else Serial.print("INVALID");
-  Serial.printf("  mqtt=%s\n", mqtt.connected() ? "OK" : "-");
+  Serial.printf("  mqtt=%s\n", mqttUp ? "OK" : "-");
 }
