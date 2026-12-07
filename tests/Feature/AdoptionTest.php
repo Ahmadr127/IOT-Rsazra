@@ -106,7 +106,11 @@ class AdoptionTest extends TestCase
         $pending = $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5], ['rom' => '282980D8000000E8', 't' => 18.0]]);
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
-        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk()->assertSee('28B641DC0000009C · 24.50 °C');
+        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk()
+            ->assertSee('Sensor terdeteksi di papan')->assertSee('One-Wire · 28B641DC0000009C · 24.50 °C')
+            // Sensor-neutral: no sensor model named, no type preselected, general mode first.
+            ->assertDontSee('DS18B20')->assertSee('— pilih jenis sensor —')
+            ->assertSee('name="profile" value="sensors" x-model="profile"', false);
 
         $response = $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm());
 

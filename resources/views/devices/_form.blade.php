@@ -81,7 +81,7 @@
                 <label class="flex cursor-pointer items-start gap-2 rounded border border-zinc-200 px-3 py-2" :class="profile === '{{ $value }}' ? 'border-azra-500 bg-azra-50' : ''">
                     <input type="radio" name="profile" value="{{ $value }}" x-model="profile" class="mt-0.5 border-zinc-300 text-azra-500 focus:ring-azra-500">
                     <span class="text-sm"><span class="font-medium text-zinc-800">{{ $label }}</span>
-                        <span class="block text-xs text-zinc-500">{{ $value === 'ac_temperature' ? 'Dua probe suhu One-Wire (DS18B20): udara masuk dan keluar AC, dengan aturan ΔT.' : '1–'.\App\Support\DeviceSetup::MAX_CHANNELS.' sensor; pilih jenis tiap sensor dari daftar "Jenis sensor".' }}</span></span>
+                        <span class="block text-xs text-zinc-500">{{ $value === 'ac_temperature' ? 'Dua sensor suhu: udara masuk (INLET) dan keluar (OUTLET) AC, dinilai bersama dengan batas suhu inlet dan ΔT.' : '1–'.\App\Support\DeviceSetup::MAX_CHANNELS.' sensor jenis apa pun; pilih jenis tiap sensor dari daftar "Jenis sensor".' }}</span></span>
                 </label>
             @endforeach
         </div>
@@ -91,12 +91,12 @@
         <template x-if="profile === 'ac_temperature'">
             <div class="space-y-4">
                 @if ($probeList->isEmpty())
-                    <p class="notice-warn text-xs">Belum ada probe suhu One-Wire yang dilaporkan papan ini. Pasang probe, tunggu ±30 detik, lalu muat ulang halaman. Probe juga bisa dipilih nanti.</p>
+                    <p class="notice-warn text-xs">Papan ini belum melaporkan sensor One-Wire. Pasang sensornya, tunggu ±30 detik, lalu muat ulang halaman. Sensor juga bisa dipilih nanti.</p>
                 @else
-                    <p class="hint">Tidak yakin probe mana? Panaskan satu probe (genggam atau dekatkan korek), muat ulang halaman, lalu lihat suhu mana yang naik.</p>
+                    <p class="hint">Tidak yakin sensor mana? Panaskan satu sensor (genggam atau dekatkan korek), muat ulang halaman, lalu lihat suhu mana yang naik.</p>
                 @endif
                 <div class="grid gap-4 sm:grid-cols-2">
-                    @foreach (['inlet_rom' => 'Probe INLET (udara masuk)', 'outlet_rom' => 'Probe OUTLET (udara keluar)'] as $key => $label)
+                    @foreach (['inlet_rom' => 'Sensor INLET (udara masuk)', 'outlet_rom' => 'Sensor OUTLET (udara keluar)'] as $key => $label)
                         <div>
                             <x-input-label :for="$key" :value="$label" />
                             <select id="{{ $key }}" name="{{ $key }}" class="field mt-1 font-mono text-xs">
@@ -128,13 +128,14 @@
                         <div class="grid grid-cols-2 gap-3 2xl:grid-cols-4">
                             <label class="col-span-2 text-xs text-zinc-600">Jenis sensor
                                 <select :name="`channels[${i}][sensor_type_id]`" x-model.number="ch.sensor_type_id" @change="applyType(ch)" required class="field mt-1">
+                                    <option value="" disabled :selected="!ch.sensor_type_id">— pilih jenis sensor —</option>
                                     <template x-for="t in types" :key="t.id"><option :value="t.id" x-text="t.name" :selected="t.id === ch.sensor_type_id"></option></template>
                                 </select>
                             </label>
                             <label class="col-span-2 text-xs text-zinc-600">Nama<input type="text" :name="`channels[${i}][label]`" x-model="ch.label" maxlength="60" required class="field mt-1"></label>
 
                             <template x-if="driverOf(ch) === 'ds18b20'">
-                                <label class="col-span-2 text-xs text-zinc-600">Probe <span class="text-amber-700" x-show="probes.length === 0">(papan belum melaporkan probe; pilih nanti)</span>
+                                <label class="col-span-2 text-xs text-zinc-600">Sensor One-Wire <span class="text-amber-700" x-show="probes.length === 0">(papan belum melaporkan sensor; pilih nanti)</span>
                                     <select :name="`channels[${i}][rom]`" x-model="ch.rom" class="field mt-1 font-mono text-xs">
                                         <option value="">— belum dipilih —</option>
                                         <template x-for="p in probes" :key="p.rom"><option :value="p.rom" x-text="p.label" :selected="p.rom === ch.rom"></option></template>
@@ -148,7 +149,7 @@
                                     </select>
                                 </label>
                             </template>
-                            <template x-if="driverOf(ch) !== 'digital'">
+                            <template x-if="driverOf(ch) && driverOf(ch) !== 'digital'">
                                 <label class="text-xs text-zinc-600">Satuan<input type="text" :name="`channels[${i}][unit]`" x-model="ch.unit" maxlength="12" required class="field mt-1"></label>
                             </template>
 
@@ -161,7 +162,7 @@
                                     <label class="text-xs text-zinc-600">Faktor pembagi<input type="number" step="0.001" :name="`channels[${i}][divider]`" x-model="ch.divider" required class="{{ $field }}"></label>
                                 </div>
                             </template>
-                            <template x-if="driverOf(ch) !== 'digital'">
+                            <template x-if="driverOf(ch) && driverOf(ch) !== 'digital'">
                                 <div class="col-span-2 grid grid-cols-2 gap-3">
                                     <label class="text-xs text-zinc-600">ALARM di bawah<input type="number" step="any" :name="`channels[${i}][rule_min]`" x-model="ch.rule_min" placeholder="—" class="{{ $field }}"></label>
                                     <label class="text-xs text-zinc-600">ALARM di atas<input type="number" step="any" :name="`channels[${i}][rule_max]`" x-model="ch.rule_max" placeholder="—" class="{{ $field }}"></label>
@@ -204,7 +205,7 @@
                         <option value="{{ $pin }}" @selected((int) $old('onewire_pin') === $pin)>GPIO{{ $pin }}</option>
                     @endforeach
                 </select>
-                <p class="hint">Bawaan GPIO4. Semua probe suhu One-Wire (mis. DS18B20) memakai pin ini; pin ini tidak bisa dipakai sensor lain.</p>
+                <p class="hint">Bawaan GPIO4. Semua sensor One-Wire memakai pin ini; pin ini tidak bisa dipakai sensor lain.</p>
                 <x-input-error :messages="$errors->get('onewire_pin')" class="mt-1" />
             </div>
         </template>
@@ -251,7 +252,7 @@
         const typeOf = (ch) => init.types.find((t) => t.id === +ch.sensor_type_id);
         const rows = init.channels.map((ch, row) => {
             const t = typeOf(ch);
-            return { ...ch, sensor_type_id: +ch.sensor_type_id, active_low: ch.active_low === true || ch.active_low === '1' || ch.active_low === 1 ? '1' : '0',
+            return { ...ch, sensor_type_id: ch.sensor_type_id ? +ch.sensor_type_id : '', active_low: ch.active_low === true || ch.active_low === '1' || ch.active_low === 1 ? '1' : '0',
                 alarm_when: ch.alarm_when ?? '', pin: ch.pin === undefined ? undefined : +ch.pin,
                 _uid: ++uid, _row: row, _typeName: t?.name };
         });
@@ -263,7 +264,7 @@
             },
             driverOf(ch) { return typeOf(ch)?.driver; },
             hasPin(ch) { return ['analog', 'digital'].includes(this.driverOf(ch)); },
-            // The DS18B20 data pin is always driven by the board, so it is never free.
+            // The One-Wire data pin is always driven by the board, so it is never free.
             oneWireUsed() { return true; },
             pinsFor(ch) {
                 if (this.driverOf(ch) === 'analog') return this.analogPins;
@@ -287,7 +288,7 @@
             },
             addSensor() {
                 const last = this.channels[this.channels.length - 1];
-                const ch = { sensor_type_id: last ? last.sensor_type_id : this.types[0].id, label: '', _uid: ++uid, _row: -1 };
+                const ch = { sensor_type_id: last ? last.sensor_type_id : '', label: '', _uid: ++uid, _row: -1 };
                 this.channels.push(ch);
                 this.applyType(this.channels[this.channels.length - 1]);
             },

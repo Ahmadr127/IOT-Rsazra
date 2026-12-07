@@ -61,7 +61,7 @@ class DeviceSetup
             'channels.*.sensor_type_id' => ['required', 'integer', Rule::exists('sensor_types', 'id')],
             'channels.*.label' => ['required', 'string', 'max:60'],
         ]), [
-            'outlet_rom.different' => 'Probe OUTLET harus berbeda dari probe INLET.',
+            'outlet_rom.different' => 'Sensor OUTLET harus berbeda dari sensor INLET.',
             'channels.required' => 'Tambahkan minimal satu sensor.',
             'channels.*.sensor_type_id.required' => 'Pilih jenis sensor.',
         ]);
@@ -148,7 +148,7 @@ class DeviceSetup
             if ($type->driver === 'ds18b20' && is_string($c['rom'] ?? null) && $c['rom'] !== '') {
                 $rom = strtoupper($c['rom']);
                 if (isset($roms[$rom])) {
-                    $add('rom', 'Probe ini sudah dipakai sensor lain.');
+                    $add('rom', 'Sensor One-Wire ini sudah dipakai di baris lain.');
                 }
                 $roms[$rom] = true;
             }
@@ -273,15 +273,14 @@ class DeviceSetup
             'sensor_type_id' => $c->sensor_type_id, 'label' => $c->label, 'unit' => $c->unit,
             'rule_min' => $c->rule_min, 'rule_max' => $c->rule_max,
         ] + array_diff_key($c->settings ?? [], ['decimals' => true]))->all();
-        $first = self::types()->first();
 
         return [
-            'profile' => $device->profile ?: 'ac_temperature',
+            'profile' => $device->exists ? ($device->profile ?: 'ac_temperature') : 'sensors',
             'interval_seconds' => intdiv($device->reading_interval_ms ?: 2000, 1000),
             'onewire_pin' => $device->onewire_pin ?: 4,
             'inlet_rom' => $channels->firstWhere('role', 'inlet')?->settings['rom'] ?? null,
             'outlet_rom' => $channels->firstWhere('role', 'outlet')?->settings['rom'] ?? null,
-            'channels' => $sensors ?: ($first ? [$first->channelDefaults()] : []),
+            'channels' => $sensors ?: [['sensor_type_id' => null, 'label' => '']],
         ] + $rules;
     }
 }

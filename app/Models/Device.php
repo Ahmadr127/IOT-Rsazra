@@ -46,8 +46,8 @@ class Device extends Model
      * sensors:        1–8 sensors of any type, each with its own alarm rule.
      */
     public const PROFILES = [
-        'ac_temperature' => 'Suhu AC (inlet / outlet)',
         'sensors' => 'Sensor umum',
+        'ac_temperature' => 'Mode AC (2 sensor suhu)',
     ];
 
     /**
