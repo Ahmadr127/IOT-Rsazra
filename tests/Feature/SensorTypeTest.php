@@ -72,7 +72,7 @@ class SensorTypeTest extends TestCase
     private function sensorsForm(array $channels, array $overrides = []): array
     {
         return array_merge([
-            'target' => 'new', 'identifier' => 'RUANG-01', 'name' => 'Ruang server', 'profile' => 'sensors', 'onewire_pin' => '4',
+            'target' => 'new', 'name' => 'Ruang server', 'profile' => 'sensors', 'onewire_pin' => '4',
             'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '2', 'online_timeout_seconds' => '120',
             'channels' => $channels,
         ], $overrides);
@@ -148,9 +148,9 @@ class SensorTypeTest extends TestCase
                 'on_label' => 'Terbuka', 'off_label' => 'Tertutup', 'alarm_when' => 'on'],
         ]))->assertRedirect();
 
-        $device = Device::query()->where('identifier', 'RUANG-01')->sole()->load('channels');
+        $device = Device::query()->where('name', 'Ruang server')->sole()->load('channels');
         $this->assertSame('Suhu, Saklar pintu', $device->sensorSummary());
-        [, $payload] = collect($this->published)->first(fn ($p) => $p[0] === 'rsazra/devices/RUANG-01/config');
+        [, $payload] = collect($this->published)->first(fn ($p) => $p[0] === "rsazra/devices/{$device->identifier}/config");
         $config = json_decode($payload, true);
         $this->assertSame(['key' => 's1', 'type' => 'ds18b20', 'rom' => '28B641DC0000009C'], $config['channels'][0]);
         $this->assertSame(['key' => 's2', 'type' => 'digital', 'pin' => 27, 'pull' => 'up', 'active_low' => true], $config['channels'][1]);

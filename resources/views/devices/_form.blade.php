@@ -46,22 +46,13 @@
             <p class="hint">Nama dan penempatan perangkat.</p>
         </div>
         <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-                <x-input-label for="identifier" value="ID perangkat" />
-                @if ($device->exists)
-                    {{-- The identifier is the device's MQTT login and topic name, so it cannot change. --}}
-                    <x-text-input id="identifier" type="text" class="mt-1 bg-zinc-50 font-mono text-zinc-600" :value="$device->identifier" disabled />
-                    <p class="hint">Tidak dapat diubah: ID dipakai sebagai login MQTT dan nama topik perangkat.</p>
-                @else
-                    <x-text-input id="identifier" name="identifier" type="text" class="mt-1 font-mono" :value="old('identifier')" required maxlength="100" placeholder="AC-SERVER-02" />
-                    <p class="hint">Unik. Huruf, angka, tanda hubung (-) atau garis bawah (_). Tidak dapat diubah setelah disimpan.</p>
-                @endif
-                <x-input-error :messages="$errors->get('identifier')" class="mt-1" />
-            </div>
-            <div>
+            <div class="sm:col-span-2">
                 <x-input-label for="name" value="Nama perangkat" />
-                <x-text-input id="name" name="name" type="text" class="mt-1" :value="old('name', $device->name)" required maxlength="150" placeholder="Pemantau Suhu Ruang Server" />
+                <x-text-input id="name" name="name" type="text" class="mt-1" :value="old('name', $device->name)" required maxlength="150" placeholder="AC Ruang Server Lt. 2" />
+                <p class="hint">Nama yang tampil di seluruh website. Bebas dan bisa diubah kapan saja.</p>
                 <x-input-error :messages="$errors->get('name')" class="mt-1" />
+                {{-- The identifier is made by the server and is the device's MQTT login and topic name, so it never changes. --}}
+                <p class="mt-1 text-[0.6875rem] text-zinc-400">ID teknis: @if ($device->exists)<span class="font-mono">{{ $device->identifier }}</span> (login MQTT dan nama topik, tetap)@else dibuat otomatis saat adopsi @endif</p>
             </div>
             <div class="sm:col-span-2">
                 <x-input-label for="location" value="Lokasi" />

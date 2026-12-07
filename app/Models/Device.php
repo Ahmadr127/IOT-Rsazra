@@ -50,6 +50,24 @@ class Device extends Model
         'sensors' => 'Sensor umum',
     ];
 
+    /**
+     * A new technical ID such as "dev-7f3a": broker username, topic segment
+     * and lookup key. Lowercase letters, digits and a dash only, so it is safe
+     * in MQTT topics and ACLs, and short enough for the firmware (max 40).
+     * People see the free-text name instead.
+     */
+    public static function newIdentifier(): string
+    {
+        for ($length = 4; ; $length += 2) {
+            for ($try = 0; $try < 10; $try++) {
+                $id = 'dev-'.bin2hex(random_bytes($length / 2));
+                if (! self::query()->whereRaw('lower(identifier) = ?', [$id])->exists()) {
+                    return $id;
+                }
+            }
+        }
+    }
+
     /** Short description of what the device measures, for lists. */
     public function sensorSummary(): string
     {

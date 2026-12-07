@@ -3,7 +3,8 @@
         <div class="flex items-center gap-2 text-sm">
             <a href="{{ route('devices.index') }}" class="text-zinc-500 hover:text-zinc-900">Perangkat</a>
             <span class="text-zinc-300">/</span>
-            <h1 class="font-mono font-semibold text-zinc-900">{{ $device->identifier }}</h1>
+            <h1 class="font-semibold text-zinc-900">{{ $device->name }}</h1>
+            <span class="font-mono text-[0.6875rem] text-zinc-400">{{ $device->identifier }}</span>
         </div>
     </x-slot>
 
@@ -122,7 +123,7 @@
                         @if ($canManage)<a href="{{ route('devices.edit', $device) }}" class="text-xs text-azra-500 hover:underline">Ubah</a>@endif
                     </div>
                     <dl class="divide-y divide-zinc-100 text-sm">
-                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Nama</dt><dd class="text-right text-zinc-900">{{ $device->name }}</dd></div>
+                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">ID perangkat</dt><dd class="font-mono text-xs text-zinc-700" title="Dibuat otomatis; dipakai sebagai login MQTT dan nama topik">{{ $device->identifier }}</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Jenis sensor</dt><dd class="text-right"><span class="tag">{{ $device->sensorSummary() }}</span></dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Lokasi</dt><dd class="text-right text-zinc-900">{{ $device->location ?: '—' }}</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">MAC</dt><dd class="font-mono text-xs text-zinc-700">{{ $device->mac_address ?: '—' }}</dd></div>
@@ -173,7 +174,7 @@
                             <p class="text-zinc-600">Lepas perangkat untuk memindahkan papan ini ke tempat lain atau menggantinya. Papan menghapus loginnya dan kembali ke "Perangkat baru menunggu"; riwayat perangkat ini tetap tersimpan.</p>
                             <div class="flex flex-wrap gap-2">
                                 @unless ($device->release_pending)
-                                    <form method="POST" action="{{ route('devices.release', $device) }}" onsubmit="return confirm('Lepas papan dari perangkat {{ $device->identifier }}? Papan berhenti mengirim data sampai diadopsi lagi.');">@csrf<button type="submit" class="btn-secondary">Lepas perangkat</button></form>
+                                    <form method="POST" action="{{ route('devices.release', $device) }}" onsubmit="return confirm('Lepas papan dari perangkat {{ addslashes($device->name) }}? Papan berhenti mengirim data sampai diadopsi lagi.');">@csrf<button type="submit" class="btn-secondary">Lepas perangkat</button></form>
                                 @endunless
                                 <form method="POST" action="{{ route('devices.status.update', $device) }}">@csrf @method('PATCH')<input type="hidden" name="is_enabled" value="{{ $device->is_enabled ? '0' : '1' }}"><button type="submit" class="{{ $device->is_enabled ? 'btn-danger' : 'btn-primary' }}">{{ $device->is_enabled ? 'Nonaktifkan' : 'Aktifkan' }}</button></form>
                             </div>

@@ -22,14 +22,14 @@
                 <p class="text-zinc-600">Pastikan kode di atas sama dengan kode yang tercetak di serial monitor papan (<code class="font-mono">kode adopsi ...</code>), supaya yang diadopsi benar papan Anda.</p>
                 <div class="max-w-md space-y-2">
                     <x-input-label for="target" value="Adopsi sebagai" />
-                    <select id="target" name="target" x-model="target" class="field font-mono text-sm">
+                    <select id="target" name="target" x-model="target" class="field text-sm">
                         <option value="new">Perangkat baru</option>
                         @foreach ($existing as $d)
-                            <option value="{{ $d->id }}">Gantikan papan {{ $d->identifier }} · {{ $d->name }}</option>
+                            <option value="{{ $d->id }}">Gantikan papan {{ $d->name }} ({{ $d->identifier }})</option>
                         @endforeach
                     </select>
                     <p class="hint" x-show="target !== 'new'">Riwayat, aturan dan pengaturan sensor perangkat itu tetap; login lamanya diganti, jadi papan lama (bila masih menyala) tidak bisa masuk lagi. Bila probe di papan ini berbeda, pilih ulang di halaman Ubah setelahnya.</p>
-                    @if ($previous)<p class="notice-warn text-xs">Papan ini sebelumnya terhubung sebagai <b class="font-mono">{{ $previous->identifier }}</b>. Pilih "Gantikan papan {{ $previous->identifier }}" untuk menyambungkannya kembali.</p>@endif
+                    @if ($previous)<p class="notice-warn text-xs">Papan ini sebelumnya terhubung sebagai <b>{{ $previous->name }}</b> <span class="font-mono">({{ $previous->identifier }})</span>. Pilih "Gantikan papan {{ $previous->name }}" untuk menyambungkannya kembali.</p>@endif
                 </div>
             </div>
         </section>

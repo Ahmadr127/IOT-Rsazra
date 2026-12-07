@@ -27,7 +27,7 @@ class DashboardController extends Controller
             'events24h' => DeviceEvent::query()->where('received_at', '>=', now()->subDay())->count(),
         ];
         $recentEvents = DeviceEvent::query()
-            ->with('device:id,identifier')
+            ->with('device:id,identifier,name')
             ->latest('received_at')
             ->limit(20)
             ->get();

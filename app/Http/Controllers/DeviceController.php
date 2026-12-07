@@ -150,7 +150,7 @@ class DeviceController extends Controller
         return view('devices.adopt', [
             'pending' => $pending,
             'previous' => $previous,
-            'existing' => Device::query()->orderBy('identifier')->get(['id', 'identifier', 'name']),
+            'existing' => Device::query()->orderBy('name')->get(['id', 'identifier', 'name']),
             'device' => new Device,
             'form' => DeviceSetup::formValues(new Device),
             'probes' => $pending->probes(),
@@ -163,11 +163,9 @@ class DeviceController extends Controller
     {
         $target = $request->input('target', 'new');
         if ($target === 'new') {
-            $request->validate([
-                'identifier' => ['required', 'string', 'max:100', 'alpha_dash', 'unique:devices,identifier'],
-            ]);
             $data = DeviceSetup::validate($request, $pending->firmware_version);
-            $device = new Device(['identifier' => $request->string('identifier')->toString()]);
+            // The admin only names the device; its technical ID is made here.
+            $device = new Device(['identifier' => Device::newIdentifier()]);
             $configure = fn (Device $d) => DeviceSetup::apply($d, $data, $request->boolean('is_enabled', true));
         } else {
             // Another board takes over an existing record: its history,

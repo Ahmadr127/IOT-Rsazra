@@ -36,7 +36,7 @@
                                 @foreach ($waiting as $p)
                                     @php $previous = $p->previousDevice(); @endphp
                                     <tr>
-                                        <td class="font-mono text-xs">{{ $p->mac_address }}@if ($previous)<span class="block text-[0.625rem] text-amber-700">sebelumnya {{ $previous->identifier }}</span>@endif</td>
+                                        <td class="font-mono text-xs">{{ $p->mac_address }}@if ($previous)<span class="block text-[0.625rem] text-amber-700">sebelumnya {{ $previous->name }}</span>@endif</td>
                                         <td class="font-mono text-xs font-semibold">{{ $p->code }}</td>
                                         <td class="font-mono text-xs">{{ $p->firmware_version ?: '—' }}</td>
                                         <td class="font-mono text-xs text-zinc-600">
@@ -79,13 +79,12 @@
             <div class="overflow-x-auto">
                 <table class="table-ops">
                     <thead>
-                        <tr><th>ID</th><th>Nama</th><th>Jenis sensor</th><th>Lokasi</th><th>Koneksi</th><th>Terakhir terlihat ({{ $tz }})</th><th>Diadopsi</th>@if ($canManage)<th class="text-right">Aksi</th>@endif</tr>
+                        <tr><th>Nama</th><th>Jenis sensor</th><th>Lokasi</th><th>Koneksi</th><th>Terakhir terlihat ({{ $tz }})</th><th>Diadopsi</th>@if ($canManage)<th class="text-right">Aksi</th>@endif</tr>
                     </thead>
                     <tbody>
                         @forelse ($devices as $device)
                             <tr>
-                                <td><a href="{{ route('devices.show', $device) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-azra-500">{{ $device->identifier }}</a></td>
-                                <td>{{ $device->name }}@if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
+                                <td><a href="{{ route('devices.show', $device) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $device->name }}</a><span class="ml-2 font-mono text-[0.625rem] text-zinc-400">{{ $device->identifier }}</span>@if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
                                 <td><span class="tag">{{ $device->sensorSummary() }}</span></td>
                                 <td class="text-zinc-600">{{ $device->location ?: '—' }}</td>
                                 <td>@if ($device->release_pending)<span class="status status-offline">DILEPAS</span>@else<x-device.connection-badge :device="$device" />@endif</td>

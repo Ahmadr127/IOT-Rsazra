@@ -34,7 +34,7 @@
                             @foreach ($allDevices as $d)
                                 @php $c = $conditions[$d->id]; $online = $d->isOnline(); @endphp
                                 <tr class="{{ $online ? '' : 'text-zinc-400' }}">
-                                    <td><a href="{{ route('devices.show', $d) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-azra-500">{{ $d->identifier }}</a><p class="text-xs text-zinc-500">{{ $d->name }}</p></td>
+                                    <td><a href="{{ route('devices.show', $d) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $d->name }}</a><p class="font-mono text-[0.625rem] text-zinc-400">{{ $d->identifier }}</p></td>
                                     @if ($d->isAcTemperature())
                                         <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
                                     @else
@@ -70,7 +70,7 @@
             <section id="ops-chart" class="panel xl:col-span-2">
                 <script type="application/json" id="chart-data">@json($chart + ['device' => $chartDevice?->identifier, 'maxPoints' => 600, 'limit' => $inletLimit])</script>
                 <div class="panel-head">
-                    <h2 class="panel-title">Tren suhu{{ $chartDevice ? ' · '.$chartDevice->identifier : '' }}</h2>
+                    <h2 class="panel-title">Tren suhu{{ $chartDevice ? ' · '.$chartDevice->name : '' }}</h2>
                     <span class="font-mono text-[0.6875rem] text-zinc-500">{{ $chartMinutes }} menit @if ($inletLimit !== null)· batas inlet {{ number_format($inletLimit, 1) }} °C @endif</span>
                 </div>
                 <div class="panel-body">
@@ -95,7 +95,7 @@
                                 <span class="w-16 shrink-0 font-mono text-xs tabular-nums text-zinc-500">{{ $at->format('H:i:s') }}@unless ($at->isToday())<span class="block text-[0.625rem] text-zinc-400">{{ $at->format('d/m') }}</span>@endunless</span>
                                 <span class="min-w-0 flex-1">
                                     <x-device.state-badge :state="$e->event_type" />
-                                    <span class="ml-1 font-mono text-[0.6875rem] text-zinc-500">{{ $e->device?->identifier }}</span>
+                                    <span class="ml-1 text-xs text-zinc-600">{{ $e->device?->name }}</span>
                                     @if ($e->details)<span class="block truncate text-xs text-zinc-600">{{ $e->details }}</span>@endif
                                 </span>
                             </li>

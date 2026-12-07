@@ -76,7 +76,7 @@ class AdoptionTest extends TestCase
     private function acForm(array $overrides = []): array
     {
         return array_merge([
-            'target' => 'new', 'identifier' => 'AC-SERVER-02', 'name' => 'AC ruang server 2', 'location' => 'Lantai 2',
+            'target' => 'new', 'name' => 'AC ruang server 2', 'location' => 'Lantai 2',
             'is_enabled' => '1', 'profile' => 'ac_temperature', 'onewire_pin' => '4', 'interval_seconds' => '2',
             'inlet_rom' => '28B641DC0000009C', 'outlet_rom' => '282980D8000000E8',
             'temp_high' => '30', 'delta_min' => '3', 'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
@@ -110,7 +110,10 @@ class AdoptionTest extends TestCase
 
         $response = $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm());
 
-        $device = Device::query()->where('identifier', 'AC-SERVER-02')->firstOrFail();
+        // The server makes the technical ID; the admin only typed the name.
+        $device = Device::query()->where('name', 'AC ruang server 2')->firstOrFail();
+        $id = $device->identifier;
+        $this->assertMatchesRegularExpression('/\Adev-[0-9a-f]{4}\z/', $id);
         $response->assertRedirect(route('devices.show', $device));
         $this->assertSame('AA:BB:CC:DD:EE:01', $device->mac_address);
         $this->assertTrue($device->isAdopted());
@@ -121,10 +124,10 @@ class AdoptionTest extends TestCase
         [, , $token] = collect($this->calls)->firstWhere(0, 'syncDevice');
         $this->assertSame(hash('sha256', $token), $device->api_token_hash);
         $reply = $this->published('rsazra/lobby/reply/'.self::CLAIM);
-        $this->assertSame(['id' => 'AC-SERVER-02', 'token' => $token], json_decode($reply[0][2], true));
+        $this->assertSame(['id' => $id, 'token' => $token], json_decode($reply[0][2], true));
         $this->assertTrue($reply[0][3]);
 
-        $config = json_decode($this->published('rsazra/devices/AC-SERVER-02/config')[0][2], true);
+        $config = json_decode($this->published("rsazra/devices/{$id}/config")[0][2], true);
         $this->assertSame(1, $config['v']);
         $this->assertSame(['key' => 'in', 'type' => 'ds18b20', 'rom' => '28B641DC0000009C'], $config['channels'][0]);
 
@@ -135,15 +138,42 @@ class AdoptionTest extends TestCase
         $this->assertNull($device->fresh()->adoption_claim);
     }
 
-    public function test_duplicate_identifier_is_rejected_and_nothing_is_sent(): void
+    public function test_name_is_required_and_a_typed_identifier_is_ignored(): void
     {
-        Device::query()->create(['identifier' => 'AC-SERVER-02', 'name' => 'x', 'device_type' => 'x', 'is_enabled' => true]);
         $pending = $this->hello();
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
-        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
-            ->post(route('devices.adopt.store', $pending), $this->acForm())
-            ->assertSessionHasErrors('identifier');
+        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm(['name' => '']))
+            ->assertSessionHasErrors('name');
         $this->assertCount(0, $this->calls);
+
+        Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'x', 'device_type' => 'x', 'is_enabled' => true]);
+        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm(['identifier' => 'AC-SERVER-01', 'name' => 'AC Ruang Server Lt. 2 / "B"']))
+            ->assertRedirect();
+        $device = Device::query()->where('name', 'AC Ruang Server Lt. 2 / "B"')->sole();
+        $this->assertStringStartsWith('dev-', $device->identifier);
+        $this->assertSame('x', Device::query()->where('identifier', 'AC-SERVER-01')->value('name'));
+    }
+
+    public function test_generated_identifiers_are_unique_and_mqtt_safe(): void
+    {
+        $ids = collect(range(1, 50))->map(function () {
+            $id = Device::newIdentifier();
+            Device::query()->create(['identifier' => $id, 'name' => 'x', 'device_type' => 'x', 'is_enabled' => true]);
+
+            return $id;
+        });
+        $this->assertSame(50, $ids->unique()->count());
+        $ids->each(fn ($id) => $this->assertMatchesRegularExpression('/\Adev-[0-9a-f]{4,}\z/', $id));
+    }
+
+    public function test_name_is_shown_and_can_be_changed_later(): void
+    {
+        $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'Pemantau Suhu Ruang Server', 'device_type' => 'x', 'is_enabled' => true]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->get(route('devices.index'))->assertOk()->assertSee('Pemantau Suhu Ruang Server')->assertSee('AC-SERVER-01');
+        $this->actingAs($admin)->get(route('devices.show', $device))->assertOk()->assertSee('<h1 class="font-semibold text-zinc-900">Pemantau Suhu Ruang Server</h1>', false);
     }
 
     public function test_board_can_replace_the_board_of_an_existing_device_and_keep_its_history(): void
@@ -168,14 +198,14 @@ class AdoptionTest extends TestCase
         $pending = $this->hello();
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->post(route('devices.adopt.store', $pending), [
-                'target' => 'new', 'identifier' => 'O2-LINE-01', 'name' => 'Jalur oksigen', 'profile' => 'sensors', 'onewire_pin' => '4',
+                'target' => 'new', 'name' => 'Jalur oksigen', 'profile' => 'sensors', 'onewire_pin' => '4',
                 'interval_seconds' => '2', 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [['sensor_type_id' => (string) $this->analogType(), 'label' => 'O2 utama', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10',
                     'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5', 'rule_min' => '3', 'rule_max' => '6']],
             ])->assertRedirect();
 
-        $device = Device::query()->where('identifier', 'O2-LINE-01')->firstOrFail()->load('channels');
-        $config = json_decode($this->published('rsazra/devices/O2-LINE-01/config')[0][2], true);
+        $device = Device::query()->where('name', 'Jalur oksigen')->firstOrFail()->load('channels');
+        $config = json_decode($this->published("rsazra/devices/{$device->identifier}/config")[0][2], true);
         $this->assertEquals(['key' => 's1', 'type' => 'analog', 'pin' => 34, 'divider' => 1.5, 'v_min' => 0.5, 'v_max' => 4.5, 'min' => 0, 'max' => 10], $config['channels'][0]);
 
         $ingest = app(DeviceIngest::class);
@@ -210,7 +240,7 @@ class AdoptionTest extends TestCase
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->post(route('devices.adopt.store', $pending), [
-                'target' => 'new', 'identifier' => 'P-01', 'name' => 'P', 'profile' => 'sensors', 'onewire_pin' => '4', 'interval_seconds' => '2',
+                'target' => 'new', 'name' => 'P', 'profile' => 'sensors', 'onewire_pin' => '4', 'interval_seconds' => '2',
                 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [$channel, $channel + [], array_merge($channel, ['pin' => '25', 'v_max' => '0.2'])],
             ])
