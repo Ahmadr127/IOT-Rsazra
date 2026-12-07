@@ -138,7 +138,7 @@ class DeviceSetup
                 if (isset($pins[$pin])) {
                     $add('pin', "GPIO{$pin} sudah dipakai sensor lain.");
                 } elseif ($pin === $onewirePin) {
-                    $add('pin', "GPIO{$pin} dipakai sebagai pin data DS18B20.");
+                    $add('pin', "GPIO{$pin} dipakai sebagai pin data One-Wire.");
                 }
                 $pins[$pin] = true;
             }

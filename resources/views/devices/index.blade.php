@@ -31,7 +31,7 @@
                 @else
                     <div class="overflow-x-auto">
                         <table class="table-ops">
-                            <thead><tr><th>MAC</th><th>Kode</th><th>Firmware</th><th>Probe DS18B20</th><th>Pertama terlihat ({{ $tz }})</th><th>Terakhir terlihat</th><th class="text-right">Aksi</th></tr></thead>
+                            <thead><tr><th>MAC</th><th>Kode</th><th>Firmware</th><th>Probe One-Wire</th><th>Pertama terlihat ({{ $tz }})</th><th>Terakhir terlihat</th><th class="text-right">Aksi</th></tr></thead>
                             <tbody>
                                 @foreach ($waiting as $p)
                                     @php $previous = $p->previousDevice(); @endphp

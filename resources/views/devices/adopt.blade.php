@@ -16,7 +16,7 @@
                 <div class="bg-white px-4 py-2"><dt class="metric-label">MAC</dt><dd class="font-mono">{{ $pending->mac_address }}</dd></div>
                 <div class="bg-white px-4 py-2"><dt class="metric-label">Kode</dt><dd class="font-mono font-semibold">{{ $pending->code }}</dd></div>
                 <div class="bg-white px-4 py-2"><dt class="metric-label">Firmware</dt><dd class="font-mono">{{ $pending->firmware_version ?: '—' }}</dd></div>
-                <div class="bg-white px-4 py-2"><dt class="metric-label">Probe DS18B20</dt><dd class="font-mono">{{ count($probes) }}</dd></div>
+                <div class="bg-white px-4 py-2"><dt class="metric-label">Probe One-Wire</dt><dd class="font-mono">{{ count($probes) }}</dd></div>
             </dl>
             <div class="panel-body space-y-3 text-sm">
                 <p class="text-zinc-600">Pastikan kode di atas sama dengan kode yang tercetak di serial monitor papan (<code class="font-mono">kode adopsi ...</code>), supaya yang diadopsi benar papan Anda.</p>

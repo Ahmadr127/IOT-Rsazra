@@ -19,13 +19,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class SensorType extends Model
 {
     public const DRIVERS = [
-        'ds18b20' => 'DS18B20 (suhu one-wire)',
-        'analog' => 'Tegangan analog (linear)',
-        'digital' => 'Digital on/off (saklar)',
+        'ds18b20' => 'One-Wire (suhu digital)',
+        'analog' => 'Analog (0–5V)',
+        'digital' => 'Digital (on/off)',
     ];
 
     public const DRIVER_HINTS = [
-        'ds18b20' => 'Probe suhu DS18B20. Dipilih dari probe yang dilaporkan papan; beberapa probe berbagi satu pin data.',
+        'ds18b20' => 'Probe suhu digital One-Wire, misalnya DS18B20. Dipilih dari probe yang dilaporkan papan; beberapa probe berbagi satu pin data.',
         'analog' => 'Sensor apa pun yang keluarannya tegangan dan berubah lurus (linear) terhadap nilai ukur: tekanan, kelembapan, arus, gas, level. Dibaca di GPIO32–39.',
         'digital' => 'Kontak on/off: saklar pintu (reed), sensor bocor air, float switch, relay alarm. Nilai 1 = aktif, 0 = tidak aktif.',
     ];
@@ -77,7 +77,7 @@ class SensorType extends Model
         return $this->driver === 'digital';
     }
 
-    /** The first DS18B20 type, used for the probes of AC temperature devices. */
+    /** The first One-Wire temperature type, used for the probes of AC temperature devices. */
     public static function defaultTemperature(): ?self
     {
         return self::query()->where('driver', 'ds18b20')->orderBy('id')->first();

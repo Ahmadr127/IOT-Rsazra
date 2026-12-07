@@ -3,7 +3,7 @@
         <div class="flex items-center gap-2 text-sm"><a href="{{ route('devices.index') }}" class="text-zinc-500 hover:text-zinc-900">Perangkat</a><span class="text-zinc-300">/</span><a href="{{ route('devices.show', $device) }}" class="font-mono text-zinc-500 hover:text-zinc-900">{{ $device->identifier }}</a><span class="text-zinc-300">/</span><h1 class="font-semibold text-zinc-900">Ubah</h1></div>
     </x-slot>
     @if (session('status') === 'device-adopted-needs-setup')
-        <div class="notice-warn mb-4">Papan berhasil diadopsi. Pilih probe DS18B20 di bawah agar perangkat mulai mengirim pembacaan.</div>
+        <div class="notice-warn mb-4">Papan berhasil diadopsi. Pilih probe suhu One-Wire di bawah agar perangkat mulai mengirim pembacaan.</div>
     @endif
     <form method="POST" action="{{ route('devices.update', $device) }}" class="panel">
         @csrf

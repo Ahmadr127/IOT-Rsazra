@@ -83,7 +83,7 @@ class SensorTypeTest extends TestCase
         $this->assertEqualsCanonicalizing(['ds18b20', 'analog'], SensorType::query()->pluck('driver')->all());
 
         $this->actingAs($this->admin())->get(route('sensor-types.index'))
-            ->assertOk()->assertSee('Suhu DS18B20')->assertSee('Tekanan analog (0.5–4.5 V)');
+            ->assertOk()->assertSee('Suhu')->assertDontSee('Suhu DS18B20')->assertSee('Tekanan analog (0.5–4.5 V)');
         $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))->get(route('sensor-types.index'))->assertForbidden();
     }
 
@@ -149,7 +149,7 @@ class SensorTypeTest extends TestCase
         ]))->assertRedirect();
 
         $device = Device::query()->where('identifier', 'RUANG-01')->sole()->load('channels');
-        $this->assertSame('Suhu DS18B20, Saklar pintu', $device->sensorSummary());
+        $this->assertSame('Suhu, Saklar pintu', $device->sensorSummary());
         [, $payload] = collect($this->published)->first(fn ($p) => $p[0] === 'rsazra/devices/RUANG-01/config');
         $config = json_decode($payload, true);
         $this->assertSame(['key' => 's1', 'type' => 'ds18b20', 'rom' => '28B641DC0000009C'], $config['channels'][0]);

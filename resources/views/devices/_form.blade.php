@@ -90,7 +90,7 @@
                 <label class="flex cursor-pointer items-start gap-2 rounded border border-zinc-200 px-3 py-2" :class="profile === '{{ $value }}' ? 'border-azra-500 bg-azra-50' : ''">
                     <input type="radio" name="profile" value="{{ $value }}" x-model="profile" class="mt-0.5 border-zinc-300 text-azra-500 focus:ring-azra-500">
                     <span class="text-sm"><span class="font-medium text-zinc-800">{{ $label }}</span>
-                        <span class="block text-xs text-zinc-500">{{ $value === 'ac_temperature' ? 'Dua probe DS18B20: udara masuk dan keluar AC, dengan aturan ΔT.' : '1–'.\App\Support\DeviceSetup::MAX_CHANNELS.' sensor; pilih jenis tiap sensor dari daftar "Jenis sensor".' }}</span></span>
+                        <span class="block text-xs text-zinc-500">{{ $value === 'ac_temperature' ? 'Dua probe suhu One-Wire (DS18B20): udara masuk dan keluar AC, dengan aturan ΔT.' : '1–'.\App\Support\DeviceSetup::MAX_CHANNELS.' sensor; pilih jenis tiap sensor dari daftar "Jenis sensor".' }}</span></span>
                 </label>
             @endforeach
         </div>
@@ -100,7 +100,7 @@
         <template x-if="profile === 'ac_temperature'">
             <div class="space-y-4">
                 @if ($probeList->isEmpty())
-                    <p class="notice-warn text-xs">Belum ada probe DS18B20 yang dilaporkan papan ini. Pasang probe, tunggu ±30 detik, lalu muat ulang halaman. Probe juga bisa dipilih nanti.</p>
+                    <p class="notice-warn text-xs">Belum ada probe suhu One-Wire yang dilaporkan papan ini. Pasang probe, tunggu ±30 detik, lalu muat ulang halaman. Probe juga bisa dipilih nanti.</p>
                 @else
                     <p class="hint">Tidak yakin probe mana? Panaskan satu probe (genggam atau dekatkan korek), muat ulang halaman, lalu lihat suhu mana yang naik.</p>
                 @endif
@@ -204,16 +204,16 @@
             </div>
         </template>
 
-        {{-- Data pin shared by all DS18B20 probes --}}
+        {{-- Data pin shared by all One-Wire probes --}}
         <template x-if="true">
             <div class="max-w-xs">
-                <x-input-label for="onewire_pin" value="Pin data DS18B20" />
+                <x-input-label for="onewire_pin" value="Pin data One-Wire" />
                 <select id="onewire_pin" name="onewire_pin" x-model.number="onewirePin" class="field mt-1 font-mono">
                     @foreach (\App\Support\DeviceSetup::ONEWIRE_PINS as $pin)
                         <option value="{{ $pin }}" @selected((int) $old('onewire_pin') === $pin)>GPIO{{ $pin }}</option>
                     @endforeach
                 </select>
-                <p class="hint">Bawaan GPIO4. Semua probe DS18B20 memakai pin ini; pin ini tidak bisa dipakai sensor lain.</p>
+                <p class="hint">Bawaan GPIO4. Semua probe suhu One-Wire (mis. DS18B20) memakai pin ini; pin ini tidak bisa dipakai sensor lain.</p>
                 <x-input-error :messages="$errors->get('onewire_pin')" class="mt-1" />
             </div>
         </template>
