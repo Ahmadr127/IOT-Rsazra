@@ -46,7 +46,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.0.0"
+#define FW_VERSION "2.1.0"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -216,15 +216,19 @@ void runSetupPortal() {
 // Sent retained on <prefix>/<id>/config, for example:
 // {"v":3,"interval_ms":2000,"onewire_pin":4,"channels":[
 //   {"key":"in","type":"ds18b20","rom":"28B641DC0000009C"},
-//   {"key":"p1","type":"analog","pin":34,"divider":1.5,"v_min":0.5,"v_max":4.5,"min":0,"max":10}]}
+//   {"key":"p1","type":"analog","pin":34,"divider":1.5,"v_min":0.5,"v_max":4.5,"min":0,"max":10},
+//   {"key":"s3","type":"digital","pin":27,"pull":"up","active_low":false}]}
 // Readings only carry the channel key; the server knows type and unit.
-enum ChannelType : uint8_t { CH_DS18B20, CH_ANALOG };
+// A digital channel reads 1 when active, 0 when not.
+enum ChannelType : uint8_t { CH_DS18B20, CH_ANALOG, CH_DIGITAL };
 
 struct Channel {
   char key[13];
   ChannelType type;
   DeviceAddress rom;  // CH_DS18B20
-  uint8_t pin;        // CH_ANALOG: GPIO32..39 (ADC1; ADC2 does not work with Wi-Fi)
+  uint8_t pin;        // CH_ANALOG: GPIO32..39 (ADC1; ADC2 does not work with Wi-Fi); CH_DIGITAL: input pin
+  uint8_t pullMode;   // CH_DIGITAL: INPUT, INPUT_PULLUP or INPUT_PULLDOWN
+  bool activeLow;     // CH_DIGITAL: active when the pin reads LOW
   float divider;      // sensor volts = pin volts * divider
   float vMin, vMax;   // sensor output range in volts
   float outMin, outMax;  // value at vMin / vMax
@@ -293,6 +297,17 @@ bool parseConfig(const char *json, SensorConfig &out, String &error) {
       ch.outMax = c["max"] | 10.0f;
       if (ch.pin < 32 || ch.pin > 39) { error = String("pin analog harus GPIO32-39 pada ") + key; return false; }
       if (ch.divider <= 0 || ch.vMax <= ch.vMin || ch.outMax == ch.outMin) { error = String("rentang tidak valid pada ") + key; return false; }
+    } else if (strcmp(type, "digital") == 0) {
+      ch.type = CH_DIGITAL;
+      ch.pin = c["pin"] | 0;
+      const char *pull = c["pull"] | "none";
+      ch.pullMode = strcmp(pull, "up") == 0 ? INPUT_PULLUP : (strcmp(pull, "down") == 0 ? INPUT_PULLDOWN : INPUT);
+      ch.activeLow = c["active_low"] | false;
+      bool inputOnly = ch.pin >= 34 && ch.pin <= 39;
+      if (!validOneWirePin(ch.pin) && !(inputOnly && ch.pin != 37 && ch.pin != 38)) { error = String("pin digital tidak didukung pada ") + key; return false; }
+      if (inputOnly && ch.pullMode != INPUT) { error = String("GPIO34-39 tidak punya pull internal pada ") + key; return false; }
+      // The OneWire pin is always driven (probe scan for the website), so it cannot be an input.
+      if (ch.pin == next.oneWirePin) { error = String("pin digital sama dengan pin OneWire pada ") + key; return false; }
     } else {
       error = String("jenis sensor tidak dikenal: ") + type;
       return false;
@@ -325,6 +340,9 @@ void applyConfig() {
       sensors.setResolution(ch.rom, 12);
       romText(ch.rom, rom);
       Serial.printf("[SENSOR] %s: DS18B20 %s %s\n", ch.key, rom, sensors.isConnected(ch.rom) ? "terhubung" : "TIDAK TERHUBUNG");
+    } else if (ch.type == CH_DIGITAL) {
+      pinMode(ch.pin, ch.pullMode);
+      Serial.printf("[SENSOR] %s: digital GPIO%u, aktif %s\n", ch.key, ch.pin, ch.activeLow ? "LOW" : "HIGH");
     } else {
       analogSetPinAttenuation(ch.pin, ADC_11db);
       Serial.printf("[SENSOR] %s: analog GPIO%u, %.2f-%.2f V -> %.2f-%.2f\n",
@@ -356,6 +374,17 @@ float readAnalog(const Channel &ch) {
   return constrain(value, lo, hi);
 }
 
+// 1 = active, 0 = not. Majority of 5 reads, so contact bounce is ignored.
+float readDigital(const Channel &ch) {
+  uint8_t high = 0;
+  for (int i = 0; i < 5; i++) {
+    if (digitalRead(ch.pin) == HIGH) high++;
+    delay(2);
+  }
+  bool isHigh = high >= 3;
+  return (isHigh != ch.activeLow) ? 1.0f : 0.0f;
+}
+
 // One value per channel; NAN = could not be read.
 void readChannels(float *values) {
   bool anyTemp = false;
@@ -381,6 +410,7 @@ void readChannels(float *values) {
 
   for (uint8_t i = 0; i < cfg.count; i++) {
     if (cfg.channels[i].type == CH_ANALOG) values[i] = readAnalog(cfg.channels[i]);
+    else if (cfg.channels[i].type == CH_DIGITAL) values[i] = readDigital(cfg.channels[i]);
   }
   if (simulateFault && cfg.count > 0) values[0] = NAN;
 }
