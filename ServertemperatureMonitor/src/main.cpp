@@ -27,6 +27,7 @@
 #include <WiFiManager.h>
 #include <ArduinoJson.h>
 #include <atomic>
+#include <esp_mac.h>
 
 #ifndef IOT_WIFI_SSID
 #define IOT_WIFI_SSID ""
@@ -725,7 +726,12 @@ void setup() {
   pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
 
   WiFi.mode(WIFI_STA);
-  copyText(macText, sizeof(macText), WiFi.macAddress().c_str());
+  // WiFi.macAddress() returns 00:00:00:00:00:00 until the Wi-Fi driver has
+  // started, so read the station MAC straight from eFuse instead.
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  snprintf(macText, sizeof(macText), "%02X:%02X:%02X:%02X:%02X:%02X",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   buildTopics();
 
   if (isAdopted()) {
