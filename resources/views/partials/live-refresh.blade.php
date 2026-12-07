@@ -53,8 +53,10 @@
             }
         }
 
-        function format(value, style) {
+        function format(value, style, el) {
             if (value === null || value === undefined) return '—';
+            if (style === 'digital') return value >= 0.5 ? el.dataset.on : el.dataset.off;
+            if (/^[0-3]$/.test(style ?? '')) return value.toFixed(+style);
             if (style === '1') return value.toFixed(1);
             if (style === '2') return value.toFixed(2);
             if (style === 'signed1') return (value >= 0 ? '+' : '') + value.toFixed(1);
@@ -76,7 +78,7 @@
             }
             for (const el of fields) {
                 const field = el.dataset.field;
-                if (field in live && field !== 'state') el.textContent = format(live[field], el.dataset.format);
+                if (field in live && field !== 'state') el.textContent = format(live[field], el.dataset.format, el);
             }
             document.dispatchEvent(new CustomEvent('live-refresh:reading', { detail: { identifier, live } }));
             return true;

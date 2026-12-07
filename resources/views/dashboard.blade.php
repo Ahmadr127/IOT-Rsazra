@@ -38,7 +38,7 @@
                                     @if ($d->isAcTemperature())
                                         <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
                                     @else
-                                        <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">{{ \App\Models\Device::PROFILES[$d->profile] ?? $d->profile }}</span></td>
+                                        <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">{{ $d->sensorSummary() }}</span></td>
                                     @endif
                                     <td><x-device.connection-badge :device="$d" live /></td>
                                     <td>@if ($c)<x-device.state-badge :state="$c['state']" :identifier="$d->identifier" />@else<span class="text-xs text-zinc-400">—</span>@endif</td>
@@ -50,7 +50,7 @@
                                         {{-- Other sensor types: their own channel values instead of inlet / outlet / ΔT. --}}
                                         <td colspan="3" class="text-right font-mono text-xs tabular-nums">
                                             @forelse ($d->channels as $ch)
-                                                <span class="ml-3 whitespace-nowrap"><span class="text-zinc-500">{{ $ch->label }}</span> <span data-live="{{ $d->identifier }}" data-field="ch_{{ $ch->key }}" data-format="2">{{ $ch->live_value === null ? '—' : number_format($ch->live_value, 2) }}</span> {{ $ch->unit }}</span>
+                                                <span class="ml-3 whitespace-nowrap"><span class="text-zinc-500">{{ $ch->label }}</span> <span data-live="{{ $d->identifier }}" data-field="ch_{{ $ch->key }}" {!! $ch->liveFormatAttributes() !!}>{{ $ch->formatValue($ch->live_value) }}</span> {{ $ch->displayUnit() }}</span>
                                             @empty
                                                 —
                                             @endforelse

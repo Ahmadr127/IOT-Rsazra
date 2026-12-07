@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Device;
 use App\Models\PendingDevice;
+use App\Models\SensorType;
 use App\Models\User;
 use App\Services\DeviceAdoption;
 use App\Services\DeviceIngest;
@@ -65,6 +66,11 @@ class AdoptionTest extends TestCase
     private function published(string $topic): array
     {
         return array_values(array_filter($this->calls->getArrayCopy(), fn ($c) => $c[0] === 'publish' && $c[1] === $topic));
+    }
+
+    private function analogType(): int
+    {
+        return SensorType::query()->where('driver', 'analog')->value('id');
     }
 
     private function acForm(array $overrides = []): array
@@ -162,19 +168,19 @@ class AdoptionTest extends TestCase
         $pending = $this->hello();
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->post(route('devices.adopt.store', $pending), [
-                'target' => 'new', 'identifier' => 'O2-LINE-01', 'name' => 'Jalur oksigen', 'profile' => 'pressure',
+                'target' => 'new', 'identifier' => 'O2-LINE-01', 'name' => 'Jalur oksigen', 'profile' => 'sensors', 'onewire_pin' => '4',
                 'interval_seconds' => '2', 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
-                'channels' => [['label' => 'O2 utama', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10',
+                'channels' => [['sensor_type_id' => (string) $this->analogType(), 'label' => 'O2 utama', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10',
                     'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5', 'rule_min' => '3', 'rule_max' => '6']],
             ])->assertRedirect();
 
         $device = Device::query()->where('identifier', 'O2-LINE-01')->firstOrFail()->load('channels');
         $config = json_decode($this->published('rsazra/devices/O2-LINE-01/config')[0][2], true);
-        $this->assertEquals(['key' => 'p1', 'type' => 'analog', 'pin' => 34, 'divider' => 1.5, 'v_min' => 0.5, 'v_max' => 4.5, 'min' => 0, 'max' => 10], $config['channels'][0]);
+        $this->assertEquals(['key' => 's1', 'type' => 'analog', 'pin' => 34, 'divider' => 1.5, 'v_min' => 0.5, 'v_max' => 4.5, 'min' => 0, 'max' => 10], $config['channels'][0]);
 
         $ingest = app(DeviceIngest::class);
         $read = function (?float $v) use ($ingest, $device) {
-            $ingest->recordReading($device, ['r' => [['k' => 'p1', 'v' => $v]]]);
+            $ingest->recordReading($device, ['r' => [['k' => 's1', 'v' => $v]]]);
 
             return $device->live_state;
         };
@@ -186,7 +192,7 @@ class AdoptionTest extends TestCase
         $this->travel(3)->seconds();
         $this->assertSame('ALARM', $read(2.5));      // held 3 s
         $this->assertStringContainsString('O2 utama 2.50 bar di bawah minimum 3.00 bar', $device->events()->sole()->details);
-        $this->assertSame(['p1' => 2.5], $device->events()->sole()->values);
+        $this->assertSame(['s1' => 2.5], $device->events()->sole()->values);
 
         $this->travel(2)->seconds();
         $read(null);
@@ -200,15 +206,15 @@ class AdoptionTest extends TestCase
     public function test_pressure_form_rejects_shared_pins_and_bad_ranges(): void
     {
         $pending = $this->hello();
-        $channel = ['label' => 'A', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10', 'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5'];
+        $channel = ['sensor_type_id' => (string) $this->analogType(), 'label' => 'A', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10', 'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5'];
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->post(route('devices.adopt.store', $pending), [
-                'target' => 'new', 'identifier' => 'P-01', 'name' => 'P', 'profile' => 'pressure', 'interval_seconds' => '2',
+                'target' => 'new', 'identifier' => 'P-01', 'name' => 'P', 'profile' => 'sensors', 'onewire_pin' => '4', 'interval_seconds' => '2',
                 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [$channel, $channel + [], array_merge($channel, ['pin' => '25', 'v_max' => '0.2'])],
             ])
-            ->assertSessionHasErrors(['channels.0.pin', 'channels.2.pin', 'channels.2.v_max']);
+            ->assertSessionHasErrors(['channels.1.pin', 'channels.2.pin', 'channels.2.v_max']);
         $this->assertSame(0, Device::query()->count());
     }
 

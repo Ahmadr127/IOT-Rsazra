@@ -4,6 +4,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Admin\UserAccessController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
+use App\Http\Controllers\SensorTypeController;
 use App\Http\Controllers\SettingsController;
 use Illuminate\Support\Facades\Route;
 
@@ -24,7 +25,9 @@ Route::middleware('auth')->group(function () {
     Route::patch('/devices/{device}/status', [DeviceController::class, 'updateStatus'])->middleware('permission:devices.manage')->name('devices.status.update');
     Route::post('/devices/{device}/release', [DeviceController::class, 'release'])->middleware('permission:devices.manage')->name('devices.release');
 
-    Route::get('/settings', [SettingsController::class, 'edit'])->middleware('permission:devices.manage')->name('settings.edit');
+    Route::resource('sensor-types', SensorTypeController::class)->except('show')->middleware('permission:devices.manage');
+
+    Route::get('/settings',[SettingsController::class, 'edit'])->middleware('permission:devices.manage')->name('settings.edit');
     Route::put('/settings', [SettingsController::class, 'update'])->middleware('permission:devices.manage')->name('settings.update');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

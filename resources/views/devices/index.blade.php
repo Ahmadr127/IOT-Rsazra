@@ -86,7 +86,7 @@
                             <tr>
                                 <td><a href="{{ route('devices.show', $device) }}" class="font-mono text-xs font-semibold text-zinc-900 hover:text-azra-500">{{ $device->identifier }}</a></td>
                                 <td>{{ $device->name }}@if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
-                                <td><span class="tag">{{ \App\Models\Device::PROFILES[$device->profile] ?? $device->profile }}</span></td>
+                                <td><span class="tag">{{ $device->sensorSummary() }}</span></td>
                                 <td class="text-zinc-600">{{ $device->location ?: '—' }}</td>
                                 <td>@if ($device->release_pending)<span class="status status-offline">DILEPAS</span>@else<x-device.connection-badge :device="$device" />@endif</td>
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</td>

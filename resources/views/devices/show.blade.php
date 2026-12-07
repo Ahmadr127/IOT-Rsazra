@@ -45,7 +45,7 @@
                 <div class="bg-white px-4 py-3"><p class="metric-label">ΔT</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="delta" data-format="2">{{ $temp($current['delta'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
             @else
                 @foreach ($device->channels->take(3) as $channel)
-                    <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" data-format="2">{{ $temp($channel->live_value) }}</span><span class="metric-unit">{{ $channel->unit }}</span></p></div>
+                    <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
                 @endforeach
                 @for ($i = $device->channels->count(); $i < 3; $i++)<div class="bg-white px-4 py-3"></div>@endfor
             @endif
@@ -55,7 +55,7 @@
         @if (! $device->isAcTemperature() && $device->channels->count() > 3)
             <section class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-4">
                 @foreach ($device->channels->slice(3) as $channel)
-                    <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" data-format="2">{{ $temp($channel->live_value) }}</span><span class="metric-unit">{{ $channel->unit }}</span></p></div>
+                    <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
                 @endforeach
             </section>
         @endif
@@ -101,7 +101,7 @@
                                         @else
                                             <td class="whitespace-nowrap font-mono text-xs tabular-nums">
                                                 @foreach ($device->channels as $channel)
-                                                    <span class="block">{{ $channel->label }} {{ $temp(isset($event->values[$channel->key]) ? (float) $event->values[$channel->key] : null) }} {{ $channel->unit }}</span>
+                                                    <span class="block">{{ $channel->label }} {{ $channel->formatValue($event->values[$channel->key] ?? null) }} {{ $channel->displayUnit() }}</span>
                                                 @endforeach
                                             </td>
                                         @endif
@@ -123,7 +123,7 @@
                     </div>
                     <dl class="divide-y divide-zinc-100 text-sm">
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Nama</dt><dd class="text-right text-zinc-900">{{ $device->name }}</dd></div>
-                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Jenis sensor</dt><dd><span class="tag">{{ \App\Models\Device::PROFILES[$device->profile] ?? $device->profile }}</span></dd></div>
+                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Jenis sensor</dt><dd class="text-right"><span class="tag">{{ $device->sensorSummary() }}</span></dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Lokasi</dt><dd class="text-right text-zinc-900">{{ $device->location ?: '—' }}</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">MAC</dt><dd class="font-mono text-xs text-zinc-700">{{ $device->mac_address ?: '—' }}</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Firmware</dt><dd class="font-mono text-xs text-zinc-700">{{ $device->firmware_version ?: '—' }}</dd></div>
@@ -155,7 +155,7 @@
                     <dl class="divide-y divide-zinc-100 text-sm">
                         @unless ($device->isAcTemperature())
                             @foreach ($device->channels as $channel)
-                                <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">{{ $channel->label }} normal</dt><dd class="font-mono tabular-nums text-zinc-900">{{ $channel->rule_min === null ? '—' : $channel->rule_min + 0 }} – {{ $channel->rule_max === null ? '—' : $channel->rule_max + 0 }} {{ $channel->unit }}</dd></div>
+                                <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">{{ $channel->label }}{{ $channel->isDigital() ? '' : ' normal' }}</dt><dd class="text-right font-mono tabular-nums text-zinc-900">{{ $channel->ruleText() }}</dd></div>
                             @endforeach
                         @endunless
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Interval pembacaan</dt><dd class="font-mono tabular-nums text-zinc-900">{{ $device->reading_interval_ms / 1000 }} detik</dd></div>

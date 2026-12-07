@@ -40,11 +40,26 @@ class Device extends Model
         'release_pending' => false,
     ];
 
-    /** What a device measures; decides its channels and detection rules. */
+    /**
+     * What a device measures; decides its channels and detection rules.
+     * ac_temperature: two DS18B20 probes judged together (inlet limit, ΔT).
+     * sensors:        1–8 sensors of any type, each with its own alarm rule.
+     */
     public const PROFILES = [
         'ac_temperature' => 'Suhu AC (inlet / outlet)',
-        'pressure' => 'Tekanan',
+        'sensors' => 'Sensor umum',
     ];
+
+    /** Short description of what the device measures, for lists. */
+    public function sensorSummary(): string
+    {
+        if ($this->isAcTemperature()) {
+            return self::PROFILES['ac_temperature'];
+        }
+        $names = $this->channels->map(fn (DeviceChannel $c) => $c->sensorType?->name ?? $c->label)->unique()->values();
+
+        return $names->isEmpty() ? self::PROFILES['sensors'] : $names->join(', ');
+    }
 
     protected function casts(): array
     {
@@ -91,7 +106,7 @@ class Device extends Model
 
     public function channels(): HasMany
     {
-        return $this->hasMany(DeviceChannel::class)->orderBy('position')->orderBy('id');
+        return $this->hasMany(DeviceChannel::class)->with('sensorType')->orderBy('position')->orderBy('id');
     }
 
     public function isAdopted(): bool

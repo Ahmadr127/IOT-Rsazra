@@ -236,8 +236,8 @@ class DeviceIngest
     }
 
     /**
-     * Limits profile (pressure): every channel between its own minimum and
-     * maximum, where set.
+     * Sensors profile: every channel between its own minimum and maximum,
+     * where set; a digital input in its alarm state, where set.
      *
      * @param  array<string, ?float>  $values
      * @return array{0: ?string, 1: ?string} [fault, abnormal reason]
@@ -254,7 +254,13 @@ class DeviceIngest
         $reasons = [];
         foreach ($device->channels as $c) {
             $v = $values[$c->key];
-            if ($c->rule_min !== null && $v < $c->rule_min) {
+            if ($c->isDigital()) {
+                $active = $v >= 0.5;
+                $when = $c->settings['alarm_when'] ?? null;
+                if (($when === 'on' && $active) || ($when === 'off' && ! $active)) {
+                    $reasons[] = $c->label.': '.$c->formatValue($v);
+                }
+            } elseif ($c->rule_min !== null && $v < $c->rule_min) {
                 $reasons[] = sprintf('%s %.2f %s di bawah minimum %.2f %s', $c->label, $v, $c->unit, $c->rule_min, $c->unit);
             } elseif ($c->rule_max !== null && $v > $c->rule_max) {
                 $reasons[] = sprintf('%s %.2f %s di atas maksimum %.2f %s', $c->label, $v, $c->unit, $c->rule_max, $c->unit);

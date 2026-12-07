@@ -20,7 +20,7 @@ class DeviceController extends Controller
     public function index(): View
     {
         return view('devices.index', [
-            'devices' => Device::query()->orderBy('name')->paginate(15),
+            'devices' => Device::query()->with('channels')->orderBy('name')->paginate(15),
             'pending' => PendingDevice::query()->orderByDesc('last_seen_at')->get(),
         ]);
     }
@@ -63,16 +63,21 @@ class DeviceController extends Controller
                 return $r;
             });
 
+        // On/off inputs have no meaningful average; they show in the events.
+        $charted = $device->channels->reject->isDigital()->values();
+        // With mixed units the axis has none and each line names its own.
+        $units = $charted->pluck('unit')->unique();
+        $unit = $units->count() === 1 ? $units->first() : ($charted->isEmpty() ? '°C' : '');
         $lines = [];
-        foreach ($device->channels->values() as $i => $channel) {
-            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} rata-rata", 'col' => 'value_avg',
+        foreach ($charted as $i => $channel) {
+            $suffix = $unit === '' ? " ({$channel->unit})" : '';
+            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} rata-rata{$suffix}", 'col' => 'value_avg',
                 'color' => self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => false];
             if ($channel->role === 'inlet' || ! $device->isAcTemperature()) {
-                $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi", 'col' => 'value_max',
+                $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi{$suffix}", 'col' => 'value_max',
                     'color' => $device->isAcTemperature() ? '#dc2626' : self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => true];
             }
         }
-        $unit = $device->channels->first()?->unit ?? '°C';
 
         $series = function ($rows, string $keyFormat, string $labelFormat) use ($lines, $unit) {
             $groups = $rows->groupBy(fn ($r) => $r->at->format($keyFormat));
@@ -113,12 +118,14 @@ class DeviceController extends Controller
             'device' => $device,
             'form' => DeviceSetup::formValues($device),
             'probes' => $device->probes(),
+            'types' => DeviceSetup::types(),
+            'firmware' => $device->firmware_version,
         ]);
     }
 
     public function update(Request $request, Device $device, DeviceAdoption $adoption): RedirectResponse
     {
-        $data = DeviceSetup::validate($request);
+        $data = DeviceSetup::validate($request, $device->firmware_version);
         $setupChanged = DB::transaction(function () use ($device, $data, $request) {
             $changed = DeviceSetup::apply($device, $data, $request->boolean('is_enabled'));
             if ($changed) {
@@ -147,6 +154,8 @@ class DeviceController extends Controller
             'device' => new Device,
             'form' => DeviceSetup::formValues(new Device),
             'probes' => $pending->probes(),
+            'types' => DeviceSetup::types(),
+            'firmware' => $pending->firmware_version,
         ]);
     }
 
@@ -157,7 +166,7 @@ class DeviceController extends Controller
             $request->validate([
                 'identifier' => ['required', 'string', 'max:100', 'alpha_dash', 'unique:devices,identifier'],
             ]);
-            $data = DeviceSetup::validate($request);
+            $data = DeviceSetup::validate($request, $pending->firmware_version);
             $device = new Device(['identifier' => $request->string('identifier')->toString()]);
             $configure = fn (Device $d) => DeviceSetup::apply($d, $data, $request->boolean('is_enabled', true));
         } else {
