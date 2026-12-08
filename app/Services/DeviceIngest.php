@@ -10,16 +10,16 @@ use InvalidArgumentException;
 
 // Stores what a device reports over MQTT (see mqtt:listen) and tells open
 // dashboards about it. The device only sends raw values per channel; the
-// condition (NORMAL / ALARM / SENSOR_FAULT) is decided here from the
-// device's profile and rules.
+// condition (NORMAL / ALARM / SENSOR_FAULT) is decided here from each
+// sensor's own limits and the device's timers.
 class DeviceIngest
 {
     // Every reading updates the live view; only one per interval is kept as history.
     public const HISTORY_INTERVAL_SECONDS = 30;
 
     /**
-     * Reading from firmware 1.x: {"temperature_in":..,"temperature_out":..}.
-     * null means the sensor could not be read.
+     * Reading from firmware 1.x: {"temperature_in":..,"temperature_out":..},
+     * the sensors "in" and "out". null means the sensor could not be read.
      *
      * @return array<string, array<int, mixed>>
      */
@@ -70,8 +70,8 @@ class DeviceIngest
             }
             $valid = $validator->validated();
             $values = [
-                $device->roleKey('inlet') => $valid['temperature_in'] === null ? null : (float) $valid['temperature_in'],
-                $device->roleKey('outlet') => $valid['temperature_out'] === null ? null : (float) $valid['temperature_out'],
+                'in' => $valid['temperature_in'] === null ? null : (float) $valid['temperature_in'],
+                'out' => $valid['temperature_out'] === null ? null : (float) $valid['temperature_out'],
             ];
         }
 
@@ -92,15 +92,8 @@ class DeviceIngest
         $values = array_map(fn ($v) => $v === null ? null : round($v, 2), $values);
 
         $now = now();
-        $in = $out = $delta = null;
-        if ($device->isAcTemperature()) {
-            $in = $values[$device->roleKey('inlet')] ?? null;
-            $out = $values[$device->roleKey('outlet')] ?? null;
-            $delta = $in !== null && $out !== null ? round($in - $out, 2) : null;
-        }
-
         $previousState = $device->live_state;
-        [$state, $reason] = $this->evaluate($device, $values, $in, $out, $delta, $now);
+        [$state, $reason] = $this->evaluate($device, $values, $now);
         $stateChanged = $state !== $previousState;
 
         $keepInHistory = $stateChanged
@@ -111,9 +104,6 @@ class DeviceIngest
         $wasOnline = $device->isOnline();
         $device->forceFill([
             'live_state' => $state,
-            'live_temperature_in' => $in,
-            'live_temperature_out' => $out,
-            'live_delta' => $delta,
             'live_at' => $now,
             'last_seen_at' => $now,
             'connection_status' => 'online',
@@ -125,8 +115,7 @@ class DeviceIngest
 
         if ($keepInHistory) {
             $device->readings()->create([
-                'state' => $state, 'temperature_in' => $in, 'temperature_out' => $out, 'delta' => $delta,
-                'values' => $values, 'recorded_at' => $now,
+                'state' => $state, 'values' => $values, 'recorded_at' => $now,
             ]);
         }
 
@@ -134,7 +123,6 @@ class DeviceIngest
         if ($stateChanged && ! ($previousState === null && $state === 'NORMAL')) {
             $device->events()->create([
                 'event_type' => $state, 'state' => $state, 'details' => $reason,
-                'temperature_in' => $in, 'temperature_out' => $out, 'delta' => $delta,
                 'values' => $values, 'received_at' => $now,
             ]);
         }
@@ -148,9 +136,6 @@ class DeviceIngest
 
         $live = [
             'state' => $state,
-            'temperature_in' => $in,
-            'temperature_out' => $out,
-            'delta' => $delta,
             // UTC; the browser shows it in the viewer's timezone.
             'at' => $now->copy()->utc()->toIso8601ZuluString(),
         ];
@@ -169,15 +154,13 @@ class DeviceIngest
      * @param  array<string, ?float>  $values
      * @return array{0: ?string, 1: ?string} [state, reason when it changes]
      */
-    private function evaluate(Device $device, array $values, ?float $in, ?float $out, ?float $delta, $now): array
+    private function evaluate(Device $device, array $values, $now): array
     {
         $rules = $device->rules();
         $state = $device->live_state;
         $held = fn ($since) => $since === null ? 0 : $since->diffInSeconds($now, true);
 
-        [$fault, $abnormal] = $device->isAcTemperature()
-            ? $this->checkAcTemperature($rules, $in, $out, $delta)
-            : $this->checkLimits($device, $values);
+        [$fault, $abnormal] = $this->checkLimits($device, $values);
 
         if ($fault !== null) {
             $device->abnormal_since = null;
@@ -214,29 +197,7 @@ class DeviceIngest
     }
 
     /**
-     * AC profile: inlet above its limit, or inlet − outlet below the minimum ΔT.
-     *
-     * @return array{0: ?string, 1: ?string} [fault, abnormal reason]
-     */
-    private function checkAcTemperature(array $rules, ?float $in, ?float $out, ?float $delta): array
-    {
-        if ($in === null || $out === null) {
-            $which = $in === null && $out === null ? 'INLET dan OUTLET' : ($in === null ? 'INLET' : 'OUTLET');
-
-            return ["Sensor {$which} tidak terbaca", null];
-        }
-        if ($in > $rules['temp_high']) {
-            return [null, sprintf('Suhu inlet %.1f °C di atas batas %.1f °C', $in, $rules['temp_high'])];
-        }
-        if ($delta < $rules['delta_min']) {
-            return [null, sprintf('ΔT %.1f °C di bawah minimum %.1f °C (AC tidak mendinginkan)', $delta, $rules['delta_min'])];
-        }
-
-        return [null, null];
-    }
-
-    /**
-     * Sensors profile: every channel between its own minimum and maximum,
+     * Every channel between its own minimum and maximum,
      * where set; a digital input in its alarm state, where set.
      *
      * @param  array<string, ?float>  $values

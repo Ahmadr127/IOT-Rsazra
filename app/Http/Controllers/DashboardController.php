@@ -32,8 +32,9 @@ class DashboardController extends Controller
             ->limit(20)
             ->get();
 
-        // The temperature trend shows the first AC device with data.
-        $chartDevice = $devices->first(fn (Device $d) => $d->isAcTemperature());
+        // The trend shows the first device with data that has a sensor with numbers.
+        $chartDevice = $devices->first(fn (Device $d) => $d->channels->reject->isDigital()->isNotEmpty());
+        $charted = $chartDevice ? $chartDevice->channels->reject->isDigital()->values() : collect();
         $points = collect();
         if ($chartDevice) {
             $since = now()->subMinutes(self::CHART_MINUTES);
@@ -41,13 +42,13 @@ class DashboardController extends Controller
                 ->where('recorded_at', '>=', $since)
                 ->latest('recorded_at')
                 ->limit(self::CHART_MAX_POINTS)
-                ->get(['temperature_in', 'temperature_out', 'recorded_at as at']);
+                ->get(['values', 'recorded_at as at']);
             if ($points->isEmpty()) {
                 $points = $chartDevice->events()
                     ->where('received_at', '>=', $since)
                     ->latest('received_at')
                     ->limit(self::CHART_MAX_POINTS)
-                    ->get(['temperature_in', 'temperature_out', 'received_at as at']);
+                    ->get(['values', 'received_at as at']);
             }
             $points = $points->reverse()->values();
 
@@ -55,12 +56,12 @@ class DashboardController extends Controller
             $live = $chartDevice->live_at;
             if ($live && $live->gte($since) && (! $points->last() || $live->gt(Carbon::parse($points->last()->at)))) {
                 $points->push((object) [
-                    'temperature_in' => $chartDevice->live_temperature_in,
-                    'temperature_out' => $chartDevice->live_temperature_out,
+                    'values' => $charted->mapWithKeys(fn ($c) => [$c->key => $c->live_value])->all(),
                     'at' => $live,
                 ]);
             }
         }
+        $units = $charted->pluck('unit')->unique();
 
         return view('dashboard', [
             'telemetryDevices' => $devices,
@@ -72,10 +73,13 @@ class DashboardController extends Controller
             'chartMinutes' => self::CHART_MINUTES,
             'chart' => [
                 'labels' => $points->map(fn ($p) => Carbon::parse($p->at)->inDisplayTz()->format('H:i:s')),
-                'inlet' => $points->map(fn ($p) => $p->temperature_in === null ? null : (float) $p->temperature_in),
-                'outlet' => $points->map(fn ($p) => $p->temperature_out === null ? null : (float) $p->temperature_out),
+                'unit' => $units->count() === 1 ? $units->first() : '',
+                // One line per sensor, and a dashed line at its upper alarm limit when it has one.
+                'series' => $charted->map(fn ($c) => [
+                    'key' => $c->key, 'label' => $c->label, 'max' => $c->rule_max === null ? null : (float) $c->rule_max,
+                    'data' => $points->map(fn ($p) => isset($p->values[$c->key]) ? (float) $p->values[$c->key] : null),
+                ])->all(),
             ],
-            'inletLimit' => $chartDevice?->rules()['temp_high'],
         ]);
     }
 }

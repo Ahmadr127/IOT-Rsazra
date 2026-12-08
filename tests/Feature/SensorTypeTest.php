@@ -72,7 +72,7 @@ class SensorTypeTest extends TestCase
     private function sensorsForm(array $channels, array $overrides = []): array
     {
         return array_merge([
-            'target' => 'new', 'name' => 'Ruang server', 'profile' => 'sensors', 'onewire_pin' => '4',
+            'target' => 'new', 'name' => 'Ruang server', 'onewire_pin' => '4',
             'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '2', 'online_timeout_seconds' => '120',
             'channels' => $channels,
         ], $overrides);

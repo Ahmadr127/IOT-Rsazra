@@ -14,9 +14,6 @@ class DeviceReading extends Model
 
     protected $fillable = [
         'state',
-        'temperature_in',
-        'temperature_out',
-        'delta',
         'values',
         'recorded_at',
     ];
@@ -24,9 +21,6 @@ class DeviceReading extends Model
     protected function casts(): array
     {
         return [
-            'temperature_in' => 'float',
-            'temperature_out' => 'float',
-            'delta' => 'float',
             'values' => 'array',
             'recorded_at' => 'datetime',
         ];

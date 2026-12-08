@@ -4,7 +4,6 @@
     </x-slot>
 
     @php
-        $fmt = fn ($t) => $t === null ? '—' : number_format($t, 1);
         $tz = now()->inDisplayTz()->format('T');
     @endphp
 
@@ -29,33 +28,22 @@
             @else
                 <div class="overflow-x-auto">
                     <table class="table-ops">
-                        <thead><tr><th>Perangkat</th><th>Lokasi</th><th>Koneksi</th><th>Kondisi</th><th class="text-right">Inlet °C</th><th class="text-right">Outlet °C</th><th class="text-right">ΔT °C</th><th>Terakhir terlihat ({{ $tz }})</th></tr></thead>
+                        <thead><tr><th>Perangkat</th><th>Lokasi</th><th>Koneksi</th><th>Kondisi</th><th class="text-right">Nilai</th><th>Terakhir terlihat ({{ $tz }})</th></tr></thead>
                         <tbody>
                             @foreach ($allDevices as $d)
                                 @php $c = $conditions[$d->id]; $online = $d->isOnline(); @endphp
                                 <tr class="{{ $online ? '' : 'text-zinc-400' }}">
                                     <td><a href="{{ route('devices.show', $d) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $d->name }}</a><p class="font-mono text-[0.625rem] text-zinc-400">{{ $d->identifier }}</p></td>
-                                    @if ($d->isAcTemperature())
-                                        <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">batas inlet {{ number_format($d->rules()['temp_high'], 1) }} °C · ΔT min {{ number_format($d->rules()['delta_min'], 1) }} °C</span></td>
-                                    @else
-                                        <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">{{ $d->sensorSummary() }}</span></td>
-                                    @endif
+                                    <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">{{ $d->sensorSummary() }}</span></td>
                                     <td><x-device.connection-badge :device="$d" live /></td>
                                     <td>@if ($c)<x-device.state-badge :state="$c['state']" :identifier="$d->identifier" />@else<span class="text-xs text-zinc-400">—</span>@endif</td>
-                                    @if ($d->isAcTemperature())
-                                        <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_in" data-format="1">{{ $fmt($c['temperature_in'] ?? null) }}</span></td>
-                                        <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="temperature_out" data-format="1">{{ $fmt($c['temperature_out'] ?? null) }}</span></td>
-                                        <td class="text-right font-mono tabular-nums"><span data-live="{{ $d->identifier }}" data-field="delta" data-format="signed1">{{ isset($c['delta']) ? sprintf('%+.1f', $c['delta']) : '—' }}</span></td>
-                                    @else
-                                        {{-- Other sensor types: their own channel values instead of inlet / outlet / ΔT. --}}
-                                        <td colspan="3" class="text-right font-mono text-xs tabular-nums">
-                                            @forelse ($d->channels as $ch)
-                                                <span class="ml-3 whitespace-nowrap"><span class="text-zinc-500">{{ $ch->label }}</span> <span data-live="{{ $d->identifier }}" data-field="ch_{{ $ch->key }}" {!! $ch->liveFormatAttributes() !!}>{{ $ch->formatValue($ch->live_value) }}</span> {{ $ch->displayUnit() }}</span>
-                                            @empty
-                                                —
-                                            @endforelse
-                                        </td>
-                                    @endif
+                                    <td class="text-right font-mono text-xs tabular-nums">
+                                        @forelse ($d->channels as $ch)
+                                            <span class="ml-3 whitespace-nowrap"><span class="text-zinc-500">{{ $ch->label }}</span> <span data-live="{{ $d->identifier }}" data-field="ch_{{ $ch->key }}" {!! $ch->liveFormatAttributes() !!}>{{ $ch->formatValue($ch->live_value) }}</span> {{ $ch->displayUnit() }}</span>
+                                        @empty
+                                            —
+                                        @endforelse
+                                    </td>
                                     <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600"><span data-live="{{ $d->identifier }}" data-field="at" data-format="datetime">{{ $d->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></td>
                                 </tr>
                             @endforeach
@@ -68,16 +56,16 @@
         <div class="grid gap-4 xl:grid-cols-3">
             {{-- Trend --}}
             <section id="ops-chart" class="panel xl:col-span-2">
-                <script type="application/json" id="chart-data">@json($chart + ['device' => $chartDevice?->identifier, 'maxPoints' => 600, 'limit' => $inletLimit])</script>
+                <script type="application/json" id="chart-data">@json($chart + ['device' => $chartDevice?->identifier, 'maxPoints' => 600])</script>
                 <div class="panel-head">
-                    <h2 class="panel-title">Tren suhu{{ $chartDevice ? ' · '.$chartDevice->name : '' }}</h2>
-                    <span class="font-mono text-[0.6875rem] text-zinc-500">{{ $chartMinutes }} menit @if ($inletLimit !== null)· batas inlet {{ number_format($inletLimit, 1) }} °C @endif</span>
+                    <h2 class="panel-title">Tren{{ $chartDevice ? ' · '.$chartDevice->name : '' }}</h2>
+                    <span class="font-mono text-[0.6875rem] text-zinc-500">{{ $chartMinutes }} menit</span>
                 </div>
                 <div class="panel-body">
                     @if (count($chart['labels']) === 0)
                         <p class="flex h-64 items-center justify-center text-sm text-zinc-500">Tidak ada pembacaan dalam {{ $chartMinutes }} menit terakhir.</p>
                     @else
-                        <div class="h-64"><canvas id="tempChart" role="img" aria-label="Grafik tren suhu inlet dan outlet"></canvas></div>
+                        <div class="h-64"><canvas id="tempChart" role="img" aria-label="Grafik tren pembacaan sensor"></canvas></div>
                     @endif
                 </div>
             </section>
@@ -112,6 +100,15 @@
             let chart = null;
             const mono = { family: '"IBM Plex Mono", ui-monospace, monospace', size: 10 };
 
+            const colors = ['#007774', '#71717a', '#2563eb', '#a16207'];
+
+            // A line per sensor, then a dashed limit line for each sensor that has an upper limit.
+            function datasetsFor(data) {
+                const lines = data.series.map((s, i) => ({ label: s.label, key: s.key, data: s.data, borderColor: colors[i % colors.length], backgroundColor: colors[i % colors.length], borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }));
+                const limits = data.series.filter(s => s.max !== null).map(s => ({ label: 'Batas ' + s.label, limit: s.max, data: data.labels.map(() => s.max), borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
+                return [...lines, ...limits];
+            }
+
             function renderChart() {
                 const canvas = document.getElementById('tempChart');
                 const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
@@ -120,11 +117,7 @@
                     type: 'line',
                     data: {
                         labels: data.labels,
-                        datasets: [
-                            { label: 'Inlet', data: data.inlet, borderColor: '#007774', backgroundColor: '#007774', borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true },
-                            { label: 'Outlet', data: data.outlet, borderColor: '#71717a', backgroundColor: '#71717a', borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true },
-                            { label: 'Batas inlet', data: data.labels.map(() => data.limit), borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 },
-                        ],
+                        datasets: datasetsFor(data),
                     },
                     options: {
                         animation: false,
@@ -133,7 +126,7 @@
                         plugins: { legend: { position: 'top', align: 'end', labels: { color: '#52525b', boxWidth: 10, boxHeight: 2, font: mono } } },
                         scales: {
                             x: { ticks: { color: '#71717a', font: mono, maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false }, border: { color: '#e4e4e7' } },
-                            y: { ticks: { color: '#71717a', font: mono, callback: v => v + '°' }, grid: { color: '#f4f4f5' }, border: { display: false } },
+                            y: { ticks: { color: '#71717a', font: mono, callback: v => v + (data.unit === '°C' ? '°' : '') }, grid: { color: '#f4f4f5' }, border: { display: false } },
                         },
                     },
                 });
@@ -144,9 +137,7 @@
                 const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
                 if (!chart || detail.identifier !== data.device) return;
                 chart.data.labels.push(window.formatViewerTime(detail.live.at, 'time'));
-                chart.data.datasets[0].data.push(detail.live.temperature_in);
-                chart.data.datasets[1].data.push(detail.live.temperature_out);
-                chart.data.datasets[2].data.push(data.limit);
+                chart.data.datasets.forEach(ds => ds.data.push(ds.key ? (detail.live['ch_' + ds.key] ?? null) : ds.limit));
                 while (chart.data.labels.length > data.maxPoints) {
                     chart.data.labels.shift();
                     chart.data.datasets.forEach(ds => ds.data.shift());

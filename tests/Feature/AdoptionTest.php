@@ -12,7 +12,7 @@ use App\Services\Mqtt\BrokerAccounts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-// Adoption of new boards from the lobby, sensor setup per profile, and
+// Adoption of new boards from the lobby, sensor setup, and
 // release. The broker is replaced by a recorder: tests never touch Mosquitto.
 class AdoptionTest extends TestCase
 {
@@ -73,13 +73,19 @@ class AdoptionTest extends TestCase
         return SensorType::query()->where('driver', 'analog')->value('id');
     }
 
+    /** Two ordinary temperature sensors, the way an AC is watched. */
     private function acForm(array $overrides = []): array
     {
+        $suhu = (string) SensorType::defaultTemperature()->id;
+
         return array_merge([
             'target' => 'new', 'name' => 'AC ruang server 2', 'location' => 'Lantai 2',
-            'is_enabled' => '1', 'profile' => 'ac_temperature', 'onewire_pin' => '4', 'interval_seconds' => '2',
-            'inlet_rom' => '28B641DC0000009C', 'outlet_rom' => '282980D8000000E8',
-            'temp_high' => '30', 'delta_min' => '3', 'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
+            'is_enabled' => '1', 'onewire_pin' => '4', 'interval_seconds' => '2',
+            'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
+            'channels' => [
+                ['sensor_type_id' => $suhu, 'label' => 'INLET', 'unit' => '°C', 'rom' => '28B641DC0000009C', 'rule_min' => '', 'rule_max' => '30'],
+                ['sensor_type_id' => $suhu, 'label' => 'OUTLET', 'unit' => '°C', 'rom' => '282980D8000000E8', 'rule_min' => '', 'rule_max' => ''],
+            ],
         ], $overrides);
     }
 
@@ -101,16 +107,16 @@ class AdoptionTest extends TestCase
             ->assertOk()->assertSee('Perangkat baru menunggu')->assertSee('AA:BB:CC:DD:EE:01')->assertDontSee(self::CLAIM);
     }
 
-    public function test_admin_adopts_a_board_as_a_new_ac_device(): void
+    public function test_admin_adopts_a_board_with_two_temperature_sensors(): void
     {
         $pending = $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5], ['rom' => '282980D8000000E8', 't' => 18.0]]);
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk()
             ->assertSee('Sensor terdeteksi di papan')->assertSee('One-Wire · 28B641DC0000009C · 24.50 °C')
-            // Sensor-neutral: no sensor model named, no type preselected, general mode first.
+            // Sensor-neutral: no sensor model named, no type preselected, no special AC mode.
             ->assertDontSee('DS18B20')->assertSee('— pilih jenis sensor —')
-            ->assertSee('name="profile" value="sensors" x-model="profile"', false);
+            ->assertDontSee('Mode AC')->assertDontSee('name="profile"', false);
 
         $response = $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm());
 
@@ -122,7 +128,7 @@ class AdoptionTest extends TestCase
         $this->assertSame('AA:BB:CC:DD:EE:01', $device->mac_address);
         $this->assertTrue($device->isAdopted());
         $this->assertSame(1, $device->config_version);
-        $this->assertSame(['in', 'out'], $device->channels->pluck('key')->all());
+        $this->assertSame(['s1', 's2'], $device->channels->pluck('key')->all());
 
         // The broker login matches the stored hash and goes to this board's reply topic only.
         [, , $token] = collect($this->calls)->firstWhere(0, 'syncDevice');
@@ -133,7 +139,7 @@ class AdoptionTest extends TestCase
 
         $config = json_decode($this->published("rsazra/devices/{$id}/config")[0][2], true);
         $this->assertSame(1, $config['v']);
-        $this->assertSame(['key' => 'in', 'type' => 'ds18b20', 'rom' => '28B641DC0000009C'], $config['channels'][0]);
+        $this->assertSame(['key' => 's1', 'type' => 'ds18b20', 'rom' => '28B641DC0000009C'], $config['channels'][0]);
 
         // The board logs in as itself: the retained login is removed and the lobby entry goes.
         $this->assertSame(0, PendingDevice::query()->count());
@@ -202,7 +208,7 @@ class AdoptionTest extends TestCase
         $pending = $this->hello();
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->post(route('devices.adopt.store', $pending), [
-                'target' => 'new', 'name' => 'Jalur oksigen', 'profile' => 'sensors', 'onewire_pin' => '4',
+                'target' => 'new', 'name' => 'Jalur oksigen', 'onewire_pin' => '4',
                 'interval_seconds' => '2', 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [['sensor_type_id' => (string) $this->analogType(), 'label' => 'O2 utama', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10',
                     'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5', 'rule_min' => '3', 'rule_max' => '6']],
@@ -244,7 +250,7 @@ class AdoptionTest extends TestCase
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->post(route('devices.adopt.store', $pending), [
-                'target' => 'new', 'name' => 'P', 'profile' => 'sensors', 'onewire_pin' => '4', 'interval_seconds' => '2',
+                'target' => 'new', 'name' => 'P', 'onewire_pin' => '4', 'interval_seconds' => '2',
                 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [$channel, $channel + [], array_merge($channel, ['pin' => '25', 'v_max' => '0.2'])],
             ])
@@ -289,18 +295,17 @@ class AdoptionTest extends TestCase
         $this->assertSame('AC-SERVER-01', PendingDevice::query()->sole()->previousDevice()->identifier);
     }
 
-    public function test_reading_in_firmware_2_format_is_accepted_for_ac_devices(): void
+    public function test_reading_in_firmware_2_format_is_accepted_for_older_in_out_sensors(): void
     {
         $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);
-        $device->channels()->create(['key' => 'in', 'label' => 'INLET', 'type' => 'ds18b20', 'role' => 'inlet', 'unit' => '°C', 'settings' => ['rom' => null]]);
-        $device->channels()->create(['key' => 'out', 'label' => 'OUTLET', 'type' => 'ds18b20', 'role' => 'outlet', 'unit' => '°C', 'settings' => ['rom' => null], 'position' => 1]);
+        $device->channels()->create(['key' => 'in', 'label' => 'INLET', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => null]]);
+        $device->channels()->create(['key' => 'out', 'label' => 'OUTLET', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => null], 'position' => 1]);
         $device->load('channels');
 
         app(DeviceIngest::class)->recordReading($device, ['r' => [['k' => 'in', 'v' => 24.5], ['k' => 'out', 'v' => 18.25], ['k' => 'x', 'v' => 1]]]);
 
         $device->refresh();
-        $this->assertSame(24.5, $device->live_temperature_in);
-        $this->assertSame(6.25, $device->live_delta);
+        $this->assertEquals(24.5, $device->channels()->where('key', 'in')->value('live_value'));
         $this->assertSame(['in' => 24.5, 'out' => 18.25], $device->readings()->sole()->values);
         $this->assertIsString(DeviceIngest::parse($device, ['r' => [['k' => 'in', 'v' => 'hot']]]));
     }

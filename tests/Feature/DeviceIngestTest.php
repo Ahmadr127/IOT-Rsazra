@@ -27,16 +27,16 @@ class DeviceIngestTest extends TestCase
 
         $this->assertSame(1, $device->readings()->count());
         Event::assertDispatched(DeviceUpdated::class, fn ($e) => $e->identifier === 'AC-SERVER-01'
-            && $e->kind === 'reading' && $e->live['temperature_in'] === 24.25);
+            && $e->kind === 'reading' && $e->live['ch_in'] === 24.25);
         $current = $device->fresh()->currentCondition();
         $this->assertSame('NORMAL', $current['state']);
-        $this->assertSame(24.25, $current['temperature_in']);
+        $this->assertEquals(24.25, $device->channels()->where('key', 'in')->value('live_value'));
         $this->assertTrue($device->fresh()->isOnline());
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))
             ->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('24.3')
+            ->assertSee('24.25')
             ->assertSee('private-devices');
     }
 
@@ -106,7 +106,7 @@ class DeviceIngestTest extends TestCase
 
         $this->read($device->fresh(), 24.0, 18.0);
         $this->assertTrue($device->fresh()->isOnline());
-        $this->assertSame(24.0, $device->fresh()->live_temperature_in);
+        $this->assertEquals(24.0, $device->channels()->where('key', 'in')->value('live_value'));
     }
 
     public function test_broadcast_auth_route_accepts_signed_in_viewer(): void
@@ -123,7 +123,7 @@ class DeviceIngestTest extends TestCase
         app(DeviceIngest::class)->recordReading($device, ['temperature_in' => $in, 'temperature_out' => $out]);
     }
 
-    // Inlet 31.5 °C is above the 30 °C starting limit; held past the 5 s confirmation.
+    // Inlet 31.5 °C is above its 30 °C limit; held past the 5 s confirmation.
     private function raiseAlarm(Device $device): void
     {
         $this->travelTo(now()->startOfMinute());
@@ -137,12 +137,16 @@ class DeviceIngestTest extends TestCase
 
     private function makeDevice(string $identifier): Device
     {
-        return Device::query()->create([
+        $device = Device::query()->create([
             'identifier' => $identifier,
             'name' => $identifier,
-            'device_type' => 'temperature_monitor',
+            'device_type' => 'sensors',
             'is_enabled' => true,
             'api_token_hash' => hash('sha256', bin2hex(random_bytes(32))),
         ]);
+        $device->channels()->create(['key' => 'in', 'label' => 'INLET', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => null], 'rule_max' => 30]);
+        $device->channels()->create(['key' => 'out', 'label' => 'OUTLET', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => null], 'position' => 1]);
+
+        return $device->load('channels');
     }
 }

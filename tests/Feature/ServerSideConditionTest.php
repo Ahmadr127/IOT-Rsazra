@@ -10,19 +10,24 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-// Devices send only temperatures; the server decides NORMAL / ALARM /
-// SENSOR_FAULT with each device's own rules (starting values: limit 30 °C,
-// ΔT 3 °C, 5 s to confirm ALARM, 5 s to confirm NORMAL).
+// Devices send only values; the server decides NORMAL / ALARM / SENSOR_FAULT
+// from each sensor's own limits and the device's own timers (starting values:
+// 5 s to confirm ALARM, 5 s to confirm NORMAL).
 class ServerSideConditionTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function device(): Device
+    /** Two temperature sensors "in" (ALARM above $max) and "out", read in the firmware 1.x format. */
+    private function device(string $identifier = 'AC-SERVER-01', float $max = 30.0): Device
     {
-        return Device::query()->create([
-            'identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'temperature_monitor',
-            'is_enabled' => true, 'api_token_hash' => hash('sha256', 'x'),
+        $device = Device::query()->create([
+            'identifier' => $identifier, 'name' => 'AC', 'device_type' => 'sensors',
+            'is_enabled' => true, 'api_token_hash' => hash('sha256', $identifier),
         ]);
+        $device->channels()->create(['key' => 'in', 'label' => 'INLET', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => null], 'rule_max' => $max]);
+        $device->channels()->create(['key' => 'out', 'label' => 'OUTLET', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => null], 'position' => 1]);
+
+        return $device->load('channels');
     }
 
     private function read(Device $device, ?float $in, ?float $out): string
@@ -41,15 +46,16 @@ class ServerSideConditionTest extends TestCase
         $this->assertSame(0, $device->events()->count());                // ...without an event
 
         $this->travel(2)->seconds();
-        $this->assertSame('NORMAL', $this->read($device, 24.0, 22.5));   // ΔT 1.5 < 3: abnormal starts
+        $this->assertSame('NORMAL', $this->read($device, 31.5, 22.5));   // above 30: abnormal starts
         $this->travel(2)->seconds();
-        $this->assertSame('NORMAL', $this->read($device, 24.0, 22.5));   // held 2 s
+        $this->assertSame('NORMAL', $this->read($device, 31.5, 22.5));   // held 2 s
         $this->travel(4)->seconds();
-        $this->assertSame('ALARM', $this->read($device, 24.0, 22.5));    // held 6 s ≥ 5 s
+        $this->assertSame('ALARM', $this->read($device, 31.5, 22.5));    // held 6 s ≥ 5 s
 
         $alarm = $device->events()->sole();
         $this->assertSame('ALARM', $alarm->event_type);
-        $this->assertStringContainsString('ΔT 1.5', $alarm->details);
+        $this->assertSame('INLET 31.50 °C di atas maksimum 30.00 °C', $alarm->details);
+        $this->assertSame(['in' => 31.5, 'out' => 22.5], $alarm->values);
 
         $this->travel(2)->seconds();
         $this->assertSame('ALARM', $this->read($device, 24.0, 18.0));    // normal starts
@@ -91,22 +97,25 @@ class ServerSideConditionTest extends TestCase
     public function test_each_device_uses_only_its_own_rules(): void
     {
         $cold = $this->device();
-        $other = Device::query()->create([
-            'identifier' => 'AC-SERVER-02', 'name' => 'AC 2', 'device_type' => 'temperature_monitor',
-            'is_enabled' => true, 'api_token_hash' => hash('sha256', 'y'),
-        ]);
+        $other = $this->device('AC-SERVER-02');
         $this->assertSame(Device::STARTING_RULES, $other->fresh()->rules());
+        $suhu = \App\Models\SensorType::defaultTemperature();
 
         $operator = User::factory()->create(['role' => User::ROLE_OPERATOR]);
         $this->actingAs($operator)->put(route('devices.update', $cold), [
-            'identifier' => 'AC-SERVER-01', 'name' => 'AC', 'profile' => 'ac_temperature', 'is_enabled' => '1', 'onewire_pin' => '4',
-            'interval_seconds' => '2', 'temp_high' => '25', 'delta_min' => '3', 'confirm_seconds' => '2', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
+            'name' => 'AC', 'is_enabled' => '1', 'onewire_pin' => '4',
+            'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
+            'channels' => [
+                ['key' => 'in', 'sensor_type_id' => $suhu->id, 'label' => 'INLET', 'unit' => '°C', 'rom' => '', 'rule_min' => '', 'rule_max' => '25'],
+                ['key' => 'out', 'sensor_type_id' => $suhu->id, 'label' => 'OUTLET', 'unit' => '°C', 'rom' => '', 'rule_min' => '', 'rule_max' => ''],
+            ],
         ])->assertRedirect(route('devices.show', $cold));
 
-        $cold->refresh();
-        $this->assertSame(25.0, $cold->rules()['temp_high']);
+        $cold->refresh()->load('channels');
+        $this->assertSame(['in', 'out'], $cold->channels->pluck('key')->all());  // same keys, so history stays
+        $this->assertEquals(25.0, $cold->channels->firstWhere('key', 'in')->rule_max);
         $this->assertSame(2, $cold->rules()['confirm_seconds']);
-        $this->assertSame(30.0, $other->fresh()->rules()['temp_high']);
+        $this->assertEquals(30.0, $other->channels->firstWhere('key', 'in')->fresh()->rule_max);
 
         $this->travelTo(now()->startOfMinute());
         foreach ([$cold, $other] as $device) {
@@ -119,15 +128,13 @@ class ServerSideConditionTest extends TestCase
         $this->travel(3)->seconds();
         $this->assertSame('ALARM', $this->read($cold, 27.0, 18.0));
         $this->assertSame('NORMAL', $this->read($other, 27.0, 18.0));
-
-        $this->actingAs($operator)->get(route('devices.show', $cold))->assertOk()->assertSee('25.0 °C');
     }
 
     public function test_device_rules_are_required_when_editing(): void
     {
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
-            ->put(route('devices.update', $this->device()), ['name' => 'X', 'profile' => 'ac_temperature', 'temp_high' => ''])
-            ->assertSessionHasErrors(['temp_high', 'delta_min', 'confirm_seconds', 'clear_seconds', 'online_timeout_seconds', 'interval_seconds']);
+            ->put(route('devices.update', $this->device()), ['name' => 'X'])
+            ->assertSessionHasErrors(['channels', 'confirm_seconds', 'clear_seconds', 'online_timeout_seconds', 'interval_seconds']);
     }
 
     public function test_hourly_summaries_are_built_and_shown_on_the_device_page(): void
@@ -136,12 +143,9 @@ class ServerSideConditionTest extends TestCase
         $hour = now()->subHours(2)->startOfHour();
         foreach ([[24.0, 18.0], [26.0, 20.0]] as $i => [$in, $out]) {
             $device->readings()->create([
-                'state' => 'NORMAL', 'temperature_in' => $in, 'temperature_out' => $out,
-                'delta' => $in - $out, 'values' => ['in' => $in, 'out' => $out], 'recorded_at' => $hour->copy()->addMinutes(10 * $i),
+                'state' => 'NORMAL', 'values' => ['in' => $in, 'out' => $out], 'recorded_at' => $hour->copy()->addMinutes(10 * $i),
             ]);
         }
-        $device->channels()->create(['key' => 'in', 'label' => 'INLET', 'type' => 'ds18b20', 'role' => 'inlet', 'unit' => '°C', 'settings' => ['rom' => null]]);
-        $device->channels()->create(['key' => 'out', 'label' => 'OUTLET', 'type' => 'ds18b20', 'role' => 'outlet', 'unit' => '°C', 'settings' => ['rom' => null], 'position' => 1]);
 
         app(ReadingSummaries::class)->run();
         app(ReadingSummaries::class)->run();  // re-running does not duplicate
@@ -155,7 +159,7 @@ class ServerSideConditionTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))
             ->get(route('devices.show', $device))
             ->assertOk()
-            ->assertSee('Riwayat suhu')
+            ->assertSee('Riwayat pembacaan')
             ->assertSee('"label":"INLET rata-rata","color":"#007774","dashed":false,"data":[25', false);
     }
 }

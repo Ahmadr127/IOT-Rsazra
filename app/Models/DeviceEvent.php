@@ -12,9 +12,6 @@ class DeviceEvent extends Model
     protected $fillable = [
         'event_type',
         'state',
-        'temperature_in',
-        'temperature_out',
-        'delta',
         'details',
         'values',
         'received_at',
@@ -23,9 +20,6 @@ class DeviceEvent extends Model
     protected function casts(): array
     {
         return [
-            'temperature_in' => 'float',
-            'temperature_out' => 'float',
-            'delta' => 'float',
             'values' => 'array',
             'received_at' => 'datetime',
         ];

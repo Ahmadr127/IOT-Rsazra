@@ -44,11 +44,9 @@ class DeviceRegistryTest extends TestCase
             ->put(route('devices.update', $device), [
                 'identifier' => 'RENAMED-01',
                 'name' => 'Renamed AC',
-                'profile' => 'ac_temperature',
                 'onewire_pin' => '4',
                 'interval_seconds' => '2',
-                'temp_high' => '28',
-                'delta_min' => '2',
+                'channels' => [['sensor_type_id' => \App\Models\SensorType::defaultTemperature()->id, 'label' => 'Suhu', 'unit' => '°C', 'rom' => '']],
                 'confirm_seconds' => '10',
                 'clear_seconds' => '15',
                 'online_timeout_seconds' => '90',
@@ -58,6 +56,30 @@ class DeviceRegistryTest extends TestCase
         $device->refresh();
         $this->assertSame('AC-SERVER-07', $device->identifier);
         $this->assertSame('Renamed AC', $device->name);
+    }
+
+    public function test_sensors_keep_their_key_when_rows_are_removed_or_added(): void
+    {
+        $device = $this->makeDevice('AC-SERVER-08');
+        foreach (['s1', 's2', 's3'] as $i => $key) {
+            $device->channels()->create(['key' => $key, 'label' => strtoupper($key), 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => null], 'position' => $i]);
+        }
+        $suhu = \App\Models\SensorType::defaultTemperature()->id;
+        $row = fn (?string $key, string $label) => ['key' => $key, 'sensor_type_id' => $suhu, 'label' => $label, 'unit' => '°C', 'rom' => ''];
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->put(route('devices.update', $device), [
+                'name' => 'X', 'onewire_pin' => '4', 'interval_seconds' => '2',
+                'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
+                // S1 removed, S3 kept, a new sensor added, and a copied key used twice.
+                'channels' => [$row('s3', 'S3'), $row('s2', 'S2'), $row(null, 'Baru'), $row('s2', 'Salinan')],
+            ])
+            ->assertRedirect(route('devices.show', $device));
+
+        $this->assertSame(
+            ['S3' => 's3', 'S2' => 's2', 'Baru' => 's4', 'Salinan' => 's5'],
+            $device->channels()->get()->pluck('key', 'label')->all(),
+        );
     }
 
     public function test_device_status_is_offline_when_disabled_or_last_seen_is_stale(): void

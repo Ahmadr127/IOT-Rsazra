@@ -22,7 +22,7 @@ class DeviceChannel extends Model
     public const NO_PULL_PINS = [34, 35, 36, 39];
 
     protected $fillable = [
-        'sensor_type_id', 'key', 'label', 'type', 'role', 'settings', 'unit', 'rule_min', 'rule_max', 'position',
+        'sensor_type_id', 'key', 'label', 'type', 'settings', 'unit', 'rule_min', 'rule_max', 'position',
     ];
 
     protected function casts(): array

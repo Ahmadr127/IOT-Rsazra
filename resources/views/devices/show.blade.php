@@ -9,7 +9,6 @@
     </x-slot>
 
     @php
-        $temp = fn (?float $t) => $t === null ? '—' : number_format($t, 2);
         $tz = now()->inDisplayTz()->format('T');
         $canManage = Auth::user()->hasPermission('devices.manage');
     @endphp
@@ -40,20 +39,14 @@
         <section id="device-monitoring" class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-3 lg:grid-cols-6">
             <div class="bg-white px-4 py-3"><p class="metric-label">Koneksi</p><p class="mt-1.5"><x-device.connection-badge :device="$device" live /></p></div>
             <div class="bg-white px-4 py-3"><p class="metric-label">Kondisi</p><p class="mt-1.5">@if ($current)<x-device.state-badge :state="$current['state']" :identifier="$device->identifier" />@else<span class="text-sm text-zinc-400">—</span>@endif</p></div>
-            @if ($device->isAcTemperature())
-                <div class="bg-white px-4 py-3"><p class="metric-label">Inlet</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="temperature_in" data-format="2">{{ $temp($current['temperature_in'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
-                <div class="bg-white px-4 py-3"><p class="metric-label">Outlet</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="temperature_out" data-format="2">{{ $temp($current['temperature_out'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
-                <div class="bg-white px-4 py-3"><p class="metric-label">ΔT</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="delta" data-format="2">{{ $temp($current['delta'] ?? null) }}</span><span class="metric-unit">°C</span></p></div>
-            @else
-                @foreach ($device->channels->take(3) as $channel)
-                    <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
-                @endforeach
-                @for ($i = $device->channels->count(); $i < 3; $i++)<div class="bg-white px-4 py-3"></div>@endfor
-            @endif
+            @foreach ($device->channels->take(3) as $channel)
+                <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
+            @endforeach
+            @for ($i = $device->channels->count(); $i < 3; $i++)<div class="bg-white px-4 py-3"></div>@endfor
             <div class="bg-white px-4 py-3"><p class="metric-label">Terakhir terlihat</p><p class="mt-1 font-mono text-sm tabular-nums text-zinc-700"><span data-live="{{ $device->identifier }}" data-field="at" data-format="datetime">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></p><p class="font-mono text-[0.625rem] text-zinc-400">{{ $tz }}</p></div>
         </section>
 
-        @if (! $device->isAcTemperature() && $device->channels->count() > 3)
+        @if ($device->channels->count() > 3)
             <section class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-4">
                 @foreach ($device->channels->slice(3) as $channel)
                     <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
@@ -65,7 +58,7 @@
         <section class="panel" x-data="{ range: '24h' }">
             <script type="application/json" id="history-data">@json($history)</script>
             <div class="panel-head">
-                <h2 class="panel-title">{{ $device->isAcTemperature() ? 'Riwayat suhu' : 'Riwayat pembacaan' }}</h2>
+                <h2 class="panel-title">Riwayat pembacaan</h2>
                 <div class="flex overflow-hidden rounded border border-zinc-300 text-xs">
                     @foreach (['24h' => '24 jam', '30d' => '30 hari', '12m' => '12 bulan'] as $key => $label)
                         <button type="button" class="px-2.5 py-1" :class="range === '{{ $key }}' ? 'bg-azra-500 text-white' : 'bg-white text-zinc-600 hover:bg-azra-50'" @click="range = '{{ $key }}'; window.showHistory('{{ $key }}')">{{ $label }}</button>
@@ -73,9 +66,9 @@
                 </div>
             </div>
             <div class="panel-body">
-                <div class="h-56"><canvas id="historyChart" role="img" aria-label="Grafik riwayat suhu"></canvas></div>
+                <div class="h-56"><canvas id="historyChart" role="img" aria-label="Grafik riwayat pembacaan"></canvas></div>
                 <p id="history-empty" class="hidden h-56 items-center justify-center text-sm text-zinc-500">Belum ada ringkasan per jam. Ringkasan dibuat setiap jam dari pembacaan perangkat.</p>
-                <p class="mt-2 text-xs text-zinc-500">{{ $device->isAcTemperature() ? 'Rata-rata inlet dan outlet, serta suhu inlet tertinggi' : 'Rata-rata dan nilai tertinggi setiap sensor' }}, per jam / hari / bulan ({{ $tz }}). Disimpan 1 tahun.</p>
+                <p class="mt-2 text-xs text-zinc-500">Rata-rata dan nilai tertinggi setiap sensor, per jam / hari / bulan ({{ $tz }}). Disimpan 1 tahun.</p>
             </div>
         </section>
 
@@ -88,24 +81,18 @@
                 @else
                     <div class="overflow-x-auto">
                         <table class="table-ops">
-                            <thead><tr><th>Waktu</th><th>Event</th><th>Kondisi</th>@if ($device->isAcTemperature())<th class="text-right">Inlet</th><th class="text-right">Outlet</th><th class="text-right">ΔT</th>@else<th>Nilai</th>@endif<th>Detail</th></tr></thead>
+                            <thead><tr><th>Waktu</th><th>Event</th><th>Kondisi</th><th>Nilai</th><th>Detail</th></tr></thead>
                             <tbody>
                                 @foreach ($recentEvents as $event)
                                     <tr>
                                         <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $event->received_at->inDisplayTz()->format('d/m H:i:s') }}</td>
                                         <td class="font-mono text-xs">{{ $event->event_type }}</td>
                                         <td><x-device.state-badge :state="$event->state" /></td>
-                                        @if ($device->isAcTemperature())
-                                            <td class="text-right font-mono tabular-nums">{{ $temp($event->temperature_in) }}</td>
-                                            <td class="text-right font-mono tabular-nums">{{ $temp($event->temperature_out) }}</td>
-                                            <td class="text-right font-mono tabular-nums">{{ $temp($event->delta) }}</td>
-                                        @else
-                                            <td class="whitespace-nowrap font-mono text-xs tabular-nums">
-                                                @foreach ($device->channels as $channel)
-                                                    <span class="block">{{ $channel->label }} {{ $channel->formatValue($event->values[$channel->key] ?? null) }} {{ $channel->displayUnit() }}</span>
-                                                @endforeach
-                                            </td>
-                                        @endif
+                                        <td class="whitespace-nowrap font-mono text-xs tabular-nums">
+                                            @foreach ($device->channels as $channel)
+                                                <span class="block">{{ $channel->label }} {{ $channel->formatValue($event->values[$channel->key] ?? null) }} {{ $channel->displayUnit() }}</span>
+                                            @endforeach
+                                        </td>
                                         <td class="max-w-xs truncate text-xs text-zinc-600">{{ $event->details ?: '—' }}</td>
                                     </tr>
                                 @endforeach
@@ -139,10 +126,7 @@
                 {{-- Detection rules for this device --}}
                 @php
                     $rules = $device->rules();
-                    $ruleRows = ($device->isAcTemperature() ? [
-                        'temp_high' => ['Batas suhu inlet', '°C'],
-                        'delta_min' => ['ΔT minimum', '°C'],
-                    ] : []) + [
+                    $ruleRows = [
                         'confirm_seconds' => ['Konfirmasi ALARM', 'detik'],
                         'clear_seconds' => ['Konfirmasi NORMAL', 'detik'],
                         'online_timeout_seconds' => ['Batas offline', 'detik'],
@@ -154,14 +138,12 @@
                         @if ($canManage)<a href="{{ route('devices.edit', $device) }}" class="text-xs text-azra-500 hover:underline">Ubah</a>@endif
                     </div>
                     <dl class="divide-y divide-zinc-100 text-sm">
-                        @unless ($device->isAcTemperature())
-                            @foreach ($device->channels as $channel)
-                                <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">{{ $channel->label }}{{ $channel->isDigital() ? '' : ' normal' }}</dt><dd class="text-right font-mono tabular-nums text-zinc-900">{{ $channel->ruleText() }}</dd></div>
-                            @endforeach
-                        @endunless
+                        @foreach ($device->channels as $channel)
+                            <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">{{ $channel->label }}{{ $channel->isDigital() ? '' : ' normal' }}</dt><dd class="text-right font-mono tabular-nums text-zinc-900">{{ $channel->ruleText() }}</dd></div>
+                        @endforeach
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Interval pembacaan</dt><dd class="font-mono tabular-nums text-zinc-900">{{ $device->reading_interval_ms / 1000 }} detik</dd></div>
                         @foreach ($ruleRows as $key => [$label, $unit])
-                            <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">{{ $label }}</dt><dd class="font-mono tabular-nums text-zinc-900">{{ in_array($key, ['temp_high', 'delta_min'], true) ? number_format($rules[$key], 1) : $rules[$key] }} {{ $unit }}</dd></div>
+                            <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">{{ $label }}</dt><dd class="font-mono tabular-nums text-zinc-900">{{ $rules[$key] }} {{ $unit }}</dd></div>
                         @endforeach
                     </dl>
                 </section>

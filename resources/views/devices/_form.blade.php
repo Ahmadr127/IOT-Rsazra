@@ -7,7 +7,7 @@
     $channels = array_values(old('channels', $form['channels']));
     // Probes the board reported, plus addresses already saved but not seen now.
     $probeList = collect($probes)->keyBy('rom');
-    $saved = array_filter(array_merge([$form['inlet_rom'], $form['outlet_rom']], array_column($form['channels'], 'rom')));
+    $saved = array_filter(array_column($form['channels'], 'rom'));
     foreach ($saved as $rom) {
         if (! $probeList->has($rom)) {
             $probeList[$rom] = ['rom' => $rom, 't' => null, 'missing' => true];
@@ -29,7 +29,6 @@
 @endphp
 <div class="grid gap-x-8 gap-y-6 lg:grid-cols-2"
      x-data="deviceForm({
-        profile: @js($old('profile')),
         channels: @js($channels),
         types: @js($types->map->toForm()->values()),
         probes: @js($probeList->values()->map(fn ($p) => ['rom' => $p['rom'], 'label' => $probeLabel($p)])),
@@ -76,125 +75,89 @@
             <p class="text-xs font-semibold uppercase tracking-wider text-azra-700">Sensor</p>
             <p class="hint">Firmware yang sama membaca sensor yang dipilih di sini.</p>
         </div>
-        <div class="grid gap-2 sm:grid-cols-2">
-            @foreach (\App\Models\Device::PROFILES as $value => $label)
-                <label class="flex cursor-pointer items-start gap-2 rounded border border-zinc-200 px-3 py-2" :class="profile === '{{ $value }}' ? 'border-azra-500 bg-azra-50' : ''">
-                    <input type="radio" name="profile" value="{{ $value }}" x-model="profile" class="mt-0.5 border-zinc-300 text-azra-500 focus:ring-azra-500">
-                    <span class="text-sm"><span class="font-medium text-zinc-800">{{ $label }}</span>
-                        <span class="block text-xs text-zinc-500">{{ $value === 'ac_temperature' ? 'Dua sensor suhu: udara masuk (INLET) dan keluar (OUTLET) AC, dinilai bersama dengan batas suhu inlet dan ΔT.' : '1–'.\App\Support\DeviceSetup::MAX_CHANNELS.' sensor jenis apa pun; pilih jenis tiap sensor dari daftar "Jenis sensor".' }}</span></span>
-                </label>
-            @endforeach
-        </div>
-        <x-input-error :messages="$errors->get('profile')" class="mt-1" />
-
-        {{-- AC temperature: pick the probes --}}
-        <template x-if="profile === 'ac_temperature'">
-            <div class="space-y-4">
-                @if ($probeList->isEmpty())
-                    <p class="notice-warn text-xs">Papan ini belum melaporkan sensor One-Wire. Pasang sensornya, tunggu ±30 detik, lalu muat ulang halaman. Sensor juga bisa dipilih nanti.</p>
-                @else
-                    <p class="hint">Tidak yakin sensor mana? Panaskan satu sensor (genggam atau dekatkan korek), muat ulang halaman, lalu lihat suhu mana yang naik.</p>
-                @endif
-                <div class="grid gap-4 sm:grid-cols-2">
-                    @foreach (['inlet_rom' => 'Sensor INLET (udara masuk)', 'outlet_rom' => 'Sensor OUTLET (udara keluar)'] as $key => $label)
-                        <div>
-                            <x-input-label :for="$key" :value="$label" />
-                            <select id="{{ $key }}" name="{{ $key }}" class="field mt-1 font-mono text-xs">
-                                <option value="">— belum dipilih —</option>
-                                @foreach ($probeList as $p)
-                                    <option value="{{ $p['rom'] }}" @selected($old($key) === $p['rom'])>{{ $probeLabel($p) }}</option>
-                                @endforeach
+        {{-- One row per sensor, type picked from the list --}}
+        <div class="space-y-3">
+            @if ($types->isEmpty())
+                <p class="notice-warn text-xs">Belum ada jenis sensor. Tambahkan dulu di <a href="{{ route('sensor-types.index') }}" class="underline">Jenis sensor</a>.</p>
+            @endif
+            @error('channels')<p class="text-xs text-red-600">{{ $message }}</p>@enderror
+            <template x-for="(ch, i) in channels" :key="ch._uid">
+                <div class="rounded border border-zinc-200 p-3">
+                    <div class="mb-2 flex items-center justify-between">
+                        <span class="font-mono text-xs font-semibold text-zinc-700" x-text="'S' + (i + 1)"></span>
+                        <button type="button" class="text-xs text-red-600 hover:underline" x-show="channels.length > 1" @click="channels.splice(i, 1)">Hapus</button>
+                    </div>
+                    {{-- Keeps the sensor's history when rows are added or removed --}}
+                    <input type="hidden" :name="`channels[${i}][key]`" :value="ch.key || ''">
+                    <div class="grid grid-cols-2 gap-3 2xl:grid-cols-4">
+                        <label class="col-span-2 text-xs text-zinc-600">Jenis sensor
+                            <select :name="`channels[${i}][sensor_type_id]`" x-model.number="ch.sensor_type_id" @change="applyType(ch)" required class="field mt-1">
+                                <option value="" disabled :selected="!ch.sensor_type_id">— pilih jenis sensor —</option>
+                                <template x-for="t in types" :key="t.id"><option :value="t.id" x-text="t.name" :selected="t.id === ch.sensor_type_id"></option></template>
                             </select>
-                            <x-input-error :messages="$errors->get($key)" class="mt-1" />
-                        </div>
-                    @endforeach
-                </div>
-            </div>
-        </template>
+                        </label>
+                        <label class="col-span-2 text-xs text-zinc-600">Nama<input type="text" :name="`channels[${i}][label]`" x-model="ch.label" maxlength="60" required class="field mt-1"></label>
 
-        {{-- General sensors: one row per sensor, type picked from the list --}}
-        <template x-if="profile === 'sensors'">
-            <div class="space-y-3">
-                @if ($types->isEmpty())
-                    <p class="notice-warn text-xs">Belum ada jenis sensor. Tambahkan dulu di <a href="{{ route('sensor-types.index') }}" class="underline">Jenis sensor</a>.</p>
-                @endif
-                @error('channels')<p class="text-xs text-red-600">{{ $message }}</p>@enderror
-                <template x-for="(ch, i) in channels" :key="ch._uid">
-                    <div class="rounded border border-zinc-200 p-3">
-                        <div class="mb-2 flex items-center justify-between">
-                            <span class="font-mono text-xs font-semibold text-zinc-700" x-text="'S' + (i + 1)"></span>
-                            <button type="button" class="text-xs text-red-600 hover:underline" x-show="channels.length > 1" @click="channels.splice(i, 1)">Hapus</button>
-                        </div>
-                        <div class="grid grid-cols-2 gap-3 2xl:grid-cols-4">
-                            <label class="col-span-2 text-xs text-zinc-600">Jenis sensor
-                                <select :name="`channels[${i}][sensor_type_id]`" x-model.number="ch.sensor_type_id" @change="applyType(ch)" required class="field mt-1">
-                                    <option value="" disabled :selected="!ch.sensor_type_id">— pilih jenis sensor —</option>
-                                    <template x-for="t in types" :key="t.id"><option :value="t.id" x-text="t.name" :selected="t.id === ch.sensor_type_id"></option></template>
+                        <template x-if="driverOf(ch) === 'ds18b20'">
+                            <label class="col-span-2 text-xs text-zinc-600">Sensor One-Wire <span class="text-amber-700" x-show="probes.length === 0">(papan belum melaporkan sensor; pilih nanti)</span>
+                                <select :name="`channels[${i}][rom]`" x-model="ch.rom" class="field mt-1 font-mono text-xs">
+                                    <option value="">— belum dipilih —</option>
+                                    <template x-for="p in probes" :key="p.rom"><option :value="p.rom" x-text="p.label" :selected="p.rom === ch.rom"></option></template>
                                 </select>
                             </label>
-                            <label class="col-span-2 text-xs text-zinc-600">Nama<input type="text" :name="`channels[${i}][label]`" x-model="ch.label" maxlength="60" required class="field mt-1"></label>
+                        </template>
+                        <template x-if="driverOf(ch) === 'analog' || driverOf(ch) === 'digital'">
+                            <label class="text-xs text-zinc-600">Pin
+                                <select :name="`channels[${i}][pin]`" x-model.number="ch.pin" class="field mt-1 font-mono">
+                                    <template x-for="p in pinsFor(ch)" :key="p"><option :value="p" x-text="'GPIO' + p" :selected="p === ch.pin"></option></template>
+                                </select>
+                            </label>
+                        </template>
+                        <template x-if="driverOf(ch) && driverOf(ch) !== 'digital'">
+                            <label class="text-xs text-zinc-600">Satuan<input type="text" :name="`channels[${i}][unit]`" x-model="ch.unit" maxlength="12" required class="field mt-1"></label>
+                        </template>
 
-                            <template x-if="driverOf(ch) === 'ds18b20'">
-                                <label class="col-span-2 text-xs text-zinc-600">Sensor One-Wire <span class="text-amber-700" x-show="probes.length === 0">(papan belum melaporkan sensor; pilih nanti)</span>
-                                    <select :name="`channels[${i}][rom]`" x-model="ch.rom" class="field mt-1 font-mono text-xs">
-                                        <option value="">— belum dipilih —</option>
-                                        <template x-for="p in probes" :key="p.rom"><option :value="p.rom" x-text="p.label" :selected="p.rom === ch.rom"></option></template>
-                                    </select>
-                                </label>
-                            </template>
-                            <template x-if="driverOf(ch) === 'analog' || driverOf(ch) === 'digital'">
-                                <label class="text-xs text-zinc-600">Pin
-                                    <select :name="`channels[${i}][pin]`" x-model.number="ch.pin" class="field mt-1 font-mono">
-                                        <template x-for="p in pinsFor(ch)" :key="p"><option :value="p" x-text="'GPIO' + p" :selected="p === ch.pin"></option></template>
-                                    </select>
-                                </label>
-                            </template>
-                            <template x-if="driverOf(ch) && driverOf(ch) !== 'digital'">
-                                <label class="text-xs text-zinc-600">Satuan<input type="text" :name="`channels[${i}][unit]`" x-model="ch.unit" maxlength="12" required class="field mt-1"></label>
-                            </template>
+                        <template x-if="driverOf(ch) === 'analog'">
+                            <div class="col-span-2 grid grid-cols-2 gap-3 2xl:col-span-4 2xl:grid-cols-4">
+                                <label class="text-xs text-zinc-600">Rentang min<input type="number" step="any" :name="`channels[${i}][min]`" x-model="ch.min" required class="{{ $field }}"></label>
+                                <label class="text-xs text-zinc-600">Rentang maks<input type="number" step="any" :name="`channels[${i}][max]`" x-model="ch.max" required class="{{ $field }}"></label>
+                                <label class="text-xs text-zinc-600">V pada min<input type="number" step="0.01" :name="`channels[${i}][v_min]`" x-model="ch.v_min" required class="{{ $field }}"></label>
+                                <label class="text-xs text-zinc-600">V pada maks<input type="number" step="0.01" :name="`channels[${i}][v_max]`" x-model="ch.v_max" required class="{{ $field }}"></label>
+                                <label class="text-xs text-zinc-600">Faktor pembagi<input type="number" step="0.001" :name="`channels[${i}][divider]`" x-model="ch.divider" required class="{{ $field }}"></label>
+                            </div>
+                        </template>
+                        <template x-if="driverOf(ch) && driverOf(ch) !== 'digital'">
+                            <div class="col-span-2 grid grid-cols-2 gap-3">
+                                <label class="text-xs text-zinc-600">ALARM di bawah<input type="number" step="any" :name="`channels[${i}][rule_min]`" x-model="ch.rule_min" placeholder="—" class="{{ $field }}"></label>
+                                <label class="text-xs text-zinc-600">ALARM di atas<input type="number" step="any" :name="`channels[${i}][rule_max]`" x-model="ch.rule_max" placeholder="—" class="{{ $field }}"></label>
+                            </div>
+                        </template>
 
-                            <template x-if="driverOf(ch) === 'analog'">
-                                <div class="col-span-2 grid grid-cols-2 gap-3 2xl:col-span-4 2xl:grid-cols-4">
-                                    <label class="text-xs text-zinc-600">Rentang min<input type="number" step="any" :name="`channels[${i}][min]`" x-model="ch.min" required class="{{ $field }}"></label>
-                                    <label class="text-xs text-zinc-600">Rentang maks<input type="number" step="any" :name="`channels[${i}][max]`" x-model="ch.max" required class="{{ $field }}"></label>
-                                    <label class="text-xs text-zinc-600">V pada min<input type="number" step="0.01" :name="`channels[${i}][v_min]`" x-model="ch.v_min" required class="{{ $field }}"></label>
-                                    <label class="text-xs text-zinc-600">V pada maks<input type="number" step="0.01" :name="`channels[${i}][v_max]`" x-model="ch.v_max" required class="{{ $field }}"></label>
-                                    <label class="text-xs text-zinc-600">Faktor pembagi<input type="number" step="0.001" :name="`channels[${i}][divider]`" x-model="ch.divider" required class="{{ $field }}"></label>
-                                </div>
-                            </template>
-                            <template x-if="driverOf(ch) && driverOf(ch) !== 'digital'">
-                                <div class="col-span-2 grid grid-cols-2 gap-3">
-                                    <label class="text-xs text-zinc-600">ALARM di bawah<input type="number" step="any" :name="`channels[${i}][rule_min]`" x-model="ch.rule_min" placeholder="—" class="{{ $field }}"></label>
-                                    <label class="text-xs text-zinc-600">ALARM di atas<input type="number" step="any" :name="`channels[${i}][rule_max]`" x-model="ch.rule_max" placeholder="—" class="{{ $field }}"></label>
-                                </div>
-                            </template>
-
-                            <template x-if="driverOf(ch) === 'digital'">
-                                <div class="col-span-2 grid grid-cols-2 gap-3 2xl:col-span-4 2xl:grid-cols-4">
-                                    <label class="text-xs text-zinc-600">Resistor<select :name="`channels[${i}][pull]`" x-model="ch.pull" class="field mt-1">
-                                        @foreach (\App\Models\SensorType::PULLS as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
-                                    </select></label>
-                                    <label class="text-xs text-zinc-600">Aktif bila pin<select :name="`channels[${i}][active_low]`" x-model="ch.active_low" class="field mt-1 font-mono">
-                                        <option value="0">HIGH</option><option value="1">LOW</option>
-                                    </select></label>
-                                    <label class="text-xs text-zinc-600">Teks aktif<input type="text" :name="`channels[${i}][on_label]`" x-model="ch.on_label" maxlength="30" required class="field mt-1"></label>
-                                    <label class="text-xs text-zinc-600">Teks tidak aktif<input type="text" :name="`channels[${i}][off_label]`" x-model="ch.off_label" maxlength="30" required class="field mt-1"></label>
-                                    <label class="col-span-2 text-xs text-zinc-600">ALARM<select :name="`channels[${i}][alarm_when]`" x-model="ch.alarm_when" class="field mt-1">
-                                        <option value="">Tidak pernah (hanya tampil)</option>
-                                        @foreach (\App\Models\SensorType::ALARM_WHEN as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
-                                    </select></label>
-                                </div>
-                            </template>
-                        </div>
-                        <p class="mt-2 text-xs text-amber-700" x-show="tooOld.includes(driverOf(ch))">Firmware papan ini belum mendukung jenis sensor ini. Perbarui firmware papan dulu.</p>
-                        <p class="mt-2 text-xs text-amber-700" x-show="driverOf(ch) === 'digital' && ch.pull !== 'none' && [34, 35, 36, 39].includes(+ch.pin)">GPIO34–39 tidak punya pull-up/pull-down internal: pasang resistor luar dan pilih "Tanpa".</p>
-                        <template x-for="msg in (errors[ch._row] || [])"><p class="mt-1 text-xs text-red-600" x-text="msg"></p></template>
+                        <template x-if="driverOf(ch) === 'digital'">
+                            <div class="col-span-2 grid grid-cols-2 gap-3 2xl:col-span-4 2xl:grid-cols-4">
+                                <label class="text-xs text-zinc-600">Resistor<select :name="`channels[${i}][pull]`" x-model="ch.pull" class="field mt-1">
+                                    @foreach (\App\Models\SensorType::PULLS as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
+                                </select></label>
+                                <label class="text-xs text-zinc-600">Aktif bila pin<select :name="`channels[${i}][active_low]`" x-model="ch.active_low" class="field mt-1 font-mono">
+                                    <option value="0">HIGH</option><option value="1">LOW</option>
+                                </select></label>
+                                <label class="text-xs text-zinc-600">Teks aktif<input type="text" :name="`channels[${i}][on_label]`" x-model="ch.on_label" maxlength="30" required class="field mt-1"></label>
+                                <label class="text-xs text-zinc-600">Teks tidak aktif<input type="text" :name="`channels[${i}][off_label]`" x-model="ch.off_label" maxlength="30" required class="field mt-1"></label>
+                                <label class="col-span-2 text-xs text-zinc-600">ALARM<select :name="`channels[${i}][alarm_when]`" x-model="ch.alarm_when" class="field mt-1">
+                                    <option value="">Tidak pernah (hanya tampil)</option>
+                                    @foreach (\App\Models\SensorType::ALARM_WHEN as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
+                                </select></label>
+                            </div>
+                        </template>
                     </div>
-                </template>
-                <button type="button" class="btn-secondary" x-show="channels.length < max && types.length > 0" @click="addSensor()">+ Tambah sensor</button>
-                <p class="hint">Sensor analog: hanya GPIO32–39 (ADC1) yang bisa dibaca saat Wi-Fi aktif, dan ADC ESP32 hanya membaca sampai ±3.1 V; keluaran lebih tinggi harus lewat pembagi tegangan. <a href="{{ route('sensor-types.index') }}" class="text-azra-500 hover:underline">Kelola jenis sensor</a>.</p>
-            </div>
-        </template>
+                    <p class="mt-2 text-xs text-amber-700" x-show="tooOld.includes(driverOf(ch))">Firmware papan ini belum mendukung jenis sensor ini. Perbarui firmware papan dulu.</p>
+                    <p class="mt-2 text-xs text-amber-700" x-show="driverOf(ch) === 'digital' && ch.pull !== 'none' && [34, 35, 36, 39].includes(+ch.pin)">GPIO34–39 tidak punya pull-up/pull-down internal: pasang resistor luar dan pilih "Tanpa".</p>
+                    <template x-for="msg in (errors[ch._row] || [])"><p class="mt-1 text-xs text-red-600" x-text="msg"></p></template>
+                </div>
+            </template>
+            <button type="button" class="btn-secondary" x-show="channels.length < max && types.length > 0" @click="addSensor()">+ Tambah sensor</button>
+            <p class="hint">Sensor analog: hanya GPIO32–39 (ADC1) yang bisa dibaca saat Wi-Fi aktif, dan ADC ESP32 hanya membaca sampai ±3.1 V; keluaran lebih tinggi harus lewat pembagi tegangan. <a href="{{ route('sensor-types.index') }}" class="text-azra-500 hover:underline">Kelola jenis sensor</a>.</p>
+        </div>
 
         {{-- Data pin shared by all One-Wire probes --}}
         <template x-if="true">
@@ -218,21 +181,19 @@
         </div>
         @php
             $ruleFields = [
-                'temp_high' => ['Batas suhu inlet', '°C', '0.1', 'ALARM bila suhu inlet di atas nilai ini.', 'ac_temperature'],
-                'delta_min' => ['ΔT minimum', '°C', '0.1', 'ALARM bila inlet − outlet di bawah nilai ini (AC tidak mendinginkan).', 'ac_temperature'],
-                'confirm_seconds' => ['Konfirmasi ALARM', 'detik', '1', 'Kondisi abnormal harus bertahan selama ini.', null],
-                'clear_seconds' => ['Konfirmasi NORMAL', 'detik', '1', 'Kondisi normal harus bertahan selama ini.', null],
-                'online_timeout_seconds' => ['Batas offline', 'detik', '1', 'Dianggap offline bila tidak mengirim data selama ini.', null],
-                'interval_seconds' => ['Interval pembacaan', 'detik', '1', 'Seberapa sering perangkat mengirim pembacaan (1–60).', null],
+                'confirm_seconds' => ['Konfirmasi ALARM', 'detik', 'Kondisi abnormal harus bertahan selama ini.'],
+                'clear_seconds' => ['Konfirmasi NORMAL', 'detik', 'Kondisi normal harus bertahan selama ini.'],
+                'online_timeout_seconds' => ['Batas offline', 'detik', 'Dianggap offline bila tidak mengirim data selama ini.'],
+                'interval_seconds' => ['Interval pembacaan', 'detik', 'Seberapa sering perangkat mengirim pembacaan (1–60).'],
             ];
         @endphp
-        <p class="hint" x-show="profile === 'sensors'">Batas ALARM diatur per sensor di sebelah kiri.</p>
+        <p class="hint">Batas ALARM diatur per sensor di sebelah kiri.</p>
         <div class="grid gap-4 sm:grid-cols-2">
-            @foreach ($ruleFields as $key => [$label, $unit, $step, $hint, $only])
-                <div @if ($only) x-show="profile === '{{ $only }}'" @endif>
+            @foreach ($ruleFields as $key => [$label, $unit, $hint])
+                <div>
                     <x-input-label :for="$key" :value="$label" />
                     <div class="relative mt-1">
-                        <input id="{{ $key }}" name="{{ $key }}" type="number" step="{{ $step }}" value="{{ $old($key) }}" required class="field pr-14 font-mono tabular-nums" @if ($only) :disabled="profile !== '{{ $only }}'" @endif>
+                        <input id="{{ $key }}" name="{{ $key }}" type="number" step="1" value="{{ $old($key) }}" required class="field pr-14 font-mono tabular-nums">
                         <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-zinc-500">{{ $unit }}</span>
                     </div>
                     <p class="hint">{{ $hint }}</p>
@@ -283,6 +244,7 @@
                 Object.assign(ch, { ...d, sensor_type_id: t.id, label: keepLabel ? ch.label : t.name, _typeName: t.name,
                     active_low: d.active_low ? '1' : '0', alarm_when: d.alarm_when ?? '', rom: ch.rom ?? '' });
                 ch.pin = undefined;
+                ch.key = '';  // a different sensor starts its own history
                 if (this.hasPin(ch)) ch.pin = this.freePin(ch);
                 ch._row = -1;  // old messages no longer apply
             },

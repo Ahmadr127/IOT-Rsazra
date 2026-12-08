@@ -44,8 +44,7 @@ class DeviceController extends Controller
     /**
      * History per channel from the hourly summaries, in three ranges: last
      * 24 hours per hour, last 30 days per day, last 12 months per month.
-     * AC devices show inlet/outlet averages and the highest inlet; other
-     * devices show the average of every channel.
+     * Every channel shows its average and its highest value.
      *
      * @return array<string, array{labels: list<string>, unit: string, datasets: list<array<string, mixed>>}>
      */
@@ -73,10 +72,8 @@ class DeviceController extends Controller
             $suffix = $unit === '' ? " ({$channel->unit})" : '';
             $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} rata-rata{$suffix}", 'col' => 'value_avg',
                 'color' => self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => false];
-            if ($channel->role === 'inlet' || ! $device->isAcTemperature()) {
-                $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi{$suffix}", 'col' => 'value_max',
-                    'color' => $device->isAcTemperature() ? '#dc2626' : self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => true];
-            }
+            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi{$suffix}", 'col' => 'value_max',
+                'color' => self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => true];
         }
 
         $series = function ($rows, string $keyFormat, string $labelFormat) use ($lines, $unit) {
