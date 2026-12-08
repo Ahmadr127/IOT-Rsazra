@@ -25,6 +25,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/devices/{device}/edit', [DeviceController::class, 'edit'])->middleware('permission:devices.manage')->name('devices.edit');
     Route::put('/devices/{device}', [DeviceController::class, 'update'])->middleware('permission:devices.manage')->name('devices.update');
     Route::patch('/devices/{device}/status', [DeviceController::class, 'updateStatus'])->middleware('permission:devices.manage')->name('devices.status.update');
+    Route::delete('/devices/{device}', [DeviceController::class, 'destroy'])->middleware('permission:devices.manage')->name('devices.destroy');
     Route::post('/devices/{device}/release', [DeviceController::class, 'release'])->middleware('permission:devices.manage')->name('devices.release');
 
     Route::middleware('permission:devices.manage')->prefix('usb')->name('usb.')->group(function () {

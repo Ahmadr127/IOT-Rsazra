@@ -17,6 +17,11 @@
             <div class="notice-ok">Perangkat diaktifkan.</div>
         @elseif (session('status') === 'device-disabled')
             <div class="notice-warn">Perangkat dinonaktifkan.</div>
+        @elseif (session('status') === 'device-deleted')
+            <div class="notice-ok">Perangkat {{ session('deletedName') }} dihapus beserta riwayatnya.</div>
+        @endif
+        @if (session('mqttWarning'))
+            <div class="notice-err">{{ session('mqttWarning') }}</div>
         @endif
 
         @if ($canManage)
@@ -91,10 +96,20 @@
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</td>
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->adopted_at?->inDisplayTz()->format('d/m/Y') ?? '—' }}</td>
                                 @if ($canManage)
+                                    @php
+                                        $deleteConfirm = "Hapus perangkat \"{$device->name}\" ({$device->identifier})?\n\n"
+                                            ."Semua riwayat (pembacaan, event, grafik) ikut terhapus permanen dan tidak bisa dikembalikan. Login papan di broker juga dihapus.\n\n"
+                                            ."Papan yang sedang online kembali ke \"Perangkat baru menunggu\". Papan yang offline perlu direset: tahan tombol BOOT 10 detik.";
+                                    @endphp
                                     <td class="whitespace-nowrap text-right text-xs">
                                         <a href="{{ route('devices.show', $device) }}" class="text-zinc-600 hover:text-zinc-900">Detail</a>
                                         <span class="mx-1 text-zinc-300">·</span>
                                         <a href="{{ route('devices.edit', $device) }}" class="text-azra-500 hover:underline">Ubah</a>
+                                        <span class="mx-1 text-zinc-300">·</span>
+                                        <form method="POST" action="{{ route('devices.destroy', $device) }}" class="inline"
+                                              onsubmit="return confirm(@js($deleteConfirm));">
+                                            @csrf @method('DELETE')<button type="submit" class="text-red-600 hover:underline">Hapus</button>
+                                        </form>
                                     </td>
                                 @endif
                             </tr>

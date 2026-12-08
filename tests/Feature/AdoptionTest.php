@@ -295,6 +295,41 @@ class AdoptionTest extends TestCase
         $this->assertSame('AC-SERVER-01', PendingDevice::query()->sole()->previousDevice()->identifier);
     }
 
+    public function test_delete_removes_the_device_its_history_and_its_broker_login(): void
+    {
+        $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->forceFill(['adopted_at' => now()])->save();
+        $device->events()->create(['event_type' => 'ALARM', 'state' => 'ALARM', 'received_at' => now()]);
+        $device->readings()->create(['recorded_at' => now(), 'values' => ['in' => 22.5]]);
+        $other = Device::query()->create(['identifier' => 'dev-0002', 'name' => 'Lain', 'device_type' => 'x', 'is_enabled' => true]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->get(route('devices.index'))->assertSee('Hapus')->assertSee('ikut terhapus permanen');
+
+        $this->delete(route('devices.destroy', $device))->assertRedirect(route('devices.index'));
+
+        $this->assertModelMissing($device);
+        $this->assertModelExists($other);
+        $this->assertSame(0, \DB::table('device_events')->where('device_id', $device->id)->count());
+        $this->assertSame(0, \DB::table('device_readings')->where('device_id', $device->id)->count());
+        $this->assertContains(['deleteDevice', 'AC-SERVER-01'], $this->calls);
+        $cmd = $this->published('rsazra/devices/AC-SERVER-01/cmd');
+        $this->assertSame(['cmd' => 'reset'], json_decode($cmd[0][2], true));
+        $this->assertFalse($cmd[0][3]);  // not retained: the login is gone anyway
+        foreach (['cmd', 'config', 'status', 'info'] as $topic) {
+            $this->assertContains(['publish', "rsazra/devices/AC-SERVER-01/{$topic}", '', true], $this->calls);
+        }
+    }
+
+    public function test_viewer_cannot_delete_a_device(): void
+    {
+        $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))
+            ->delete(route('devices.destroy', $device))->assertForbidden();
+        $this->assertModelExists($device);
+    }
+
     public function test_reading_in_firmware_2_format_is_accepted_for_older_in_out_sensors(): void
     {
         $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);

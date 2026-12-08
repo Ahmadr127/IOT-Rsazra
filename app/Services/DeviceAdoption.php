@@ -201,6 +201,29 @@ class DeviceAdoption
         DeviceUpdated::notify($device, 'event');
     }
 
+    // "Hapus": removes the device with all its history (readings, events and
+    // summaries go with it through the foreign keys). Broker first: if the
+    // broker cannot be reached nothing is deleted, so no login is left behind.
+    // An online board gets a reset and returns to the lobby; an offline one
+    // can no longer log in and needs a factory reset (BOOT held 10 s).
+    public function delete(Device $device): void
+    {
+        if ($this->broker->isConfigured()) {
+            $prefix = config('mqtt.topic_prefix');
+            $this->broker->publish("{$prefix}/{$device->identifier}/cmd", json_encode(['cmd' => 'reset']));
+            $this->broker->deleteDevice($device);
+            foreach (['cmd', 'config', 'status', 'info'] as $topic) {
+                $this->broker->publish("{$prefix}/{$device->identifier}/{$topic}", '', retain: true);
+            }
+            if ($device->adoption_claim !== null) {
+                $this->broker->publish($this->replyTopic($device->adoption_claim), '', retain: true);
+            }
+        }
+
+        $device->delete();
+        DeviceUpdated::notifyLobby('event');
+    }
+
     private function finishRelease(Device $device): void
     {
         try {

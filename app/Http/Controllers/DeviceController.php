@@ -207,6 +207,20 @@ class DeviceController extends Controller
         return redirect()->route('devices.show', $device)->with('status', 'device-released');
     }
 
+    /** "Hapus": the device and all its history are deleted. */
+    public function destroy(Device $device, DeviceAdoption $adoption): RedirectResponse
+    {
+        try {
+            $adoption->delete($device);
+        } catch (Throwable $e) {
+            report($e);
+
+            return back()->with('mqttWarning', 'Perangkat belum dihapus: '.$e->getMessage());
+        }
+
+        return redirect()->route('devices.index')->with('status', 'device-deleted')->with('deletedName', $device->name);
+    }
+
     public function updateStatus(Request $request, Device $device): RedirectResponse
     {
         $data = $request->validate([
