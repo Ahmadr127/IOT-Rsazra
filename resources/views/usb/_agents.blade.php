@@ -66,11 +66,11 @@
                                             @case('working') <span class="text-azra-700">Sedang dipasang...</span> @break
                                             @case('unconfigured') <span class="text-amber-700">Firmware Azra, belum ada Wi-Fi/server</span> @break
                                             @case('lobby')
-                                                <span class="text-azra-700">Menunggu adopsi · kode <b class="font-mono">{{ $hello['code'] ?? '' }}</b></span>
+                                                <span class="text-azra-700">Menunggu pendaftaran · kode <b class="font-mono">{{ $hello['code'] ?? '' }}</b></span>
                                                 @if (! $info['pending'])<span class="block text-xs text-zinc-500">Belum muncul di server{{ ($hello['wifi_ssid'] ?? '') !== '' ? ' (Wi-Fi '.$hello['wifi_ssid'].')' : '' }}...</span>@endif
                                                 @break
                                             @case('adopted')
-                                                <span class="text-zinc-700">Sudah diadopsi:
+                                                <span class="text-zinc-700">Sudah terdaftar:
                                                     @if ($info['device'])<a href="{{ route('devices.show', $info['device']) }}" class="text-azra-500 hover:underline">{{ $info['device']->name }}</a>
                                                     @else<span class="font-mono">{{ $hello['device_id'] ?? '' }}</span>@endif
                                                 </span>
@@ -89,11 +89,11 @@
                                     </td>
                                     <td class="whitespace-nowrap text-right">
                                         @if ($info['pending'])
-                                            <a href="{{ route('devices.adopt.create', $info['pending']) }}" class="btn-primary">Adopsi</a>
+                                            <a href="{{ route('devices.adopt.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
                                         @endif
                                         @if ($canSend && $info['can_install'] && $firmware)
                                             <form method="POST" action="{{ route('usb.install', $agent) }}" class="inline"
-                                                  @if ($info['needs_confirm']) onsubmit="return confirm('Papan ini sudah diadopsi. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus diadopsi lagi. Lanjut?')" @endif>
+                                                  @if ($info['needs_confirm']) onsubmit="return confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')" @endif>
                                                 @csrf
                                                 <input type="hidden" name="port" value="{{ $port['port'] }}">
                                                 <input type="hidden" name="kind" value="install">

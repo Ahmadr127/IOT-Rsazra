@@ -176,7 +176,7 @@ class DeviceController extends Controller
         } catch (Throwable $e) {
             report($e);
 
-            return back()->withInput()->with('mqttWarning', 'Adopsi gagal, tidak ada yang disimpan: '.$e->getMessage());
+            return back()->withInput()->with('mqttWarning', 'Pendaftaran gagal, tidak ada yang disimpan: '.$e->getMessage());
         }
 
         $needsProbes = $device->channels->contains(fn (DeviceChannel $c) => ! $c->isComplete());

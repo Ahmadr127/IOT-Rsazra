@@ -15,7 +15,7 @@
 
     <div class="space-y-4">
         @if (session('status') === 'device-adopted')
-            <div class="notice-ok">Papan berhasil diadopsi. Papan menerima login dan pengaturan sensornya, lalu tersambung sebagai perangkat ini dalam beberapa detik.</div>
+            <div class="notice-ok">Papan berhasil didaftarkan. Papan menerima login dan pengaturan sensornya, lalu tersambung sebagai perangkat ini dalam beberapa detik.</div>
         @elseif (session('status') === 'device-updated')
             <div class="notice-ok">Perangkat diperbarui. Pengaturan sensor baru dikirim ke papan bila berubah.</div>
         @elseif (session('status') === 'device-released')
@@ -30,7 +30,7 @@
         @endif
 
         @if ($device->release_pending)
-            <div class="notice-warn">Perangkat ini sudah dilepas dan menunggu papan kembali ke mode adopsi. Data dari papan diabaikan.</div>
+            <div class="notice-warn">Perangkat ini sudah dilepas dan menunggu papan kembali ke mode pendaftaran. Data dari papan diabaikan.</div>
         @elseif ($device->isAdopted() && $device->applied_config_version !== null && $device->applied_config_version !== $device->config_version)
             <div class="notice-warn">Papan belum memakai pengaturan sensor terbaru (versi {{ $device->config_version }}, papan versi {{ $device->applied_config_version }}). Pengaturan dikirim ulang otomatis saat papan tersambung.</div>
         @endif
@@ -116,7 +116,7 @@
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">MAC</dt><dd class="font-mono text-xs text-zinc-700">{{ $device->mac_address ?: '—' }}</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Firmware</dt><dd class="font-mono text-xs text-zinc-700">{{ $device->firmware_version ?: '—' }}</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Pengaturan sensor</dt><dd class="font-mono text-xs text-zinc-700">versi {{ $device->config_version }}@if ($device->applied_config_version === $device->config_version) · dipakai papan @elseif ($device->applied_config_version !== null) · papan versi {{ $device->applied_config_version }} @endif</dd></div>
-                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Diadopsi</dt><dd class="font-mono text-xs tabular-nums text-zinc-700">{{ $device->adopted_at?->inDisplayTz()->format('d/m/Y H:i') ?? '—' }}</dd></div>
+                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Terdaftar</dt><dd class="font-mono text-xs tabular-nums text-zinc-700">{{ $device->adopted_at?->inDisplayTz()->format('d/m/Y H:i') ?? '—' }}</dd></div>
                         @if ($device->description)
                             <div class="px-4 py-2"><dt class="text-zinc-500">Deskripsi</dt><dd class="mt-1 whitespace-pre-line text-zinc-700">{{ $device->description }}</dd></div>
                         @endif
@@ -156,7 +156,7 @@
                             <p class="text-zinc-600">Lepas perangkat untuk memindahkan papan ini ke tempat lain atau menggantinya. Papan menghapus loginnya dan kembali ke "Perangkat baru menunggu"; riwayat perangkat ini tetap tersimpan.</p>
                             <div class="flex flex-wrap gap-2">
                                 @unless ($device->release_pending)
-                                    <form method="POST" action="{{ route('devices.release', $device) }}" onsubmit="return confirm('Lepas papan dari perangkat {{ addslashes($device->name) }}? Papan berhenti mengirim data sampai diadopsi lagi.');">@csrf<button type="submit" class="btn-secondary">Lepas perangkat</button></form>
+                                    <form method="POST" action="{{ route('devices.release', $device) }}" onsubmit="return confirm('Lepas papan dari perangkat {{ addslashes($device->name) }}? Papan berhenti mengirim data sampai didaftarkan lagi.');">@csrf<button type="submit" class="btn-secondary">Lepas perangkat</button></form>
                                 @endunless
                                 <form method="POST" action="{{ route('devices.status.update', $device) }}">@csrf @method('PATCH')<input type="hidden" name="is_enabled" value="{{ $device->is_enabled ? '0' : '1' }}"><button type="submit" class="{{ $device->is_enabled ? 'btn-danger' : 'btn-primary' }}">{{ $device->is_enabled ? 'Nonaktifkan' : 'Aktifkan' }}</button></form>
                             </div>

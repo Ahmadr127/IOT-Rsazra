@@ -24,7 +24,7 @@
                 <a href="{{ route('devices.index') }}" class="text-xs text-azra-500 hover:underline">Kelola perangkat</a>
             </div>
             @if ($allDevices->isEmpty())
-                <p class="panel-body text-sm text-zinc-500">Belum ada perangkat. <a href="{{ route('devices.index') }}" class="text-azra-500 hover:underline">Adopsi papan baru</a>.</p>
+                <p class="panel-body text-sm text-zinc-500">Belum ada perangkat. <a href="{{ route('devices.index') }}" class="text-azra-500 hover:underline">Daftarkan papan baru</a>.</p>
             @else
                 <div class="overflow-x-auto">
                     <table class="table-ops">

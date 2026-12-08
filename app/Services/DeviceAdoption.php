@@ -15,7 +15,7 @@ use Throwable;
 // Adoption of new boards and the sensor setup sent to adopted ones.
 //
 //   board ── <lobby>/hello/<claim> ──▶ website: "Perangkat baru menunggu"
-//   admin clicks Adopsi ──▶ broker login created ──▶ <lobby>/reply/<claim>
+//   admin clicks Daftarkan ──▶ broker login created ──▶ <lobby>/reply/<claim>
 //   {"id","token"} (retained) ──▶ board restarts as the device ──▶ /status
 //   "online" ──▶ retained reply removed.
 //

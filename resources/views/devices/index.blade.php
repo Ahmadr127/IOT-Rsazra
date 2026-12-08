@@ -50,7 +50,7 @@
                                         <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $p->last_seen_at->inDisplayTz()->format('d/m H:i:s') }}</td>
                                         <td class="whitespace-nowrap text-right">
                                             <form method="POST" action="{{ route('devices.pending.ignore', $p) }}" class="inline">@csrf @method('PATCH')<input type="hidden" name="ignored" value="1"><button type="submit" class="text-xs text-zinc-500 hover:text-zinc-900">Abaikan</button></form>
-                                            <a href="{{ route('devices.adopt.create', $p) }}" class="btn-primary ml-2">Adopsi</a>
+                                            <a href="{{ route('devices.adopt.create', $p) }}" class="btn-primary ml-2">Daftarkan</a>
                                         </td>
                                     </tr>
                                 @endforeach
@@ -79,7 +79,7 @@
             <div class="overflow-x-auto">
                 <table class="table-ops">
                     <thead>
-                        <tr><th>Nama</th><th>Jenis sensor</th><th>Lokasi</th><th>Koneksi</th><th>Terakhir terlihat ({{ $tz }})</th><th>Diadopsi</th>@if ($canManage)<th class="text-right">Aksi</th>@endif</tr>
+                        <tr><th>Nama</th><th>Jenis sensor</th><th>Lokasi</th><th>Koneksi</th><th>Terakhir terlihat ({{ $tz }})</th><th>Terdaftar</th>@if ($canManage)<th class="text-right">Aksi</th>@endif</tr>
                     </thead>
                     <tbody>
                         @forelse ($devices as $device)
@@ -99,7 +99,7 @@
                                 @endif
                             </tr>
                         @empty
-                            <tr><td colspan="{{ $canManage ? 8 : 7 }}" class="py-10 text-center text-sm text-zinc-500">Belum ada perangkat. Papan baru muncul di "Perangkat baru menunggu" untuk diadopsi.</td></tr>
+                            <tr><td colspan="{{ $canManage ? 8 : 7 }}" class="py-10 text-center text-sm text-zinc-500">Belum ada perangkat. Papan baru muncul di "Perangkat baru menunggu" untuk didaftarkan.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

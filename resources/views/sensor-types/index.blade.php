@@ -5,7 +5,7 @@
 
     <div class="space-y-4">
         @if (session('status') === 'type-created')
-            <div class="notice-ok">Jenis sensor ditambahkan. Jenis ini sekarang bisa dipilih saat adopsi atau ubah perangkat.</div>
+            <div class="notice-ok">Jenis sensor ditambahkan. Jenis ini sekarang bisa dipilih saat pendaftaran atau ubah perangkat.</div>
         @elseif (session('status') === 'type-updated')
             <div class="notice-ok">Jenis sensor diperbarui. Perubahan berlaku untuk sensor yang ditambahkan setelah ini.</div>
         @elseif (session('status') === 'type-deleted')
@@ -21,7 +21,7 @@
                 <a href="{{ route('sensor-types.create') }}" class="btn-primary">+ Tambah jenis sensor</a>
             </div>
             <p class="border-b border-zinc-200 px-4 py-2 text-xs text-zinc-500">
-                Jenis sensor dipilih per sensor saat adopsi atau ubah perangkat ("Sensor umum"). Nilai di sini adalah nilai awal; setiap perangkat masih bisa menyesuaikannya.
+                Jenis sensor dipilih per sensor saat pendaftaran atau ubah perangkat ("Sensor umum"). Nilai di sini adalah nilai awal; setiap perangkat masih bisa menyesuaikannya.
                 Website hanya bisa memakai driver yang sudah ada di firmware. Sensor dengan chip/protokol sendiri (I2C seperti BME280/SHT31, UART seperti PZEM) butuh driver firmware baru.
             </p>
             <div class="overflow-x-auto">

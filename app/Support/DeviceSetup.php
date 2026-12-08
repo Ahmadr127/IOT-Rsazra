@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
-// The device form shared by "Adopsi" and "Ubah": identity, sensors and
+// The device form shared by "Daftarkan" and "Ubah": identity, sensors and
 // detection timers. A device has 1–8 sensors, each of a sensor type picked
 // from "Jenis sensor" and adjusted per device (pin or One-Wire sensor,
 // calibration, alarm limits). A sensor keeps its channel key ("s1", or "in"

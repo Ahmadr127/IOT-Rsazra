@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex items-center gap-2 text-sm"><a href="{{ route('devices.index') }}" class="text-zinc-500 hover:text-zinc-900">Perangkat</a><span class="text-zinc-300">/</span><h1 class="font-semibold text-zinc-900">Adopsi papan {{ $pending->mac_address }}</h1></div>
+        <div class="flex items-center gap-2 text-sm"><a href="{{ route('devices.index') }}" class="text-zinc-500 hover:text-zinc-900">Perangkat</a><span class="text-zinc-300">/</span><h1 class="font-semibold text-zinc-900">Daftarkan papan {{ $pending->mac_address }}</h1></div>
     </x-slot>
 
     @if (session('mqttWarning'))
@@ -27,9 +27,9 @@
                         <p class="text-xs text-zinc-500">Belum ada sensor yang dilaporkan papan. Sensor analog dan digital tidak dilaporkan papan; atur pin-nya di bagian Sensor di bawah.</p>
                     @endforelse
                 </div>
-                <p class="text-zinc-600">Pastikan kode di atas sama dengan kode yang tercetak di serial monitor papan (<code class="font-mono">kode adopsi ...</code>), supaya yang diadopsi benar papan Anda.</p>
+                <p class="text-zinc-600">Pastikan kode di atas sama dengan kode yang tercetak di serial monitor papan (<code class="font-mono">kode adopsi ...</code>), supaya yang didaftarkan benar papan Anda.</p>
                 <div class="max-w-md space-y-2">
-                    <x-input-label for="target" value="Adopsi sebagai" />
+                    <x-input-label for="target" value="Daftarkan sebagai" />
                     <select id="target" name="target" x-model="target" class="field text-sm">
                         <option value="new">Perangkat baru</option>
                         @foreach ($existing as $d)
@@ -49,7 +49,7 @@
 
         <div class="flex justify-end gap-2">
             <a href="{{ route('devices.index') }}" class="btn-secondary">Batal</a>
-            <button type="submit" class="btn-primary">Adopsi papan</button>
+            <button type="submit" class="btn-primary">Daftarkan papan</button>
         </div>
     </form>
 </x-app-layout>

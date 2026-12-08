@@ -1,4 +1,4 @@
-{{-- Device form shared by "Adopsi" and "Ubah". Needs $device, $form
+{{-- Device form shared by "Daftarkan" and "Ubah". Needs $device, $form
      (App\Support\DeviceSetup::formValues), $probes (DS18B20 probes the board
      reported, each ['rom' => ..., 't' => ...]), $types (sensor types) and
      $firmware (the board's firmware version, when known). --}}
@@ -51,7 +51,7 @@
                 <p class="hint">Nama yang tampil di seluruh website. Bebas dan bisa diubah kapan saja.</p>
                 <x-input-error :messages="$errors->get('name')" class="mt-1" />
                 {{-- The identifier is made by the server and is the device's MQTT login and topic name, so it never changes. --}}
-                <p class="mt-1 text-[0.6875rem] text-zinc-400">ID teknis: @if ($device->exists)<span class="font-mono">{{ $device->identifier }}</span> (login MQTT dan nama topik, tetap)@else dibuat otomatis saat adopsi @endif</p>
+                <p class="mt-1 text-[0.6875rem] text-zinc-400">ID teknis: @if ($device->exists)<span class="font-mono">{{ $device->identifier }}</span> (login MQTT dan nama topik, tetap)@else dibuat otomatis saat pendaftaran @endif</p>
             </div>
             <div class="sm:col-span-2">
                 <x-input-label for="location" value="Lokasi" />

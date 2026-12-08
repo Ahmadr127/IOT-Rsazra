@@ -149,7 +149,7 @@ class UsbAgentTest extends TestCase
         $this->assertTrue($agent->online);
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
             ->assertSee('COM7')->assertSee('Kosong / firmware lain')
-            ->assertSee('Menunggu adopsi')->assertSee('AB12')
+            ->assertSee('Menunggu pendaftaran')->assertSee('AB12')
             ->assertSee(route('devices.adopt.create', $pending));
     }
 

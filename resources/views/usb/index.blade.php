@@ -20,7 +20,7 @@
         <p class="text-sm text-zinc-600">
             Colok papan ESP32 ke PC yang menjalankan agent USB, di port mana saja. Papan muncul di bawah dalam beberapa detik.
             <b>Pasang</b> menulis firmware{{ $firmware ? ' '.$firmware['version'] : '' }} lalu mengirim Wi-Fi dan alamat server lewat kabel; setelah restart papan muncul di
-            <a href="{{ route('devices.index') }}#pending-devices" class="text-azra-500 hover:underline">Perangkat baru menunggu</a> untuk diadopsi.
+            <a href="{{ route('devices.index') }}#pending-devices" class="text-azra-500 hover:underline">Perangkat baru menunggu</a> untuk didaftarkan.
             Tidak ada yang dipasang sebelum tombol diklik.
         </p>
 

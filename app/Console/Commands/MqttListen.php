@@ -92,7 +92,7 @@ class MqttListen extends Command
         try {
             $pending = $adoption->recordHello($claim, $message);
             if ($pending && $pending->wasRecentlyCreated) {
-                $this->line(now()->inDisplayTz()->format('H:i:s')." Perangkat baru menunggu adopsi: {$pending->mac_address} (kode {$pending->code})");
+                $this->line(now()->inDisplayTz()->format('H:i:s')." Perangkat baru menunggu pendaftaran: {$pending->mac_address} (kode {$pending->code})");
             }
         } catch (Throwable $e) {
             Log::error('Lobby hello failed: '.$e->getMessage());
