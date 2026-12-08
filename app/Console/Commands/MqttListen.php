@@ -6,6 +6,7 @@ use App\Models\Device;
 use App\Services\DeviceAdoption;
 use App\Services\DeviceIngest;
 use App\Services\ReadingSummaries;
+use App\Services\Usb\UsbAgents;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use PhpMqtt\Client\ConnectionSettings;
@@ -21,10 +22,11 @@ class MqttListen extends Command
 
     private const SUMMARY_EVERY_SECONDS = 600;
 
-    public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries): int
+    public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries, UsbAgents $agents): int
     {
         $prefix = config('mqtt.topic_prefix');
         $lobby = config('mqtt.lobby_prefix');
+        $agentsPrefix = config('mqtt.agents_prefix');
 
         while (true) {
             try {
@@ -45,6 +47,9 @@ class MqttListen extends Command
                 $client->subscribe("{$prefix}/+/status", $handle, 1);
                 $client->subscribe("{$prefix}/+/info", $handle, 1);
                 $client->subscribe("{$lobby}/hello/+", fn ($topic, $message) => $this->handleHello($adoption, $topic, $message), 1);
+                // USB agents: the boards plugged into their PC ("Pasang via USB").
+                $client->subscribe("{$agentsPrefix}/+/ports", fn ($topic, $message) => $this->handleAgent($agents, $topic, $message), 1);
+                $client->subscribe("{$agentsPrefix}/+/status", fn ($topic, $message) => $this->handleAgent($agents, $topic, $message), 1);
 
                 // Hourly summaries and clean-up run inside this process, so no
                 // extra scheduler terminal is needed.
@@ -66,6 +71,18 @@ class MqttListen extends Command
                 $this->error('MQTT connection problem: '.$e->getMessage().' (retrying in 5 s)');
                 sleep(5);
             }
+        }
+    }
+
+    private function handleAgent(UsbAgents $agents, string $topic, string $message): void
+    {
+        $parts = explode('/', $topic);
+        $kind = array_pop($parts);
+        $identifier = array_pop($parts);
+        try {
+            $kind === 'ports' ? $agents->recordPorts($identifier, $message) : $agents->recordStatus($identifier, $message);
+        } catch (Throwable $e) {
+            Log::error("USB agent {$kind} from {$identifier} failed: ".$e->getMessage());
         }
     }
 

@@ -3,6 +3,7 @@
 namespace App\Services\Mqtt;
 
 use App\Models\Device;
+use App\Models\UsbAgent;
 use PhpMqtt\Client\ConnectionSettings;
 use PhpMqtt\Client\Exceptions\DataTransferException;
 use PhpMqtt\Client\MqttClient;
@@ -15,6 +16,9 @@ use RuntimeException;
 //   only publish <lobby>/hello/<client id> and read <lobby>/reply/<client id>.
 //   A board's client ID is a random claim ID, so one board cannot read the
 //   login that the website sends to another.
+// - Each USB agent may only publish its own <agents>/<id>/ports and /status
+//   and read its own /cmd (which carries the Wi-Fi and lobby passwords for a
+//   board it sets up).
 class BrokerAccounts
 {
     private const CONTROL_TOPIC = '$CONTROL/dynamic-security/v1';
@@ -33,6 +37,7 @@ class BrokerAccounts
     {
         $prefix = config('mqtt.topic_prefix');
         $lobby = config('mqtt.lobby_prefix');
+        $agents = config('mqtt.agents_prefix');
 
         $this->run([
             ['command' => 'deleteRole', 'rolename' => self::BACKEND_ROLE],
@@ -47,6 +52,12 @@ class BrokerAccounts
                 ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/info", 'allow' => true],
                 ['acltype' => 'subscribePattern', 'topic' => "{$lobby}/hello/+", 'allow' => true],
                 ['acltype' => 'publishClientSend', 'topic' => "{$lobby}/reply/+", 'allow' => true],
+                ['acltype' => 'subscribePattern', 'topic' => "{$agents}/+/ports", 'allow' => true],
+                ['acltype' => 'subscribePattern', 'topic' => "{$agents}/+/status", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$agents}/+/cmd", 'allow' => true],
+                // Only to clear a deleted agent's retained ports and status.
+                ['acltype' => 'publishClientSend', 'topic' => "{$agents}/+/ports", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$agents}/+/status", 'allow' => true],
             ]],
             ['command' => 'addClientRole', 'username' => config('mqtt.username'), 'rolename' => self::BACKEND_ROLE],
         ]);
@@ -119,6 +130,35 @@ class BrokerAccounts
         $this->run([
             ['command' => 'deleteClient', 'username' => $device->identifier],
             ['command' => 'deleteRole', 'rolename' => "device-{$device->identifier}"],
+        ], ignoreErrors: true);
+    }
+
+    // Creates or replaces a USB agent's account (password = its token).
+    public function syncAgent(UsbAgent $agent, string $token): void
+    {
+        $id = $agent->identifier;
+        $prefix = config('mqtt.agents_prefix');
+        $role = "agent-role-{$id}";
+
+        $this->run([
+            ['command' => 'deleteClient', 'username' => $id],
+            ['command' => 'deleteRole', 'rolename' => $role],
+        ], ignoreErrors: true);
+        $this->run([
+            ['command' => 'createRole', 'rolename' => $role, 'acls' => [
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/{$id}/ports", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/{$id}/status", 'allow' => true],
+                ['acltype' => 'subscribeLiteral', 'topic' => "{$prefix}/{$id}/cmd", 'allow' => true],
+            ]],
+            ['command' => 'createClient', 'username' => $id, 'password' => $token, 'roles' => [['rolename' => $role]]],
+        ]);
+    }
+
+    public function deleteAgent(UsbAgent $agent): void
+    {
+        $this->run([
+            ['command' => 'deleteClient', 'username' => $agent->identifier],
+            ['command' => 'deleteRole', 'rolename' => "agent-role-{$agent->identifier}"],
         ], ignoreErrors: true);
     }
 

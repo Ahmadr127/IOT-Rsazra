@@ -1,0 +1,276 @@
+<?php
+
+namespace App\Services\Usb;
+
+use App\Models\Device;
+use App\Models\PendingDevice;
+use App\Models\UsbAgent;
+use App\Services\Mqtt\BrokerAccounts;
+use App\Services\Settings;
+use Illuminate\Support\Facades\Validator;
+use RuntimeException;
+
+// "Pasang via USB": agents report the boards plugged into their PC, and an
+// admin's click sends the agent an install (flash + settings) or a settings-
+// only command.
+//
+//   agent ── <agents>/<id>/ports (retained snapshot) ──▶ usb_agents.ports
+//   admin clicks Pasang ──▶ <agents>/<id>/cmd {"cmd":"install",...}
+//   agent flashes, sends AZRA-SET over serial ──▶ board joins the lobby
+//   ──▶ "Perangkat baru menunggu" (matched by MAC on the USB page).
+class UsbAgents
+{
+    /** Port states an agent reports. */
+    public const STATES = ['probing', 'azra', 'unknown', 'busy', 'working'];
+
+    public function __construct(
+        private BrokerAccounts $broker,
+        private Settings $settings,
+        private FirmwareStore $firmware,
+    ) {}
+
+    /** @return array{0: UsbAgent, 1: string} the agent and its plain token (shown once) */
+    public function create(string $name): array
+    {
+        $token = UsbAgent::newToken();
+        $agent = UsbAgent::query()->create([
+            'identifier' => UsbAgent::newIdentifier(),
+            'name' => $name,
+            'token_hash' => hash('sha256', $token),
+        ]);
+        $this->broker->syncAgent($agent, $token);
+
+        return [$agent, $token];
+    }
+
+    public function regenerateToken(UsbAgent $agent): string
+    {
+        $token = UsbAgent::newToken();
+        $agent->update(['token_hash' => hash('sha256', $token)]);
+        $this->broker->syncAgent($agent, $token);
+
+        return $token;
+    }
+
+    public function delete(UsbAgent $agent): void
+    {
+        $this->broker->deleteAgent($agent);
+        $prefix = config('mqtt.agents_prefix');
+        $this->broker->publish("{$prefix}/{$agent->identifier}/ports", '', true);
+        $this->broker->publish("{$prefix}/{$agent->identifier}/status", '', true);
+        $agent->delete();
+    }
+
+    /** Content of agent.json for the agent program. @return array<string, mixed> */
+    public function configFile(UsbAgent $agent, string $token, string $websiteUrl): array
+    {
+        $host = (string) $this->settings->get('broker_host');
+
+        return [
+            'agent_id' => $agent->identifier,
+            'token' => $token,
+            // The agent usually runs on the same PC as the broker and website.
+            'broker_host' => in_array(config('mqtt.host'), ['127.0.0.1', 'localhost'], true) ? '127.0.0.1' : ($host ?: config('mqtt.host')),
+            'broker_port' => (int) config('mqtt.port'),
+            // The address the admin's browser used; the agent downloads the
+            // firmware from it.
+            'website_url' => rtrim($websiteUrl, '/'),
+            'esptool' => '',
+        ];
+    }
+
+    public function recordStatus(string $identifier, string $message): void
+    {
+        $agent = UsbAgent::query()->where('identifier', $identifier)->first();
+        if (! $agent) {
+            return;
+        }
+        $online = trim($message) === 'online';
+        $agent->online = $online;
+        if ($online) {
+            $agent->last_seen_at = now();
+        } else {
+            // Ports are unknown while the agent is away.
+            $agent->ports = [];
+        }
+        $agent->save();
+    }
+
+    public function recordPorts(string $identifier, string $message): void
+    {
+        $agent = UsbAgent::query()->where('identifier', $identifier)->first();
+        if (! $agent || $message === '') {
+            return;
+        }
+        $data = json_decode($message, true);
+        $validator = Validator::make(is_array($data) ? $data : [], [
+            'ports' => ['present', 'array', 'max:64'],
+            'ports.*.port' => ['required', 'string', 'max:32'],
+            'ports.*.chip' => ['nullable', 'string', 'max:20'],
+            'ports.*.vid' => ['nullable', 'string', 'max:4'],
+            'ports.*.pid' => ['nullable', 'string', 'max:4'],
+            'ports.*.description' => ['nullable', 'string', 'max:120'],
+            'ports.*.state' => ['required', 'in:'.implode(',', self::STATES)],
+            'ports.*.hello' => ['nullable', 'array'],
+            'ports.*.hello.mac' => ['nullable', 'string', 'regex:/\A[0-9A-F]{2}(:[0-9A-F]{2}){5}\z/i'],
+            'ports.*.hello.fw' => ['nullable', 'string', 'max:20'],
+            'ports.*.hello.adopted' => ['nullable', 'boolean'],
+            'ports.*.hello.configured' => ['nullable', 'boolean'],
+            'ports.*.hello.device_id' => ['nullable', 'string', 'max:40'],
+            'ports.*.hello.code' => ['nullable', 'string', 'max:4'],
+            'ports.*.hello.wifi_ssid' => ['nullable', 'string', 'max:32'],
+            'ports.*.job' => ['nullable', 'array'],
+            'ports.*.job.kind' => ['nullable', 'in:install,provision'],
+            'ports.*.job.step' => ['nullable', 'string', 'max:20'],
+            'ports.*.job.progress' => ['nullable', 'numeric', 'between:0,100'],
+            'ports.*.job.message' => ['nullable', 'string', 'max:300'],
+            'ports.*.job.ok' => ['nullable', 'boolean'],
+            'ports.*.job.at' => ['nullable', 'integer'],
+            'agent.version' => ['nullable', 'string', 'max:20'],
+            'agent.host' => ['nullable', 'string', 'max:80'],
+        ]);
+        if ($validator->fails()) {
+            return;
+        }
+        $data = $validator->validated();
+
+        $ports = collect($data['ports'])->map(function (array $p) {
+            $hello = $p['hello'] ?? null;
+            if ($hello) {
+                $hello = [
+                    'mac' => isset($hello['mac']) ? strtoupper($hello['mac']) : null,
+                    'fw' => $hello['fw'] ?? null,
+                    'adopted' => (bool) ($hello['adopted'] ?? false),
+                    'configured' => (bool) ($hello['configured'] ?? false),
+                    'device_id' => $hello['device_id'] ?? null,
+                    'code' => isset($hello['code']) ? strtoupper($hello['code']) : null,
+                    'wifi_ssid' => $hello['wifi_ssid'] ?? null,
+                ];
+            }
+
+            return [
+                'port' => $p['port'],
+                'chip' => $p['chip'] ?? null,
+                'description' => $p['description'] ?? null,
+                'state' => $p['state'],
+                'hello' => $hello,
+                'job' => $p['job'] ?? null,
+            ];
+        })->sortBy('port', SORT_NATURAL)->values()->all();
+
+        $agent->update([
+            'ports' => $ports,
+            'online' => true,
+            'last_seen_at' => now(),
+            'agent_version' => $data['agent']['version'] ?? $agent->agent_version,
+            'host' => $data['agent']['host'] ?? $agent->host,
+        ]);
+    }
+
+    /**
+     * What the USB page shows for a board: what it is, and what the admin can do.
+     *
+     * @param  array<string, mixed>  $port
+     * @return array{kind: string, device: ?Device, pending: ?PendingDevice, can_install: bool, needs_confirm: bool}
+     */
+    public function describe(array $port): array
+    {
+        $hello = $port['hello'] ?? null;
+        $device = null;
+        $pending = null;
+        $kind = $port['state'];
+        if ($hello) {
+            if ($hello['adopted'] ?? false) {
+                $kind = 'adopted';
+                $device = Device::query()->where('identifier', $hello['device_id'] ?? '')->first();
+            } elseif ($hello['configured'] ?? false) {
+                $kind = 'lobby';
+                $pending = PendingDevice::query()
+                    ->where('mac_address', $hello['mac'] ?? '')
+                    ->where('ignored', false)
+                    ->orderByDesc('last_seen_at')
+                    ->first();
+            } else {
+                $kind = 'unconfigured';
+            }
+        }
+        $working = $port['state'] === 'working';
+
+        return [
+            'kind' => $kind,
+            'device' => $device,
+            'pending' => $pending,
+            'can_install' => ! $working && in_array($port['state'], ['azra', 'unknown'], true),
+            'needs_confirm' => $kind === 'adopted',
+        ];
+    }
+
+    /** Settings a board needs, or an error message for the admin. @return array<string, mixed>|string */
+    public function boardSettings(): array|string
+    {
+        $ssid = (string) $this->settings->get('new_device_wifi_ssid');
+        $host = (string) $this->settings->get('broker_host');
+        $lobby = (string) config('mqtt.lobby_password');
+        if ($ssid === '') {
+            return 'Isi dulu Wi-Fi untuk perangkat baru di Pengaturan sistem.';
+        }
+        if ($host === '') {
+            return 'Isi dulu alamat server (broker MQTT) di Pengaturan sistem.';
+        }
+        if ($lobby === '') {
+            return 'MQTT_LOBBY_PASSWORD belum diisi di .env server.';
+        }
+
+        return [
+            'wifi_ssid' => $ssid,
+            'wifi_pass' => $this->settings->newDeviceWifiPassword(),
+            'mqtt_host' => $host,
+            'mqtt_port' => (int) $this->settings->get('broker_port'),
+            'lobby_pass' => $lobby,
+        ];
+    }
+
+    // Flash + settings (install) or settings only (provision). Never sent
+    // without an admin's click; the agent itself refuses to flash an adopted
+    // board unless $force.
+    public function send(UsbAgent $agent, string $port, string $kind, bool $erase = false, bool $force = false): void
+    {
+        if (! $agent->online) {
+            throw new RuntimeException('Agent sedang offline.');
+        }
+        $state = $agent->port($port);
+        if (! $state) {
+            throw new RuntimeException("Port {$port} tidak ada di agent ini.");
+        }
+        $settings = $this->boardSettings();
+        if (is_string($settings)) {
+            throw new RuntimeException($settings);
+        }
+        $command = ['cmd' => $kind, 'port' => $port, 'settings' => $settings];
+        if ($kind === 'install') {
+            $firmware = $this->firmware->current();
+            if (! $firmware) {
+                throw new RuntimeException('Belum ada firmware di server. Jalankan php artisan firmware:publish.');
+            }
+            $command += [
+                'erase' => $erase,
+                'force' => $force,
+                'firmware' => ['version' => $firmware['version'], 'sha256' => $firmware['sha256'], 'size' => $firmware['size']],
+            ];
+        }
+        $this->publishCommand($agent, $command);
+    }
+
+    public function probe(UsbAgent $agent, string $port): void
+    {
+        $this->publishCommand($agent, ['cmd' => 'probe', 'port' => $port]);
+    }
+
+    /** @param array<string, mixed> $command */
+    private function publishCommand(UsbAgent $agent, array $command): void
+    {
+        $prefix = config('mqtt.agents_prefix');
+        // Not retained: a command must not run again when the agent reconnects.
+        $this->broker->publish("{$prefix}/{$agent->identifier}/cmd", json_encode($command));
+    }
+}

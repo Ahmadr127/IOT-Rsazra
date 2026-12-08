@@ -2,10 +2,12 @@
 
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Admin\UserAccessController;
+use App\Http\Controllers\AgentFirmwareController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
 use App\Http\Controllers\SensorTypeController;
 use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\UsbController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -25,6 +27,16 @@ Route::middleware('auth')->group(function () {
     Route::patch('/devices/{device}/status', [DeviceController::class, 'updateStatus'])->middleware('permission:devices.manage')->name('devices.status.update');
     Route::post('/devices/{device}/release', [DeviceController::class, 'release'])->middleware('permission:devices.manage')->name('devices.release');
 
+    Route::middleware('permission:devices.manage')->prefix('usb')->name('usb.')->group(function () {
+        Route::get('/', [UsbController::class, 'index'])->name('index');
+        Route::post('/agents', [UsbController::class, 'store'])->name('agents.store');
+        Route::post('/agents/{agent}/token', [UsbController::class, 'regenerate'])->name('agents.token');
+        Route::delete('/agents/{agent}', [UsbController::class, 'destroy'])->name('agents.destroy');
+        Route::post('/agents/{agent}/install', [UsbController::class, 'install'])->name('install');
+        Route::post('/agents/{agent}/install-all', [UsbController::class, 'installAll'])->name('install-all');
+        Route::post('/agents/{agent}/probe', [UsbController::class, 'probe'])->name('probe');
+    });
+
     Route::resource('sensor-types', SensorTypeController::class)->except('show')->middleware('permission:devices.manage');
 
     Route::get('/settings',[SettingsController::class, 'edit'])->middleware('permission:devices.manage')->name('settings.edit');
@@ -40,5 +52,8 @@ Route::middleware(['auth', 'permission:users.manage'])->prefix('admin')->name('a
     Route::post('/users', [UserAccessController::class, 'store'])->name('users.store');
     Route::patch('/users/{user}/role', [UserAccessController::class, 'updateRole'])->name('users.role.update');
 });
+
+// USB agents download the firmware with their own token (no browser login).
+Route::get('/agent-api/firmware', AgentFirmwareController::class)->middleware('throttle:30,1')->name('agent-api.firmware');
 
 require __DIR__.'/auth.php';

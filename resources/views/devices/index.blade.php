@@ -27,7 +27,7 @@
                     <span class="text-xs text-zinc-500">Papan baru muncul di sini setelah tersambung ke Wi-Fi dan server.</span>
                 </div>
                 @if ($waiting->isEmpty())
-                    <p class="panel-body text-sm text-zinc-500">Tidak ada papan yang menunggu. Flash firmware ke papan baru dan nyalakan; bila belum ada Wi-Fi, papan membuka Wi-Fi <code class="font-mono">AZRA-SETUP</code> untuk mengisi Wi-Fi dan alamat server.</p>
+                    <p class="panel-body text-sm text-zinc-500">Tidak ada papan yang menunggu. Colok papan baru ke PC dengan agent USB lalu buka <a href="{{ route('usb.index') }}" class="text-azra-500 hover:underline">Pasang via USB</a>.</p>
                 @else
                     <div class="overflow-x-auto">
                         <table class="table-ops">

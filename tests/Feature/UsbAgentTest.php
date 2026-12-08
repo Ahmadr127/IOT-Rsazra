@@ -1,0 +1,285 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Device;
+use App\Models\PendingDevice;
+use App\Models\UsbAgent;
+use App\Models\User;
+use App\Services\Mqtt\BrokerAccounts;
+use App\Services\Settings;
+use App\Services\Usb\FirmwareStore;
+use App\Services\Usb\UsbAgents;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\File;
+use RuntimeException;
+use Tests\TestCase;
+
+// "Pasang via USB": agents, their port reports, and the install commands.
+// The broker is replaced by a recorder and storage by a temp folder: tests
+// never touch Mosquitto or the real firmware file.
+class UsbAgentTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const LOBBY = 'lobby-secret-123';
+
+    private const WIFI = 'wifi-secret-456';
+
+    private \ArrayObject $calls;
+
+    private string $storage;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->storage = sys_get_temp_dir().'/usb-agent-test-'.bin2hex(random_bytes(4));
+        File::makeDirectory($this->storage.'/app/private', 0755, true);
+        $this->app->useStoragePath($this->storage);
+        config(['mqtt.lobby_password' => self::LOBBY, 'mqtt.password' => 'admin-secret-789']);
+
+        $this->calls = new \ArrayObject;
+        $this->app->instance(BrokerAccounts::class, new class($this->calls) extends BrokerAccounts
+        {
+            public function __construct(private \ArrayObject $calls) {}
+
+            public function isConfigured(): bool
+            {
+                return true;
+            }
+
+            public function syncAgent(UsbAgent $agent, string $token): void
+            {
+                $this->calls[] = ['syncAgent', $agent->identifier, $token];
+            }
+
+            public function deleteAgent(UsbAgent $agent): void
+            {
+                $this->calls[] = ['deleteAgent', $agent->identifier];
+            }
+
+            public function publish(string $topic, string $payload, bool $retain = false): void
+            {
+                $this->calls[] = ['publish', $topic, $payload, $retain];
+            }
+        });
+    }
+
+    protected function tearDown(): void
+    {
+        File::deleteDirectory($this->storage);
+        parent::tearDown();
+    }
+
+    private function admin(): User
+    {
+        return User::factory()->create(['role' => User::ROLE_ADMIN]);
+    }
+
+    private function configureSettings(): void
+    {
+        app(Settings::class)->save([
+            'broker_host' => 'server-iot.local',
+            'broker_port' => 1883,
+            'new_device_wifi_ssid' => 'RS-AZRA',
+            'new_device_wifi_password' => Settings::encryptWifiPassword(self::WIFI),
+        ]);
+    }
+
+    private function fakeImage(string $extra = ''): string
+    {
+        $bytes = str_repeat("\xFF", 0x10000 + 4096);
+        $bytes[0x1000] = "\xE9";
+        $bytes[0x10000] = "\xE9";
+        $path = $this->storage.'/fw.bin';
+        file_put_contents($path, $bytes.$extra);
+
+        return $path;
+    }
+
+    private function agentWithPorts(array $ports): UsbAgent
+    {
+        $agent = UsbAgent::query()->create([
+            'identifier' => 'agent-test01', 'name' => 'PC server', 'token_hash' => hash('sha256', 'tok'),
+        ]);
+        app(UsbAgents::class)->recordPorts($agent->identifier, json_encode(['ports' => $ports, 'agent' => ['version' => '1.0.0', 'host' => 'LAPTOP']]));
+
+        return $agent->fresh();
+    }
+
+    /** @return list<array> commands sent to the agent */
+    private function commands(): array
+    {
+        return array_values(array_map(
+            fn ($c) => json_decode($c[2], true) + ['_retain' => $c[3]],
+            array_filter($this->calls->getArrayCopy(), fn ($c) => $c[0] === 'publish' && str_ends_with($c[1], '/cmd')),
+        ));
+    }
+
+    public function test_admin_creates_agent_and_gets_config_with_token_once(): void
+    {
+        $response = $this->actingAs($this->admin())->post(route('usb.agents.store'), ['name' => 'PC ruang server']);
+
+        $agent = UsbAgent::query()->sole();
+        [$method, $identifier, $token] = $this->calls[0];
+        $this->assertSame(['syncAgent', $agent->identifier], [$method, $identifier]);
+        $this->assertTrue($agent->tokenMatches($token));
+        $response->assertOk()->assertSee($token)->assertSee($agent->identifier);
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()->assertDontSee($token);
+    }
+
+    public function test_ports_report_is_shown_and_lobby_board_links_to_adoption(): void
+    {
+        $agent = $this->agentWithPorts([
+            ['port' => 'COM7', 'chip' => 'CP210x', 'state' => 'unknown', 'hello' => null, 'job' => null],
+            ['port' => 'COM9', 'chip' => 'CH340', 'state' => 'azra', 'job' => null,
+                'hello' => ['mac' => 'aa:bb:cc:dd:ee:01', 'fw' => '2.2.0', 'adopted' => false, 'configured' => true, 'device_id' => '', 'code' => 'ab12']],
+        ]);
+        $pending = PendingDevice::query()->create([
+            'claim' => str_repeat('a', 28).'ab12', 'mac_address' => 'AA:BB:CC:DD:EE:01', 'code' => 'AB12',
+            'hardware' => [], 'first_seen_at' => now(), 'last_seen_at' => now(),
+        ]);
+
+        $this->assertTrue($agent->online);
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('COM7')->assertSee('Kosong / firmware lain')
+            ->assertSee('Menunggu adopsi')->assertSee('AB12')
+            ->assertSee(route('devices.adopt.create', $pending));
+    }
+
+    public function test_install_sends_firmware_and_settings_to_the_agent_not_retained(): void
+    {
+        $this->configureSettings();
+        $meta = app(FirmwareStore::class)->publish($this->fakeImage(), '2.2.0');
+        $agent = $this->agentWithPorts([['port' => 'COM7', 'state' => 'unknown']]);
+
+        $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM7', 'kind' => 'install', 'erase' => '1'])
+            ->assertSessionHas('status');
+
+        [$command] = $this->commands();
+        $this->assertSame('install', $command['cmd']);
+        $this->assertSame('COM7', $command['port']);
+        $this->assertTrue($command['erase']);
+        $this->assertFalse($command['force']);
+        $this->assertFalse($command['_retain']);
+        $this->assertSame($meta['sha256'], $command['firmware']['sha256']);
+        $this->assertSame([
+            'wifi_ssid' => 'RS-AZRA', 'wifi_pass' => self::WIFI, 'mqtt_host' => 'server-iot.local', 'mqtt_port' => 1883, 'lobby_pass' => self::LOBBY,
+        ], $command['settings']);
+    }
+
+    public function test_install_refused_without_wifi_settings_or_when_agent_offline(): void
+    {
+        app(FirmwareStore::class)->publish($this->fakeImage(), '2.2.0');
+        $agent = $this->agentWithPorts([['port' => 'COM7', 'state' => 'unknown']]);
+        $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM7', 'kind' => 'install'])
+            ->assertSessionHas('error');
+
+        $this->configureSettings();
+        app(UsbAgents::class)->recordStatus($agent->identifier, 'offline');
+        $this->assertSame([], $agent->fresh()->portList());
+        $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM7', 'kind' => 'install'])
+            ->assertSessionHas('error');
+        $this->assertSame([], $this->commands());
+    }
+
+    public function test_install_all_only_touches_boards_without_azra_firmware(): void
+    {
+        $this->configureSettings();
+        app(FirmwareStore::class)->publish($this->fakeImage(), '2.2.0');
+        $agent = $this->agentWithPorts([
+            ['port' => 'COM3', 'state' => 'unknown'],
+            ['port' => 'COM4', 'state' => 'unknown'],
+            ['port' => 'COM5', 'state' => 'azra', 'hello' => ['mac' => 'AA:BB:CC:DD:EE:05', 'adopted' => true, 'configured' => true, 'device_id' => 'dev-1']],
+            ['port' => 'COM6', 'state' => 'busy'],
+        ]);
+
+        $this->actingAs($this->admin())->post(route('usb.install-all', $agent))->assertSessionHas('status');
+
+        $this->assertSame(['COM3', 'COM4'], array_column($this->commands(), 'port'));
+    }
+
+    public function test_adopted_board_page_asks_for_confirmation_and_sends_force(): void
+    {
+        $this->configureSettings();
+        app(FirmwareStore::class)->publish($this->fakeImage(), '2.2.0');
+        Device::query()->create(['identifier' => 'dev-1', 'name' => 'Pemantau Ruang Server', 'device_type' => 'x', 'is_enabled' => true]);
+        $agent = $this->agentWithPorts([
+            ['port' => 'COM5', 'state' => 'azra', 'hello' => ['mac' => 'AA:BB:CC:DD:EE:05', 'fw' => '2.2.0', 'adopted' => true, 'configured' => true, 'device_id' => 'dev-1', 'code' => 'cd34']],
+        ]);
+
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('Pemantau Ruang Server')->assertSee('MENGHAPUS ID');
+
+        $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM5', 'kind' => 'install', 'force' => '1']);
+        $this->assertTrue($this->commands()[0]['force']);
+    }
+
+    public function test_provision_sends_settings_without_firmware(): void
+    {
+        $this->configureSettings();
+        $agent = $this->agentWithPorts([['port' => 'COM5', 'state' => 'azra', 'hello' => ['mac' => 'AA:BB:CC:DD:EE:05', 'configured' => false]]]);
+
+        $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM5', 'kind' => 'provision']);
+
+        [$command] = $this->commands();
+        $this->assertSame('provision', $command['cmd']);
+        $this->assertArrayNotHasKey('firmware', $command);
+        $this->assertSame(self::WIFI, $command['settings']['wifi_pass']);
+    }
+
+    public function test_firmware_download_needs_the_agent_token(): void
+    {
+        $meta = app(FirmwareStore::class)->publish($this->fakeImage(), '2.2.0');
+        $agent = $this->agentWithPorts([]);
+
+        $this->get(route('agent-api.firmware'))->assertUnauthorized();
+        $this->get(route('agent-api.firmware'), ['X-Agent-Id' => $agent->identifier, 'Authorization' => 'Bearer wrong'])->assertUnauthorized();
+        $response = $this->get(route('agent-api.firmware'), ['X-Agent-Id' => $agent->identifier, 'Authorization' => 'Bearer tok']);
+        $response->assertOk()->assertHeader('X-Firmware-Sha256', $meta['sha256']);
+    }
+
+    public function test_firmware_with_a_secret_inside_is_refused(): void
+    {
+        $this->configureSettings();
+        $store = app(FirmwareStore::class);
+
+        foreach ([self::LOBBY, self::WIFI] as $secret) {
+            try {
+                $store->publish($this->fakeImage($secret), '2.2.0');
+                $this->fail('A firmware file with a password inside was accepted.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('Refused', $e->getMessage());
+            }
+        }
+        $this->assertNull($store->current());
+    }
+
+    public function test_bad_port_reports_are_ignored(): void
+    {
+        $agent = $this->agentWithPorts([['port' => 'COM7', 'state' => 'unknown']]);
+        app(UsbAgents::class)->recordPorts($agent->identifier, json_encode(['ports' => [['port' => 'COM8', 'state' => 'hacked']]]));
+        app(UsbAgents::class)->recordPorts('agent-unknown', json_encode(['ports' => []]));
+
+        $this->assertSame(['COM7'], array_column($agent->fresh()->portList(), 'port'));
+    }
+
+    public function test_wifi_password_is_stored_encrypted_and_blank_keeps_it(): void
+    {
+        $admin = $this->admin();
+        $this->actingAs($admin)->put(route('settings.update'), [
+            'broker_host' => 'server-iot.local', 'broker_port' => 1883,
+            'new_device_wifi_ssid' => 'RS-AZRA', 'new_device_wifi_password' => self::WIFI,
+        ])->assertSessionHas('status', 'settings-saved');
+
+        $settings = app(Settings::class);
+        $this->assertNotSame(self::WIFI, $settings->get('new_device_wifi_password'));
+        $this->assertSame(self::WIFI, $settings->newDeviceWifiPassword());
+
+        $this->actingAs($admin)->put(route('settings.update'), [
+            'broker_host' => 'server-iot.local', 'broker_port' => 1883, 'new_device_wifi_ssid' => 'RS-AZRA', 'new_device_wifi_password' => '',
+        ]);
+        $this->assertSame(self::WIFI, app(Settings::class)->newDeviceWifiPassword());
+        $this->actingAs($admin)->get(route('settings.edit'))->assertDontSee(self::WIFI);
+    }
+}

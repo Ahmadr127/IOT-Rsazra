@@ -33,6 +33,25 @@
             </div>
         </section>
 
+        <section class="panel">
+            <div class="panel-head"><h2 class="panel-title">Wi-Fi untuk perangkat baru</h2></div>
+            <div class="panel-body grid gap-4 sm:grid-cols-2">
+                <div>
+                    <label for="new_device_wifi_ssid" class="label">Nama Wi-Fi (SSID)</label>
+                    <input id="new_device_wifi_ssid" name="new_device_wifi_ssid" type="text" maxlength="32" value="{{ old('new_device_wifi_ssid', $values['new_device_wifi_ssid']) }}" class="field mt-1">
+                    @error('new_device_wifi_ssid')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                </div>
+                <div>
+                    <label for="new_device_wifi_password" class="label">Kata sandi Wi-Fi</label>
+                    <input id="new_device_wifi_password" name="new_device_wifi_password" type="password" maxlength="63" autocomplete="new-password" class="field mt-1"
+                           placeholder="{{ $values['new_device_wifi_password'] !== '' ? '•••••••• (tersimpan, kosongkan bila tidak diganti)' : '' }}">
+                    <label class="mt-1 flex items-center gap-2 text-xs text-zinc-600"><input type="checkbox" name="new_device_wifi_open" value="1" class="rounded border-zinc-300"> Wi-Fi tanpa kata sandi</label>
+                    @error('new_device_wifi_password')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                </div>
+                <p class="hint sm:col-span-2">Dikirim ke papan lewat kabel USB saat "Pasang via USB", bersama alamat server di atas. Kata sandi disimpan terenkripsi dan tidak pernah ditampilkan lagi.</p>
+            </div>
+        </section>
+
         <div class="flex justify-end">
             <button type="submit" class="btn-primary">Simpan pengaturan</button>
         </div>

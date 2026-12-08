@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Setting;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Facades\Crypt;
 use Throwable;
 
 // System-wide values people change on the Settings page instead of in code
@@ -19,6 +21,10 @@ class Settings
             // Address devices use to reach the MQTT broker (IP or hostname.local).
             'broker_host' => (string) config('mqtt.public_host', ''),
             'broker_port' => (int) config('mqtt.port', 1883),
+            // Wi-Fi that boards set up over USB ("Pasang via USB") join. The
+            // password is stored encrypted (see newDeviceWifiPassword()).
+            'new_device_wifi_ssid' => '',
+            'new_device_wifi_password' => '',
         ];
     }
 
@@ -48,6 +54,24 @@ class Settings
     public function get(string $key): mixed
     {
         return $this->all()[$key] ?? null;
+    }
+
+    public function newDeviceWifiPassword(): string
+    {
+        $stored = (string) $this->get('new_device_wifi_password');
+        if ($stored === '') {
+            return '';
+        }
+        try {
+            return Crypt::decryptString($stored);
+        } catch (DecryptException) {
+            return '';
+        }
+    }
+
+    public static function encryptWifiPassword(string $password): string
+    {
+        return $password === '' ? '' : Crypt::encryptString($password);
     }
 
     /** @param array<string, mixed> $values */

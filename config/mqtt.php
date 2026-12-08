@@ -35,6 +35,10 @@ return [
 
     'lobby_password' => env('MQTT_LOBBY_PASSWORD'),
 
+    // USB agents (PCs where new boards are plugged in) report their COM ports
+    // on <agents_prefix>/<agent id>/ports and take commands on /cmd.
+    'agents_prefix' => env('MQTT_AGENTS_PREFIX', 'rsazra/agents'),
+
     // Address devices use to reach the broker (IP or hostname.local). Only the
     // starting value: the Settings page can change it.
     'public_host' => env('MQTT_PUBLIC_HOST', ''),
