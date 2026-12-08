@@ -18,6 +18,17 @@
 // "reset" on /cmd (website: "Lepas perangkat") forgets the device login and
 // returns the board to the lobby. Holding BOOT for 10 s wipes everything,
 // Wi-Fi included.
+//
+// USB serial (115200 baud), one line per message, used by the USB agent:
+//   AZRA?                   -> AZRA:{"mac":..,"fw":..,"configured":..,"adopted":..,
+//                                    "device_id":..,"code":..,"wifi_ssid":..}
+//   AZRA-SET:{"wifi_ssid":..,"wifi_pass":..,"mqtt_host":..,"mqtt_port":..,
+//             "lobby_pass":..}
+//                           -> AZRA-OK:{same as AZRA?} and a restart, or
+//                              AZRA-ERR:<reason>
+// Both work at any time: in the setup portal, during the BOOT window and
+// while running. The generic build holds no Wi-Fi or lobby password; the
+// agent sends them with AZRA-SET after flashing.
 
 #include <OneWire.h>
 #include <DallasTemperature.h>
@@ -46,7 +57,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.1.0"
+#define FW_VERSION "2.2.0"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -81,6 +92,7 @@ struct NetConfig {
   char wifiPass[65];
   char mqttHost[64];
   uint16_t mqttPort;
+  char lobbyPass[65]; // shared lobby account password (from AZRA-SET or the build)
   char claim[33];     // random, hex; MQTT client ID (lobby and device)
   char deviceId[41];  // empty until adopted
   char token[65];
@@ -106,6 +118,7 @@ void loadNetConfig() {
   copyText(net.wifiPass, sizeof(net.wifiPass), prefs.getString("wifi_pass", IOT_WIFI_PASSWORD).c_str());
   copyText(net.mqttHost, sizeof(net.mqttHost), prefs.getString("mqtt_host", IOT_MQTT_HOST).c_str());
   net.mqttPort = prefs.getUShort("mqtt_port", IOT_MQTT_PORT);
+  copyText(net.lobbyPass, sizeof(net.lobbyPass), prefs.getString("lobby_pass", IOT_LOBBY_PASSWORD).c_str());
   copyText(net.claim, sizeof(net.claim), prefs.getString("claim", "").c_str());
   copyText(net.deviceId, sizeof(net.deviceId), prefs.getString("device_id", "").c_str());
   copyText(net.token, sizeof(net.token), prefs.getString("token", "").c_str());
@@ -125,6 +138,7 @@ void saveConnection() {
   prefs.putString("wifi_pass", net.wifiPass);
   prefs.putString("mqtt_host", net.mqttHost);
   prefs.putUShort("mqtt_port", net.mqttPort);
+  prefs.putString("lobby_pass", net.lobbyPass);
   prefs.end();
 }
 
@@ -159,6 +173,91 @@ bool hasConnection() { return net.wifiSsid[0] != '\0' && net.mqttHost[0] != '\0'
 // Last 4 characters of the claim, shown on the website next to the board.
 const char *claimCode() { return net.claim + 28; }
 
+// ================= USB SERIAL (agent) =================
+// Lines from the USB agent (see the header). A single 'f' typed in a serial
+// monitor still toggles the simulated sensor fault.
+bool simulateFault = false;
+char serialLine[512];
+size_t serialLen = 0;
+bool serialOverflow = false;
+
+String serialHello() {
+  JsonDocument doc;
+  doc["mac"] = macText;
+  doc["fw"] = FW_VERSION;
+  doc["configured"] = hasConnection();
+  doc["adopted"] = isAdopted();
+  doc["device_id"] = net.deviceId;
+  doc["code"] = claimCode();
+  doc["wifi_ssid"] = net.wifiSsid;
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+// Validates and stores Wi-Fi, server and lobby password. Empty error = saved.
+String applySerialSettings(const char *json) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json)) return "JSON tidak valid";
+  const char *ssid = doc["wifi_ssid"] | "";
+  const char *pass = doc["wifi_pass"] | "";
+  const char *host = doc["mqtt_host"] | "";
+  const char *lobby = doc["lobby_pass"] | "";
+  long port = doc["mqtt_port"] | 1883L;
+  if (ssid[0] == '\0' || strlen(ssid) >= sizeof(net.wifiSsid)) return "wifi_ssid kosong atau terlalu panjang";
+  if (strlen(pass) >= sizeof(net.wifiPass)) return "wifi_pass terlalu panjang";
+  if (host[0] == '\0' || strlen(host) >= sizeof(net.mqttHost)) return "mqtt_host kosong atau terlalu panjang";
+  if (port < 1 || port > 65535) return "mqtt_port tidak valid";
+  if (strlen(lobby) >= sizeof(net.lobbyPass)) return "lobby_pass terlalu panjang";
+  copyText(net.wifiSsid, sizeof(net.wifiSsid), ssid);
+  copyText(net.wifiPass, sizeof(net.wifiPass), pass);
+  copyText(net.mqttHost, sizeof(net.mqttHost), host);
+  net.mqttPort = (uint16_t)port;
+  // An empty lobby_pass keeps the stored one (adopted boards do not need it).
+  if (lobby[0] != '\0') copyText(net.lobbyPass, sizeof(net.lobbyPass), lobby);
+  saveConnection();
+  return "";
+}
+
+void handleSerialLine(const char *line) {
+  if (strcmp(line, "AZRA?") == 0) {
+    Serial.printf("\nAZRA:%s\n", serialHello().c_str());
+  } else if (strncmp(line, "AZRA-SET:", 9) == 0) {
+    String error = applySerialSettings(line + 9);
+    if (error.length() > 0) {
+      Serial.printf("\nAZRA-ERR:%s\n", error.c_str());
+      return;
+    }
+    Serial.printf("\nAZRA-OK:%s\n", serialHello().c_str());
+    Serial.printf("[USB] Pengaturan tersimpan: Wi-Fi '%s', server %s:%u. Restart...\n",
+                  net.wifiSsid, net.mqttHost, net.mqttPort);
+    Serial.flush();
+    delay(300);
+    ESP.restart();
+  }
+}
+
+void handleSerialInput() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      serialLine[serialLen] = '\0';
+      if (!serialOverflow && serialLen > 0) handleSerialLine(serialLine);
+      serialLen = 0;
+      serialOverflow = false;
+      continue;
+    }
+    if (serialLen == 0 && (c == 'f' || c == 'F')) {
+      simulateFault = !simulateFault;
+      Serial.printf("[SIM] Simulasi sensor fault (kanal pertama) %s\n", simulateFault ? "ON" : "OFF");
+      continue;
+    }
+    if (serialLen < sizeof(serialLine) - 1) serialLine[serialLen++] = c;
+    else serialOverflow = true;
+  }
+}
+
 bool setupButtonPressedAtBoot() {
   pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
   Serial.printf("[SETUP] Tekan tombol BOOT dalam %lu detik untuk masuk mode setup...\n",
@@ -166,6 +265,7 @@ bool setupButtonPressedAtBoot() {
   uint32_t start = millis();
   while (millis() - start < SETUP_BUTTON_WINDOW_MS) {
     if (digitalRead(SETUP_BUTTON_PIN) == LOW) return true;
+    handleSerialInput();
     delay(20);
   }
   return false;
@@ -192,7 +292,16 @@ void runSetupPortal() {
   wm.setSaveParamsCallback([&submitted]() { submitted = true; });
 
   Serial.printf("[SETUP] Mode setup: sambungkan HP ke Wi-Fi '%s', lalu buka http://192.168.4.1\n", SETUP_AP_NAME);
+  Serial.println("[SETUP] Atau pasang lewat website (Pasang perangkat baru via USB).");
+  // Non-blocking, so the USB agent's AZRA-SET is heard while the portal runs.
+  wm.setConfigPortalBlocking(false);
   wm.startConfigPortal(SETUP_AP_NAME);
+  while (wm.getConfigPortalActive() && !submitted) {
+    wm.process();
+    handleSerialInput();
+    delay(10);
+  }
+  if (wm.getConfigPortalActive()) wm.stopConfigPortal();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
 
@@ -323,9 +432,6 @@ bool parseConfig(const char *json, SensorConfig &out, String &error) {
 OneWire oneWire;
 DallasTemperature sensors(&oneWire);
 
-// Software-only fault test from the serial monitor: f = toggle (first channel).
-bool simulateFault = false;
-
 bool validTemp(float t) {
   return t != DEVICE_DISCONNECTED_C && t != 85.0f && t >= -20.0f && t <= 100.0f;
 }
@@ -450,16 +556,6 @@ String buildAnnouncement() {
   String out;
   serializeJson(doc, out);
   return out;
-}
-
-void handleSerialCommands() {
-  while (Serial.available()) {
-    char command = Serial.read();
-    if (command == 'f' || command == 'F') {
-      simulateFault = !simulateFault;
-      Serial.printf("[SIM] Simulasi sensor fault (kanal pertama) %s\n", simulateFault ? "ON" : "OFF");
-    }
-  }
 }
 
 // ================= HAND-OVER BETWEEN TASKS =================
@@ -587,7 +683,7 @@ bool ensureMqtt() {
   // device offline.
   bool ok = isAdopted()
       ? mqtt.connect(net.claim, net.deviceId, net.token)
-      : mqtt.connect(net.claim, LOBBY_USERNAME, IOT_LOBBY_PASSWORD);
+      : mqtt.connect(net.claim, LOBBY_USERNAME, net.lobbyPass);
   if (!ok) {
     Serial.printf("[MQTT] Gagal terhubung ke %s:%u: %s (error=%d, return code=%d)\n",
                   net.mqttHost, net.mqttPort, mqttFailureReason(),
@@ -734,11 +830,19 @@ String buildReading(const float *values) {
 }
 
 void setup() {
+  Serial.setRxBufferSize(1024);
   Serial.begin(115200);
   delay(500);
   Serial.printf("\n=== RS Azra IoT sensor node %s ===\n", FW_VERSION);
   Serial.println("Serial: f=simulasi sensor fault");
   slotLock = xSemaphoreCreateMutex();
+
+  // MAC from eFuse (works before Wi-Fi starts; WiFi.macAddress() would
+  // return zeros), needed early for the USB agent's AZRA? answer.
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  snprintf(macText, sizeof(macText), "%02X:%02X:%02X:%02X:%02X:%02X",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
   loadNetConfig();
   if (!hasConnection()) {
@@ -756,12 +860,6 @@ void setup() {
   pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
 
   WiFi.mode(WIFI_STA);
-  // WiFi.macAddress() returns 00:00:00:00:00:00 until the Wi-Fi driver has
-  // started, so read the station MAC straight from eFuse instead.
-  uint8_t mac[6];
-  esp_read_mac(mac, ESP_MAC_WIFI_STA);
-  snprintf(macText, sizeof(macText), "%02X:%02X:%02X:%02X:%02X:%02X",
-           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   buildTopics();
 
   if (isAdopted()) {
@@ -769,8 +867,8 @@ void setup() {
     Serial.printf("[INFO] Perangkat %s, MAC %s, server %s:%u (token disembunyikan)\n",
                   net.deviceId, macText, net.mqttHost, net.mqttPort);
   } else {
-    if (strlen(IOT_LOBBY_PASSWORD) == 0) {
-      Serial.println("[ADOPSI] lobby_password kosong di secrets.ini saat build; tidak bisa masuk lobby.");
+    if (net.lobbyPass[0] == '\0') {
+      Serial.println("[ADOPSI] Kata sandi lobby belum ada; pasang ulang lewat website (USB) agar bisa masuk lobby.");
     }
     Serial.printf("[ADOPSI] Belum diadopsi. MAC %s, kode adopsi %s. Buka website > Perangkat baru menunggu.\n",
                   macText, claimCode());
@@ -782,7 +880,7 @@ void setup() {
 }
 
 void loop() {
-  handleSerialCommands();
+  handleSerialInput();
   checkFactoryReset();
   handleIncomingConfig();
 

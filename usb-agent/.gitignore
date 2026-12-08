@@ -1,0 +1,7 @@
+.venv/
+build/
+dist/
+*.spec
+agent.json
+agent.log*
+__pycache__/
