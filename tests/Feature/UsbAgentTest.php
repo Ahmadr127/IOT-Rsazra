@@ -48,6 +48,11 @@ class UsbAgentTest extends TestCase
                 return true;
             }
 
+            public function ensureBackendRole(): void
+            {
+                $this->calls[] = ['ensureBackendRole'];
+            }
+
             public function syncAgent(UsbAgent $agent, string $token): void
             {
                 $this->calls[] = ['syncAgent', $agent->identifier, $token];
@@ -121,7 +126,8 @@ class UsbAgentTest extends TestCase
         $response = $this->actingAs($this->admin())->post(route('usb.agents.store'), ['name' => 'PC ruang server']);
 
         $agent = UsbAgent::query()->sole();
-        [$method, $identifier, $token] = $this->calls[0];
+        $this->assertSame(['ensureBackendRole'], $this->calls[0]);
+        [$method, $identifier, $token] = $this->calls[1];
         $this->assertSame(['syncAgent', $agent->identifier], [$method, $identifier]);
         $this->assertTrue($agent->tokenMatches($token));
         $response->assertOk()->assertSee($token)->assertSee($agent->identifier);

@@ -32,6 +32,9 @@ class UsbAgents
     /** @return array{0: UsbAgent, 1: string} the agent and its plain token (shown once) */
     public function create(string $name): array
     {
+        // The website account must be allowed to send agent commands; without
+        // it the broker drops them silently (needed once per broker).
+        $this->broker->ensureBackendRole();
         $token = UsbAgent::newToken();
         $agent = UsbAgent::query()->create([
             'identifier' => UsbAgent::newIdentifier(),
