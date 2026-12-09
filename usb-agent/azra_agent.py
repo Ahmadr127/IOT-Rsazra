@@ -21,6 +21,8 @@ MQTT topics, <base> = rsazra/agents/<agent id>:
                  {"cmd":"provision","port":"COM7","settings":{...}}
                  {"cmd":"probe","port":"COM7"}
 
+Install: double-click azra-usb-agent.exe once (see installer.py).
+
 Configuration: agent.json made on the website (page "Pasang via USB" >
 "Buat agent"). The agent picks the downloaded file up from the Downloads
 folder by itself and keeps it in %ProgramData%\AzraUsbAgent (see
@@ -50,9 +52,10 @@ import paho.mqtt.client as mqtt
 import serial
 from serial.tools import list_ports
 
+import installer
 from agent_config import ConfigStore, app_dir, read_config
 
-AGENT_VERSION = "1.1.0"
+AGENT_VERSION = "1.2.0"
 TOPIC_ROOT = "rsazra/agents"
 SCAN_SECONDS = 1.5
 REPROBE_AZRA_SECONDS = 30
@@ -488,12 +491,18 @@ def setup_logging() -> None:
 
 
 def main() -> None:
+    args = sys.argv[1:]
+    mode = installer.decide_mode(args, bool(getattr(sys, "frozen", False)), installer.is_system_account())
+    if mode == "install":
+        raise SystemExit(installer.install())
+    if mode == "uninstall":
+        raise SystemExit(installer.uninstall())
     setup_logging()
-    if len(sys.argv) > 1:
+    if mode == "config-file":
         # Explicit file (testing): used as is, no Downloads pickup.
-        config = read_config(Path(sys.argv[1]))
+        config = read_config(Path(args[0]))
         if not config:
-            log.error("%s tidak ada atau bukan agent.json yang valid", sys.argv[1])
+            log.error("%s tidak ada atau bukan agent.json yang valid", args[0])
             raise SystemExit(1)
         log.info("RS Azra USB agent %s mulai (%s)", AGENT_VERSION, config["agent_id"])
         Agent(config).run()

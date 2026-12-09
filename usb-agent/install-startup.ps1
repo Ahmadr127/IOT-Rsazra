@@ -1,3 +1,5 @@
+# Simpler: double-click azra-usb-agent.exe, it installs itself (installer.py).
+# This script is the manual way and keeps the exe where it is.
 # Starts azra-usb-agent.exe automatically when this PC boots (also before
 # anyone logs in) and restarts it if it stops. Run once as administrator,
 # from the folder with azra-usb-agent.exe and esptool.exe:
