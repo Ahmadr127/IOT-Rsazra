@@ -1,0 +1,982 @@
+#include <Arduino.h>
+
+// RS Azra IoT | ESP32 sensor node (generic firmware)
+// Board : ESP32 DevKit
+// Lib   : OneWire, DallasTemperature, MQTT (256dpi), WiFiManager, ArduinoJson
+//
+// One firmware for every board. A new board has no device ID or token:
+//   1. It joins Wi-Fi (secrets.ini default, or the AZRA-SETUP portal).
+//   2. It logs into the broker with the shared "lobby" account, using a
+//      random claim ID as its MQTT client ID, and announces itself on
+//      rsazra/lobby/hello/<claim> (MAC, firmware, DS18B20 probes on the bus).
+//   3. An admin adopts it on the website. The server answers on
+//      rsazra/lobby/reply/<claim> with the device ID and token; the board
+//      saves them and restarts as that device.
+//   4. As a device it receives its sensor setup on rsazra/devices/<id>/config
+//      and publishes raw readings on /reading. The website decides
+//      NORMAL / ALARM / SENSOR_FAULT.
+// "reset" on /cmd (website: "Lepas perangkat") forgets the device login and
+// returns the board to the lobby. Holding BOOT for 10 s wipes everything,
+// Wi-Fi included.
+//
+// USB serial (115200 baud), one line per message, used by the USB agent:
+//   AZRA?                   -> AZRA:{"mac":..,"fw":..,"configured":..,"adopted":..,
+//                                    "device_id":..,"code":..,"wifi_ssid":..}
+//   AZRA-SET:{"wifi_ssid":..,"wifi_pass":..,"mqtt_host":..,"mqtt_port":..,
+//             "lobby_pass":..}
+//                           -> AZRA-OK:{same as AZRA?} and a restart, or
+//                              AZRA-ERR:<reason>
+// Both work at any time: in the setup portal, during the BOOT window and
+// while running. The generic build holds no Wi-Fi or lobby password; the
+// agent sends them with AZRA-SET after flashing.
+
+#include <OneWire.h>
+#include <DallasTemperature.h>
+#include <WiFi.h>
+#include <ESPmDNS.h>
+#include <MQTT.h>
+#include <Preferences.h>
+#include <WiFiManager.h>
+#include <ArduinoJson.h>
+#include <atomic>
+#include <esp_mac.h>
+#include <esp_system.h>
+#include <esp_timer.h>
+
+#ifndef IOT_WIFI_SSID
+#define IOT_WIFI_SSID ""
+#endif
+#ifndef IOT_WIFI_PASSWORD
+#define IOT_WIFI_PASSWORD ""
+#endif
+#ifndef IOT_MQTT_HOST
+#define IOT_MQTT_HOST ""
+#endif
+#ifndef IOT_MQTT_PORT
+#define IOT_MQTT_PORT 1883
+#endif
+#ifndef IOT_LOBBY_PASSWORD
+#define IOT_LOBBY_PASSWORD ""
+#endif
+
+// ================= CONFIG =================
+#define FW_VERSION "2.3.2"
+
+#define DEVICE_TOPIC_PREFIX "rsazra/devices"
+#define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
+#define LOBBY_USERNAME      "lobby"
+
+#define DEFAULT_ONEWIRE_PIN 4
+#define DEFAULT_INTERVAL_MS 2000UL
+#define MAX_CHANNELS        8
+#define MAX_PROBES          10
+#define READ_ATTEMPTS       3      // DS18B20 request+read retries per interval
+#define ANALOG_SAMPLES      16
+#define ANNOUNCE_INTERVAL_MS 30000UL  // lobby hello / device info refresh
+
+#define MQTT_RECONNECT_MS 5000UL
+#define MQTT_TIMEOUT_MS   4000
+#define MQTT_BUFFER       1024
+
+#define SETUP_AP_NAME "AZRA-SETUP"
+#define SETUP_BUTTON_PIN 0             // BOOT button on the DevKit
+#define SETUP_BUTTON_WINDOW_MS 3000UL  // press BOOT within this time after power-on
+#define SETUP_PORTAL_TIMEOUT_S 300     // portal closes after 5 min without input
+#define FACTORY_RESET_HOLD_MS 10000UL  // hold BOOT this long while running
+
+#define NETWORK_TASK_STACK 8192
+#define NETWORK_TASK_PRIORITY 1
+
+// ================= STORED SETTINGS =================
+// NVS namespace "azra". Keys device_id / token are the same as in firmware
+// 1.x, so a board that was set up with the old firmware stays adopted.
+struct NetConfig {
+  char wifiSsid[33];
+  char wifiPass[65];
+  char mqttHost[64];
+  uint16_t mqttPort;
+  char lobbyPass[65]; // shared lobby account password (from AZRA-SET or the build)
+  char claim[33];     // random, hex; MQTT client ID (lobby and device)
+  char deviceId[41];  // empty until adopted
+  char token[65];
+};
+
+NetConfig net = {};
+Preferences prefs;
+char macText[18] = "";
+
+void copyText(char *dst, size_t size, const char *src) {
+  snprintf(dst, size, "%s", src ? src : "");
+}
+
+void makeClaim() {
+  uint8_t bytes[16];
+  esp_fill_random(bytes, sizeof(bytes));
+  for (size_t i = 0; i < sizeof(bytes); i++) snprintf(net.claim + i * 2, 3, "%02x", bytes[i]);
+}
+
+void loadNetConfig() {
+  prefs.begin("azra", true);
+  copyText(net.wifiSsid, sizeof(net.wifiSsid), prefs.getString("wifi_ssid", IOT_WIFI_SSID).c_str());
+  copyText(net.wifiPass, sizeof(net.wifiPass), prefs.getString("wifi_pass", IOT_WIFI_PASSWORD).c_str());
+  copyText(net.mqttHost, sizeof(net.mqttHost), prefs.getString("mqtt_host", IOT_MQTT_HOST).c_str());
+  net.mqttPort = prefs.getUShort("mqtt_port", IOT_MQTT_PORT);
+  copyText(net.lobbyPass, sizeof(net.lobbyPass), prefs.getString("lobby_pass", IOT_LOBBY_PASSWORD).c_str());
+  copyText(net.claim, sizeof(net.claim), prefs.getString("claim", "").c_str());
+  copyText(net.deviceId, sizeof(net.deviceId), prefs.getString("device_id", "").c_str());
+  copyText(net.token, sizeof(net.token), prefs.getString("token", "").c_str());
+  prefs.end();
+
+  if (strlen(net.claim) != 32) {
+    makeClaim();
+    prefs.begin("azra", false);
+    prefs.putString("claim", net.claim);
+    prefs.end();
+  }
+}
+
+void saveConnection() {
+  prefs.begin("azra", false);
+  prefs.putString("wifi_ssid", net.wifiSsid);
+  prefs.putString("wifi_pass", net.wifiPass);
+  prefs.putString("mqtt_host", net.mqttHost);
+  prefs.putUShort("mqtt_port", net.mqttPort);
+  prefs.putString("lobby_pass", net.lobbyPass);
+  prefs.end();
+}
+
+void saveAdoption(const char *deviceId, const char *token) {
+  prefs.begin("azra", false);
+  prefs.putString("device_id", deviceId);
+  prefs.putString("token", token);
+  prefs.remove("config");
+  prefs.end();
+}
+
+// Back to the lobby with a new claim ID (made on the next boot); Wi-Fi and
+// server stay.
+void forgetAdoption() {
+  prefs.begin("azra", false);
+  prefs.remove("device_id");
+  prefs.remove("token");
+  prefs.remove("config");
+  prefs.remove("claim");
+  prefs.end();
+}
+
+void factoryReset() {
+  prefs.begin("azra", false);
+  prefs.clear();
+  prefs.end();
+}
+
+bool isAdopted() { return net.deviceId[0] != '\0' && net.token[0] != '\0'; }
+bool hasConnection() { return net.wifiSsid[0] != '\0' && net.mqttHost[0] != '\0'; }
+
+// Last 4 characters of the claim, shown on the website next to the board.
+const char *claimCode() { return net.claim + 28; }
+
+// ================= USB SERIAL (agent) =================
+// Lines from the USB agent (see the header). A single 'f' typed in a serial
+// monitor still toggles the simulated sensor fault.
+bool simulateFault = false;
+char serialLine[512];
+size_t serialLen = 0;
+bool serialOverflow = false;
+
+String serialHello() {
+  JsonDocument doc;
+  doc["mac"] = macText;
+  doc["fw"] = FW_VERSION;
+  doc["configured"] = hasConnection();
+  doc["adopted"] = isAdopted();
+  doc["device_id"] = net.deviceId;
+  doc["code"] = claimCode();
+  doc["wifi_ssid"] = net.wifiSsid;
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+// Validates and stores Wi-Fi, server and lobby password. Empty error = saved.
+String applySerialSettings(const char *json) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json)) return "JSON tidak valid";
+  const char *ssid = doc["wifi_ssid"] | "";
+  const char *pass = doc["wifi_pass"] | "";
+  const char *host = doc["mqtt_host"] | "";
+  const char *lobby = doc["lobby_pass"] | "";
+  long port = doc["mqtt_port"] | 1883L;
+  if (ssid[0] == '\0' || strlen(ssid) >= sizeof(net.wifiSsid)) return "wifi_ssid kosong atau terlalu panjang";
+  if (strlen(pass) >= sizeof(net.wifiPass)) return "wifi_pass terlalu panjang";
+  if (host[0] == '\0' || strlen(host) >= sizeof(net.mqttHost)) return "mqtt_host kosong atau terlalu panjang";
+  if (port < 1 || port > 65535) return "mqtt_port tidak valid";
+  if (strlen(lobby) >= sizeof(net.lobbyPass)) return "lobby_pass terlalu panjang";
+  copyText(net.wifiSsid, sizeof(net.wifiSsid), ssid);
+  copyText(net.wifiPass, sizeof(net.wifiPass), pass);
+  copyText(net.mqttHost, sizeof(net.mqttHost), host);
+  net.mqttPort = (uint16_t)port;
+  // An empty lobby_pass keeps the stored one (adopted boards do not need it).
+  if (lobby[0] != '\0') copyText(net.lobbyPass, sizeof(net.lobbyPass), lobby);
+  saveConnection();
+  return "";
+}
+
+void handleSerialLine(const char *line) {
+  if (strcmp(line, "AZRA?") == 0) {
+    Serial.printf("\nAZRA:%s\n", serialHello().c_str());
+  } else if (strncmp(line, "AZRA-SET:", 9) == 0) {
+    String error = applySerialSettings(line + 9);
+    if (error.length() > 0) {
+      Serial.printf("\nAZRA-ERR:%s\n", error.c_str());
+      return;
+    }
+    Serial.printf("\nAZRA-OK:%s\n", serialHello().c_str());
+    Serial.printf("[USB] Pengaturan tersimpan: Wi-Fi '%s', server %s:%u. Restart...\n",
+                  net.wifiSsid, net.mqttHost, net.mqttPort);
+    Serial.flush();
+    delay(300);
+    ESP.restart();
+  }
+}
+
+void handleSerialInput() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      serialLine[serialLen] = '\0';
+      if (!serialOverflow && serialLen > 0) handleSerialLine(serialLine);
+      serialLen = 0;
+      serialOverflow = false;
+      continue;
+    }
+    if (serialLen == 0 && (c == 'f' || c == 'F')) {
+      simulateFault = !simulateFault;
+      Serial.printf("[SIM] Simulasi sensor fault (kanal pertama) %s\n", simulateFault ? "ON" : "OFF");
+      continue;
+    }
+    if (serialLen < sizeof(serialLine) - 1) serialLine[serialLen++] = c;
+    else serialOverflow = true;
+  }
+}
+
+bool setupButtonPressedAtBoot() {
+  pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
+  Serial.printf("[SETUP] Tekan tombol BOOT dalam %lu detik untuk masuk mode setup...\n",
+                (unsigned long)(SETUP_BUTTON_WINDOW_MS / 1000));
+  uint32_t start = millis();
+  while (millis() - start < SETUP_BUTTON_WINDOW_MS) {
+    if (digitalRead(SETUP_BUTTON_PIN) == LOW) return true;
+    handleSerialInput();
+    delay(20);
+  }
+  return false;
+}
+
+// "AZRA-SETUP" Wi-Fi with a form for Wi-Fi and server address only. Device
+// ID and token come from the website when the board is adopted.
+void runSetupPortal() {
+  bool submitted = false;
+  char portText[6];
+  snprintf(portText, sizeof(portText), "%u", net.mqttPort);
+  WiFiManager wm;
+  WiFiManagerParameter pHeader("<p><b>Server RS Azra IoT</b><br>Setelah tersambung, perangkat muncul di website "
+                               "pada \"Perangkat baru menunggu\" untuk diadopsi.</p>");
+  WiFiManagerParameter pHost("mqtt_host", "Alamat server", net.mqttHost, sizeof(net.mqttHost) - 1);
+  WiFiManagerParameter pPort("mqtt_port", "Port", portText, 5);
+  wm.addParameter(&pHeader);
+  wm.addParameter(&pHost);
+  wm.addParameter(&pPort);
+  wm.setTitle("RS Azra IoT");
+  wm.setConfigPortalTimeout(SETUP_PORTAL_TIMEOUT_S);
+  wm.setBreakAfterConfig(true);  // save our fields even if the Wi-Fi test fails
+  wm.setSaveConfigCallback([&submitted]() { submitted = true; });
+  wm.setSaveParamsCallback([&submitted]() { submitted = true; });
+
+  Serial.printf("[SETUP] Mode setup: sambungkan HP ke Wi-Fi '%s', lalu buka http://192.168.4.1\n", SETUP_AP_NAME);
+  Serial.println("[SETUP] Atau pasang lewat website (Pasang perangkat baru via USB).");
+  // Non-blocking, so the USB agent's AZRA-SET is heard while the portal runs.
+  wm.setConfigPortalBlocking(false);
+  wm.startConfigPortal(SETUP_AP_NAME);
+  while (wm.getConfigPortalActive() && !submitted) {
+    wm.process();
+    handleSerialInput();
+    delay(10);
+  }
+  if (wm.getConfigPortalActive()) wm.stopConfigPortal();
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+
+  if (!submitted) {
+    Serial.println("[SETUP] Waktu habis tanpa isian; pengaturan tidak diubah.");
+    return;
+  }
+
+  if (wm.getWiFiSSID().length() > 0) {
+    copyText(net.wifiSsid, sizeof(net.wifiSsid), wm.getWiFiSSID().c_str());
+    copyText(net.wifiPass, sizeof(net.wifiPass), wm.getWiFiPass().c_str());
+  }
+  if (strlen(pHost.getValue()) > 0) copyText(net.mqttHost, sizeof(net.mqttHost), pHost.getValue());
+  int port = atoi(pPort.getValue());
+  if (port > 0 && port <= 65535) net.mqttPort = port;
+  saveConnection();
+  Serial.printf("[SETUP] Tersimpan: Wi-Fi '%s', server %s:%u\n", net.wifiSsid, net.mqttHost, net.mqttPort);
+}
+
+// ================= SENSOR SETUP (from the website) =================
+// Sent retained on <prefix>/<id>/config, for example:
+// {"v":3,"interval_ms":2000,"onewire_pin":4,"channels":[
+//   {"key":"in","type":"ds18b20","rom":"28B641DC0000009C"},
+//   {"key":"p1","type":"analog","pin":34,"divider":1.5,"v_min":0.5,"v_max":4.5,"min":0,"max":10},
+//   {"key":"s3","type":"digital","pin":27,"pull":"up","active_low":false}]}
+// Readings only carry the channel key; the server knows type and unit.
+// A digital channel reads 1 when active, 0 when not.
+enum ChannelType : uint8_t { CH_DS18B20, CH_ANALOG, CH_DIGITAL };
+
+struct Channel {
+  char key[13];
+  ChannelType type;
+  DeviceAddress rom;  // CH_DS18B20
+  uint8_t pin;        // CH_ANALOG: GPIO32..39 (ADC1; ADC2 does not work with Wi-Fi); CH_DIGITAL: input pin
+  uint8_t pullMode;   // CH_DIGITAL: INPUT, INPUT_PULLUP or INPUT_PULLDOWN
+  bool activeLow;     // CH_DIGITAL: active when the pin reads LOW
+  float divider;      // sensor volts = pin volts * divider
+  float vMin, vMax;   // sensor output range in volts
+  float outMin, outMax;  // value at vMin / vMax
+};
+
+struct SensorConfig {
+  uint32_t version;
+  uint32_t intervalMs;
+  uint8_t oneWirePin;
+  uint8_t count;
+  Channel channels[MAX_CHANNELS];
+};
+
+SensorConfig cfg = {0, DEFAULT_INTERVAL_MS, DEFAULT_ONEWIRE_PIN, 0, {}};
+
+bool parseRom(const char *hex, DeviceAddress out) {
+  if (!hex || strlen(hex) != 16) return false;
+  for (int i = 0; i < 8; i++) {
+    char byteText[3] = {hex[i * 2], hex[i * 2 + 1], 0};
+    char *end = nullptr;
+    out[i] = (uint8_t)strtoul(byteText, &end, 16);
+    if (*end != '\0') return false;
+  }
+  return true;
+}
+
+void romText(const DeviceAddress rom, char *out) {
+  for (int i = 0; i < 8; i++) snprintf(out + i * 2, 3, "%02X", rom[i]);
+}
+
+bool validOneWirePin(int pin) {
+  static const uint8_t allowed[] = {4, 13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33};
+  for (uint8_t p : allowed) if (p == pin) return true;
+  return false;
+}
+
+// Parses a config message; leaves `out` untouched when it is not valid.
+bool parseConfig(const char *json, SensorConfig &out, String &error) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json)) { error = "JSON tidak valid"; return false; }
+
+  SensorConfig next = {};
+  next.version = doc["v"] | 0;
+  next.intervalMs = constrain((uint32_t)(doc["interval_ms"] | DEFAULT_INTERVAL_MS), 1000UL, 60000UL);
+  next.oneWirePin = doc["onewire_pin"] | DEFAULT_ONEWIRE_PIN;
+  if (!validOneWirePin(next.oneWirePin)) { error = "pin OneWire tidak didukung"; return false; }
+
+  for (JsonObjectConst c : doc["channels"].as<JsonArrayConst>()) {
+    if (next.count >= MAX_CHANNELS) { error = "terlalu banyak kanal"; return false; }
+    Channel &ch = next.channels[next.count];
+    const char *key = c["key"] | "";
+    const char *type = c["type"] | "";
+    if (key[0] == '\0' || strlen(key) >= sizeof(ch.key)) { error = "kunci kanal tidak valid"; return false; }
+    copyText(ch.key, sizeof(ch.key), key);
+
+    if (strcmp(type, "ds18b20") == 0) {
+      ch.type = CH_DS18B20;
+      if (!parseRom(c["rom"] | "", ch.rom)) { error = String("ROM tidak valid pada ") + key; return false; }
+    } else if (strcmp(type, "analog") == 0) {
+      ch.type = CH_ANALOG;
+      ch.pin = c["pin"] | 0;
+      ch.divider = c["divider"] | 1.0f;
+      ch.vMin = c["v_min"] | 0.5f;
+      ch.vMax = c["v_max"] | 4.5f;
+      ch.outMin = c["min"] | 0.0f;
+      ch.outMax = c["max"] | 10.0f;
+      if (ch.pin < 32 || ch.pin > 39) { error = String("pin analog harus GPIO32-39 pada ") + key; return false; }
+      if (ch.divider <= 0 || ch.vMax <= ch.vMin || ch.outMax == ch.outMin) { error = String("rentang tidak valid pada ") + key; return false; }
+    } else if (strcmp(type, "digital") == 0) {
+      ch.type = CH_DIGITAL;
+      ch.pin = c["pin"] | 0;
+      const char *pull = c["pull"] | "none";
+      ch.pullMode = strcmp(pull, "up") == 0 ? INPUT_PULLUP : (strcmp(pull, "down") == 0 ? INPUT_PULLDOWN : INPUT);
+      ch.activeLow = c["active_low"] | false;
+      bool inputOnly = ch.pin >= 34 && ch.pin <= 39;
+      if (!validOneWirePin(ch.pin) && !(inputOnly && ch.pin != 37 && ch.pin != 38)) { error = String("pin digital tidak didukung pada ") + key; return false; }
+      if (inputOnly && ch.pullMode != INPUT) { error = String("GPIO34-39 tidak punya pull internal pada ") + key; return false; }
+      // The OneWire pin is always driven (probe scan for the website), so it cannot be an input.
+      if (ch.pin == next.oneWirePin) { error = String("pin digital sama dengan pin OneWire pada ") + key; return false; }
+    } else {
+      error = String("jenis sensor tidak dikenal: ") + type;
+      return false;
+    }
+    next.count++;
+  }
+
+  out = next;
+  return true;
+}
+
+// ================= SENSORS =================
+OneWire oneWire;
+DallasTemperature sensors(&oneWire);
+
+bool validTemp(float t) {
+  return t != DEVICE_DISCONNECTED_C && t != 85.0f && t >= -20.0f && t <= 100.0f;
+}
+
+void applyConfig() {
+  oneWire.begin(cfg.oneWirePin);
+  sensors.begin();
+  for (uint8_t i = 0; i < cfg.count; i++) {
+    const Channel &ch = cfg.channels[i];
+    char rom[17];
+    if (ch.type == CH_DS18B20) {
+      sensors.setResolution(ch.rom, 12);
+      romText(ch.rom, rom);
+      Serial.printf("[SENSOR] %s: DS18B20 %s %s\n", ch.key, rom, sensors.isConnected(ch.rom) ? "terhubung" : "TIDAK TERHUBUNG");
+    } else if (ch.type == CH_DIGITAL) {
+      pinMode(ch.pin, ch.pullMode);
+      Serial.printf("[SENSOR] %s: digital GPIO%u, aktif %s\n", ch.key, ch.pin, ch.activeLow ? "LOW" : "HIGH");
+    } else {
+      analogSetPinAttenuation(ch.pin, ADC_11db);
+      Serial.printf("[SENSOR] %s: analog GPIO%u, %.2f-%.2f V -> %.2f-%.2f\n",
+                    ch.key, ch.pin, ch.vMin, ch.vMax, ch.outMin, ch.outMax);
+    }
+  }
+  if (cfg.count == 0) Serial.println("[SENSOR] Belum ada sensor yang diatur dari website.");
+}
+
+void loadStoredConfig() {
+  prefs.begin("azra", true);
+  String json = prefs.getString("config", "");
+  prefs.end();
+  String error;
+  if (json.length() > 0 && !parseConfig(json.c_str(), cfg, error)) {
+    Serial.printf("[SENSOR] Pengaturan tersimpan tidak valid (%s); diabaikan.\n", error.c_str());
+  }
+}
+
+float readAnalog(const Channel &ch) {
+  uint32_t total = 0;
+  for (int i = 0; i < ANALOG_SAMPLES; i++) total += analogReadMilliVolts(ch.pin);
+  float volts = (total / (float)ANALOG_SAMPLES) / 1000.0f * ch.divider;
+  // A transducer never outputs much below v_min: ~0 V means a broken wire.
+  const float margin = 0.25f;
+  if (volts < ch.vMin - margin || volts > ch.vMax + margin) return NAN;
+  float value = ch.outMin + (volts - ch.vMin) * (ch.outMax - ch.outMin) / (ch.vMax - ch.vMin);
+  float lo = min(ch.outMin, ch.outMax), hi = max(ch.outMin, ch.outMax);
+  return constrain(value, lo, hi);
+}
+
+// 1 = active, 0 = not. Majority of 5 reads, so contact bounce is ignored.
+float readDigital(const Channel &ch) {
+  uint8_t high = 0;
+  for (int i = 0; i < 5; i++) {
+    if (digitalRead(ch.pin) == HIGH) high++;
+    delay(2);
+  }
+  bool isHigh = high >= 3;
+  return (isHigh != ch.activeLow) ? 1.0f : 0.0f;
+}
+
+// One value per channel; NAN = could not be read.
+void readChannels(float *values) {
+  bool anyTemp = false;
+  for (uint8_t i = 0; i < cfg.count; i++) {
+    values[i] = NAN;
+    if (cfg.channels[i].type == CH_DS18B20) anyTemp = true;
+  }
+
+  // Retry the full request+read, not just the scratchpad.
+  for (uint8_t attempt = 0; anyTemp && attempt < READ_ATTEMPTS; attempt++) {
+    sensors.requestTemperatures();
+    bool missing = false;
+    for (uint8_t i = 0; i < cfg.count; i++) {
+      const Channel &ch = cfg.channels[i];
+      if (ch.type != CH_DS18B20 || !isnan(values[i])) continue;
+      float t = sensors.getTempC(ch.rom);
+      if (validTemp(t)) values[i] = t;
+      else missing = true;
+    }
+    if (!missing) break;
+    delay(100);
+  }
+
+  for (uint8_t i = 0; i < cfg.count; i++) {
+    if (cfg.channels[i].type == CH_ANALOG) values[i] = readAnalog(cfg.channels[i]);
+    else if (cfg.channels[i].type == CH_DIGITAL) values[i] = readDigital(cfg.channels[i]);
+  }
+  if (simulateFault && cfg.count > 0) values[0] = NAN;
+}
+
+// Why this boot happened, for the website's "why was it offline" (2.3.0):
+// a board that restarted after an outage lost power (or crashed); one that
+// kept running only lost its connection.
+const char* bootReasonText() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "power_on";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_PANIC:    return "panic";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:      return "watchdog";
+    case ESP_RST_SW:       return "software";
+    case ESP_RST_EXT:      return "external";
+    default:               return "other";
+  }
+}
+
+// {"mac":..,"fw":..,"code":..,"cfg":v,"onewire_pin":4,"probes":[{"rom":..,"t":..}],
+//  "boot":"power_on","uptime":s,"rssi":dBm,"ssid":..}
+// Sent as the lobby hello and as the device /info (on every connect and every
+// 30 s), so the website can show which DS18B20 probes are on the bus (with
+// live temperature) for assignment, and why the board was last offline.
+String buildAnnouncement() {
+  JsonDocument doc;
+  doc["mac"] = macText;
+  doc["fw"] = FW_VERSION;
+  doc["code"] = claimCode();
+  doc["cfg"] = cfg.version;
+  doc["onewire_pin"] = cfg.oneWirePin;
+  doc["boot"] = bootReasonText();
+  doc["uptime"] = (uint32_t)(esp_timer_get_time() / 1000000ULL);  // no 49-day millis() wrap
+  if (WiFi.status() == WL_CONNECTED) {
+    doc["rssi"] = WiFi.RSSI();
+    doc["ssid"] = WiFi.SSID();
+  }
+  JsonArray probes = doc["probes"].to<JsonArray>();
+
+  oneWire.reset_search();
+  sensors.begin();  // re-scan the bus: probes may have been plugged in since boot
+  uint8_t found = min<uint8_t>(sensors.getDeviceCount(), MAX_PROBES);
+  if (found > 0) sensors.requestTemperatures();
+  for (uint8_t i = 0; i < found; i++) {
+    DeviceAddress rom;
+    if (!sensors.getAddress(rom, i)) continue;
+    char hex[17];
+    romText(rom, hex);
+    JsonObject p = probes.add<JsonObject>();
+    p["rom"] = hex;
+    float t = sensors.getTempC(rom);
+    if (validTemp(t)) p["t"] = serialized(String(t, 2));
+    else p["t"] = nullptr;
+  }
+  // sensors.begin() above resets resolutions; restore them.
+  for (uint8_t i = 0; i < cfg.count; i++) {
+    if (cfg.channels[i].type == CH_DS18B20) sensors.setResolution(cfg.channels[i].rom, 12);
+  }
+
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+// ================= HAND-OVER BETWEEN TASKS =================
+// The loop task reads sensors; the network task owns Wi-Fi and MQTT. Each
+// outgoing message is a single slot that the newest one overwrites.
+SemaphoreHandle_t slotLock;
+String outReading, outAnnouncement, inConfig;
+bool hasOutReading = false, hasOutAnnouncement = false, hasInConfig = false;
+
+void putSlot(String &slot, bool &flag, const String &value) {
+  xSemaphoreTake(slotLock, portMAX_DELAY);
+  slot = value;
+  flag = true;
+  xSemaphoreGive(slotLock);
+}
+
+bool takeSlot(String &slot, bool &flag, String &value) {
+  xSemaphoreTake(slotLock, portMAX_DELAY);
+  bool had = flag;
+  if (had) {
+    value = slot;
+    slot = String();
+    flag = false;
+  }
+  xSemaphoreGive(slotLock);
+  return had;
+}
+
+// ================= MQTT =================
+WiFiClient mqttNet;
+MQTTClient mqtt(MQTT_BUFFER);
+std::atomic<bool> mqttUp(false);
+std::atomic<bool> restartRequested(false);
+
+char topicReading[96], topicStatus[96], topicCmd[96], topicConfig[96], topicInfo[96];
+char topicHello[96], topicReply[96];
+
+void buildTopics() {
+  snprintf(topicReading, sizeof(topicReading), "%s/%s/reading", DEVICE_TOPIC_PREFIX, net.deviceId);
+  snprintf(topicStatus, sizeof(topicStatus), "%s/%s/status", DEVICE_TOPIC_PREFIX, net.deviceId);
+  snprintf(topicCmd, sizeof(topicCmd), "%s/%s/cmd", DEVICE_TOPIC_PREFIX, net.deviceId);
+  snprintf(topicConfig, sizeof(topicConfig), "%s/%s/config", DEVICE_TOPIC_PREFIX, net.deviceId);
+  snprintf(topicInfo, sizeof(topicInfo), "%s/%s/info", DEVICE_TOPIC_PREFIX, net.deviceId);
+  snprintf(topicHello, sizeof(topicHello), "%s/hello/%s", LOBBY_TOPIC_PREFIX, net.claim);
+  snprintf(topicReply, sizeof(topicReply), "%s/reply/%s", LOBBY_TOPIC_PREFIX, net.claim);
+}
+
+// Runs inside mqtt.loop(): it must not publish, so it only records what to do.
+void onMqttMessage(String &topic, String &payload) {
+  if (payload.length() == 0) return;  // a cleared retained message
+
+  if (topic == topicReply) {
+    JsonDocument doc;
+    const char *id = nullptr, *token = nullptr;
+    if (!deserializeJson(doc, payload)) {
+      id = doc["id"] | "";
+      token = doc["token"] | "";
+    }
+    if (!id || !token || id[0] == '\0' || token[0] == '\0' || strlen(id) >= sizeof(net.deviceId) || strlen(token) >= sizeof(net.token)) {
+      Serial.println("[ADOPSI] Balasan server tidak valid; diabaikan.");
+      return;
+    }
+    saveAdoption(id, token);
+    Serial.printf("[ADOPSI] Diadopsi sebagai %s. Restart...\n", id);
+    restartRequested = true;
+  } else if (topic == topicConfig) {
+    putSlot(inConfig, hasInConfig, payload);
+  } else if (topic == topicCmd) {
+    JsonDocument doc;
+    if (deserializeJson(doc, payload)) return;
+    const char *cmd = doc["cmd"] | "";
+    if (strcmp(cmd, "reset") == 0) {
+      Serial.println("[CMD] Perangkat dilepas dari website: login dihapus, kembali ke mode adopsi.");
+      forgetAdoption();
+      restartRequested = true;
+    } else if (strcmp(cmd, "reboot") == 0) {
+      Serial.println("[CMD] Restart diminta dari website.");
+      restartRequested = true;
+    }
+  }
+}
+
+// Plain-language reason for the last failed connect (lwmqtt error/return codes).
+const char* mqttFailureReason() {
+  switch (mqtt.returnCode()) {
+    case LWMQTT_BAD_USERNAME_OR_PASSWORD: return isAdopted() ? "token ditolak (perangkat dilepas di website?)" : "kata sandi lobby salah";
+    case LWMQTT_NOT_AUTHORIZED:           return "tidak diizinkan (perangkat dinonaktifkan di website?)";
+    case LWMQTT_IDENTIFIER_REJECTED:      return "ID ditolak";
+    case LWMQTT_SERVER_UNAVAILABLE:       return "server tidak tersedia";
+    default: break;
+  }
+  switch (mqtt.lastError()) {
+    case LWMQTT_NETWORK_FAILED_CONNECT:   return "server tidak terjangkau (alamat salah, server mati, firewall, atau jaringan memblokir antar-perangkat)";
+    case LWMQTT_NETWORK_TIMEOUT:
+    case LWMQTT_MISSING_OR_WRONG_PACKET:  return "tidak ada jawaban MQTT dari alamat itu";
+    case LWMQTT_NETWORK_FAILED_READ:
+    case LWMQTT_NETWORK_FAILED_WRITE:     return "koneksi terputus";
+    default:                              return "tidak diketahui";
+  }
+}
+
+// A "name.local" server address (e.g. the laptop's own name) is resolved with
+// ESPmDNS. The network stack's built-in .local lookup is not enough: it asks
+// from a random port and only takes a unicast answer, but Windows answers by
+// multicast to port 5353 only, so the board never learned the laptop's IP and
+// could not reach the broker. The address is looked up again after a failed
+// connect, because the laptop's IP changes with the network.
+IPAddress mqttLocalIp;  // INADDR_NONE until a .local server was found
+
+bool mqttHostIsLocal() {
+  size_t len = strlen(net.mqttHost);
+  return len > 6 && strcasecmp(net.mqttHost + len - 6, ".local") == 0;
+}
+
+void resolveLocalMqttHost() {
+  static bool mdnsStarted = false;
+  if (!mdnsStarted) {
+    char name[16];
+    snprintf(name, sizeof(name), "azra-%s", claimCode());
+    mdnsStarted = MDNS.begin(name);
+    if (!mdnsStarted) Serial.println("[MQTT] mDNS tidak bisa dimulai");
+  }
+  char host[sizeof(net.mqttHost)];
+  strlcpy(host, net.mqttHost, sizeof(host));
+  host[strlen(host) - 6] = '\0';  // queryHost wants the name without ".local"
+  IPAddress ip = mdnsStarted ? MDNS.queryHost(host, 2000) : INADDR_NONE;
+  if (ip == INADDR_NONE) {
+    // Fall back to the network stack's own lookup (works on some networks).
+    Serial.printf("[MQTT] %s tidak ditemukan lewat mDNS (server mati atau beda jaringan?)\n", net.mqttHost);
+    mqtt.setHost(net.mqttHost, net.mqttPort);
+    return;
+  }
+  Serial.printf("[MQTT] %s = %s\n", net.mqttHost, ip.toString().c_str());
+  mqttLocalIp = ip;
+  // As text: MQTTClient::setHost(IPAddress) keeps the old host name, and
+  // connect() prefers the name, so the IP would never be used.
+  mqtt.setHost(ip.toString().c_str(), net.mqttPort);
+}
+
+// Connects (or reconnects) as the device, or as a lobby guest before adoption.
+bool ensureMqtt() {
+  static bool started = false;
+  static uint32_t lastAttempt = 0;
+  if (mqtt.connected()) return true;
+  if (started && millis() - lastAttempt < MQTT_RECONNECT_MS) return false;
+  lastAttempt = millis();
+
+  if (!started) {
+    mqtt.begin(net.mqttHost, net.mqttPort, mqttNet);
+    mqtt.setKeepAlive(15);
+    mqtt.setTimeout(MQTT_TIMEOUT_MS);
+    if (isAdopted()) mqtt.setWill(topicStatus, "offline", true, 1);
+    mqtt.onMessage(onMqttMessage);
+    started = true;
+  }
+  if (mqttHostIsLocal() && mqttLocalIp == INADDR_NONE) resolveLocalMqttHost();
+
+  // The MQTT client ID is always the secret claim ID, never the device ID:
+  // the broker drops a connection when another one uses the same client ID,
+  // so a guessable ID would let anyone with the lobby password knock a
+  // device offline.
+  bool ok = isAdopted()
+      ? mqtt.connect(net.claim, net.deviceId, net.token)
+      : mqtt.connect(net.claim, LOBBY_USERNAME, net.lobbyPass);
+  if (!ok) {
+    Serial.printf("[MQTT] Gagal terhubung ke %s:%u: %s (error=%d, return code=%d)\n",
+                  net.mqttHost, net.mqttPort, mqttFailureReason(),
+                  (int)mqtt.lastError(), (int)mqtt.returnCode());
+    if (mqtt.lastError() == LWMQTT_NETWORK_FAILED_CONNECT) mqttLocalIp = INADDR_NONE;  // look it up again
+    return false;
+  }
+
+  if (isAdopted()) {
+    mqtt.publish(topicStatus, "online", true, 1);
+    mqtt.subscribe(topicCmd, 1);
+    mqtt.subscribe(topicConfig, 1);
+    Serial.printf("[MQTT] Terhubung ke %s:%u sebagai %s\n", net.mqttHost, net.mqttPort, net.deviceId);
+  } else {
+    mqtt.subscribe(topicReply, 1);
+    Serial.printf("[MQTT] Terhubung ke lobby %s:%u. Menunggu adopsi di website (kode %s, MAC %s)\n",
+                  net.mqttHost, net.mqttPort, claimCode(), macText);
+  }
+  return true;
+}
+
+const char* wifiStatusName(wl_status_t status) {
+  switch (status) {
+    case WL_IDLE_STATUS:     return "IDLE";
+    case WL_NO_SSID_AVAIL:   return "NO_SSID_AVAILABLE";
+    case WL_CONNECT_FAILED:  return "CONNECT_FAILED";
+    case WL_CONNECTION_LOST: return "CONNECTION_LOST";
+    case WL_DISCONNECTED:    return "DISCONNECTED";
+    case WL_CONNECTED:       return "CONNECTED";
+    default:                 return "UNKNOWN";
+  }
+}
+
+// Owns Wi-Fi and MQTT so sensor reading never waits on the network.
+void networkWorker(void *parameter) {
+  (void)parameter;
+  bool wifiBeginRequested = false;
+  bool wifiWasConnected = false;
+  uint32_t lastWifiAttempt = 0;
+
+  for (;;) {
+    uint32_t now = millis();
+    wl_status_t wifiStatus = WiFi.status();
+    bool wifiConnected = wifiStatus == WL_CONNECTED;
+    if (wifiConnected && !wifiWasConnected) {
+      Serial.printf("[WiFi] Terhubung. IP=%s RSSI=%d dBm\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    } else if (!wifiConnected && wifiWasConnected) {
+      Serial.printf("[WiFi] Koneksi putus (%s)\n", wifiStatusName(wifiStatus));
+    }
+    wifiWasConnected = wifiConnected;
+
+    if (!wifiConnected && (!wifiBeginRequested || now - lastWifiAttempt >= 10000UL)) {
+      if (!wifiBeginRequested) {
+        Serial.printf("[WiFi] Menghubungkan ke '%s' (kata sandi disembunyikan)\n", net.wifiSsid);
+        WiFi.begin(net.wifiSsid, net.wifiPass);
+      } else {
+        Serial.printf("[WiFi] Belum terhubung (%s); mencoba lagi\n", wifiStatusName(wifiStatus));
+        WiFi.reconnect();
+      }
+      wifiBeginRequested = true;
+      lastWifiAttempt = now;
+    }
+
+    bool up = wifiConnected && ensureMqtt();
+    if (up) {
+      mqtt.loop();
+      String message;
+      if (takeSlot(outAnnouncement, hasOutAnnouncement, message)) {
+        mqtt.publish(isAdopted() ? topicInfo : topicHello, message, isAdopted(), 1);
+      }
+      if (isAdopted() && takeSlot(outReading, hasOutReading, message)) {
+        mqtt.publish(topicReading, message, false, 0);
+      }
+    }
+    mqttUp = up;
+
+    if (restartRequested) {
+      if (mqtt.connected()) {
+        // A clean disconnect skips the Last Will, so say "offline" ourselves.
+        if (isAdopted()) mqtt.publish(topicStatus, "offline", true, 1);
+        mqtt.disconnect();
+      }
+      delay(500);
+      ESP.restart();
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
+// ================= SETUP / LOOP =================
+uint32_t lastRead = 0;
+uint32_t lastAnnounce = 0;
+bool announceNow = true;
+bool lastMqttUp = false;
+uint32_t bootPressedSince = 0;
+
+void checkFactoryReset() {
+  if (digitalRead(SETUP_BUTTON_PIN) != LOW) {
+    bootPressedSince = 0;
+    return;
+  }
+  if (bootPressedSince == 0) {
+    bootPressedSince = millis();
+    Serial.println("[RESET] Tombol BOOT ditekan; tahan 10 detik untuk menghapus semua pengaturan.");
+  } else if (millis() - bootPressedSince >= FACTORY_RESET_HOLD_MS) {
+    Serial.println("[RESET] Semua pengaturan dihapus (Wi-Fi, server, login perangkat). Restart...");
+    factoryReset();
+    delay(500);
+    ESP.restart();
+  }
+}
+
+// A config from the website: validate, store, apply, report back via /info.
+void handleIncomingConfig() {
+  String json;
+  if (!takeSlot(inConfig, hasInConfig, json)) return;
+  SensorConfig next;
+  String error;
+  if (!parseConfig(json.c_str(), next, error)) {
+    Serial.printf("[SENSOR] Pengaturan dari website ditolak: %s\n", error.c_str());
+    return;
+  }
+  if (next.version == cfg.version && next.version != 0) return;  // retained copy on reconnect
+  cfg = next;
+  prefs.begin("azra", false);
+  prefs.putString("config", json);
+  prefs.end();
+  Serial.printf("[SENSOR] Pengaturan baru dari website (versi %lu)\n", (unsigned long)cfg.version);
+  applyConfig();
+  announceNow = true;
+}
+
+String buildReading(const float *values) {
+  String out = "{\"r\":[";
+  for (uint8_t i = 0; i < cfg.count; i++) {
+    if (i) out += ',';
+    out += "{\"k\":\"";
+    out += cfg.channels[i].key;
+    out += "\",\"v\":";
+    out += isnan(values[i]) ? String("null") : String(values[i], 2);
+    out += '}';
+  }
+  out += ']';
+  if (WiFi.status() == WL_CONNECTED) {  // Wi-Fi signal, so a weak link shows on the website
+    out += ",\"rssi\":";
+    out += String(WiFi.RSSI());
+  }
+  out += '}';
+  return out;
+}
+
+void setup() {
+  Serial.setRxBufferSize(1024);
+  Serial.begin(115200);
+  delay(500);
+  Serial.printf("\n=== RS Azra IoT sensor node %s ===\n", FW_VERSION);
+  Serial.println("Serial: f=simulasi sensor fault");
+  slotLock = xSemaphoreCreateMutex();
+
+  // MAC from eFuse (works before Wi-Fi starts; WiFi.macAddress() would
+  // return zeros), needed early for the USB agent's AZRA? answer.
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  snprintf(macText, sizeof(macText), "%02X:%02X:%02X:%02X:%02X:%02X",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+  loadNetConfig();
+  if (!hasConnection()) {
+    Serial.println("[SETUP] Belum diatur (Wi-Fi atau alamat server kosong).");
+    runSetupPortal();
+  } else if (setupButtonPressedAtBoot()) {
+    runSetupPortal();
+  }
+  if (!hasConnection()) {
+    // Portal timed out on an unconfigured device: restart to open it again.
+    Serial.println("[SETUP] Masih belum diatur; restart untuk membuka mode setup lagi.");
+    delay(1000);
+    ESP.restart();
+  }
+  pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
+
+  WiFi.mode(WIFI_STA);
+  buildTopics();
+
+  if (isAdopted()) {
+    loadStoredConfig();
+    Serial.printf("[INFO] Perangkat %s, MAC %s, server %s:%u (token disembunyikan)\n",
+                  net.deviceId, macText, net.mqttHost, net.mqttPort);
+  } else {
+    if (net.lobbyPass[0] == '\0') {
+      Serial.println("[ADOPSI] Kata sandi lobby belum ada; pasang ulang lewat website (USB) agar bisa masuk lobby.");
+    }
+    Serial.printf("[ADOPSI] Belum diadopsi. MAC %s, kode adopsi %s. Buka website > Perangkat baru menunggu.\n",
+                  macText, claimCode());
+  }
+  applyConfig();
+
+  xTaskCreatePinnedToCore(networkWorker, "iot-network", NETWORK_TASK_STACK,
+                          nullptr, NETWORK_TASK_PRIORITY, nullptr, 0);
+}
+
+void loop() {
+  handleSerialInput();
+  checkFactoryReset();
+  handleIncomingConfig();
+
+  // Announce on every (re)connect and then every ANNOUNCE_INTERVAL_MS.
+  bool up = mqttUp;
+  if (up && !lastMqttUp) announceNow = true;
+  lastMqttUp = up;
+  if (announceNow || millis() - lastAnnounce >= ANNOUNCE_INTERVAL_MS) {
+    announceNow = false;
+    lastAnnounce = millis();
+    putSlot(outAnnouncement, hasOutAnnouncement, buildAnnouncement());
+  }
+
+  if (!isAdopted() || cfg.count == 0 || millis() - lastRead < cfg.intervalMs) {
+    delay(10);
+    return;
+  }
+  lastRead = millis();
+
+  float values[MAX_CHANNELS];
+  readChannels(values);
+  putSlot(outReading, hasOutReading, buildReading(values));
+
+  for (uint8_t i = 0; i < cfg.count; i++) {
+    if (isnan(values[i])) Serial.printf("%s=INVALID ", cfg.channels[i].key);
+    else Serial.printf("%s=%.2f ", cfg.channels[i].key, values[i]);
+  }
+  Serial.printf(" mqtt=%s\n", up ? "OK" : "-");
+}
