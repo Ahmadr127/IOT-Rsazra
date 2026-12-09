@@ -72,15 +72,24 @@ class DashboardController extends Controller
             'chartDevice' => $chartDevice,
             'chartMinutes' => self::CHART_MINUTES,
             'chart' => [
-                'labels' => $points->map(fn ($p) => Carbon::parse($p->at)->inDisplayTz()->format('H:i:s')),
+                // Points are [epoch ms, value] on a real time axis: the line
+                // spans silences instead of squeezing them away, and the page
+                // keeps the window at the last CHART_MINUTES by time.
+                'points' => $points->count(),
                 'unit' => $units->count() === 1 ? $units->first() : '',
                 // One line per sensor, and a dashed line at its upper alarm limit when it has one.
                 'series' => $charted->map(fn ($c) => [
                     'key' => $c->key, 'label' => $c->label, 'max' => $c->rule_max === null ? null : (float) $c->rule_max,
-                    'data' => $points->map(fn ($p) => isset($p->values[$c->key]) ? (float) $p->values[$c->key] : null),
+                    // An unreadable value is left out, never sent as an empty point.
+                    'data' => $points
+                        ->filter(fn ($p) => isset($p->values[$c->key]))
+                        ->map(fn ($p) => [Carbon::parse($p->at)->getTimestamp() * 1000, (float) $p->values[$c->key]])
+                        ->values(),
                 ])->all(),
                 'device' => $chartDevice?->identifier,
-                'maxPoints' => self::CHART_MAX_POINTS,
+                'windowMs' => self::CHART_MINUTES * 60 * 1000,
+                // Server clock, so a viewer whose clock is off still sees the right window.
+                'now' => now()->getTimestamp() * 1000,
             ],
         ]);
     }

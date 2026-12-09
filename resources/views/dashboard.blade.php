@@ -62,7 +62,7 @@
                     <span class="font-mono text-[0.6875rem] text-zinc-500">{{ $chartMinutes }} menit</span>
                 </div>
                 <div class="panel-body">
-                    @if (count($chart['labels']) === 0)
+                    @if ($chart['points'] === 0)
                         <p class="flex h-64 items-center justify-center text-sm text-zinc-500">Tidak ada pembacaan dalam {{ $chartMinutes }} menit terakhir.</p>
                     @else
                         <div class="h-64"><canvas id="tempChart" role="img" aria-label="Grafik tren pembacaan sensor"></canvas></div>
@@ -102,50 +102,124 @@
 
             const colors = ['#007774', '#71717a', '#2563eb', '#a16207'];
 
+            // Readings kept by the page, per sensor: Map(epoch ms -> value).
+            // They survive a refresh of the panel, so the dense live points
+            // (one per reading) merge with the server's thinned history
+            // (one per 30 s) instead of being thrown away. Keyed by time, so
+            // the same reading from both sides is stored once.
+            const store = new Map();
+            let storeDevice = null;
+            // Server clock minus this browser's clock.
+            let clockOffset = 0;
+
+            function chartData() {
+                return JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
+            }
+
+            const serverNow = () => Date.now() + clockOffset;
+            const second = (ms) => Math.floor(ms / 1000) * 1000;
+
+            function remember(key, at, value) {
+                if (value === null || value === undefined || !Number.isFinite(at)) return;
+                if (!store.has(key)) store.set(key, new Map());
+                store.get(key).set(second(at), Number(value));
+            }
+
+            // Takes in the history sent with the page (also after a refresh,
+            // which is how readings missed while the tab slept or the
+            // WebSocket was down come back).
+            function absorb(data) {
+                if (data.device !== storeDevice) { store.clear(); storeDevice = data.device; }
+                if (data.now) clockOffset = data.now - Date.now();
+                for (const s of data.series ?? []) {
+                    for (const [at, value] of s.data) remember(s.key, at, value);
+                }
+            }
+
+            // The window is the last N minutes by time, never by point count.
+            function prune(windowMs) {
+                const from = serverNow() - windowMs;
+                for (const points of store.values()) {
+                    for (const at of points.keys()) if (at < from) points.delete(at);
+                }
+            }
+
+            const pointsOf = (key) => [...(store.get(key)?.entries() ?? [])]
+                .sort((a, b) => a[0] - b[0])
+                .map(([x, y]) => ({ x, y }));
+
             // A line per sensor, then a dashed limit line for each sensor that has an upper limit.
             function datasetsFor(data) {
-                const lines = data.series.map((s, i) => ({ label: s.label, key: s.key, data: s.data, borderColor: colors[i % colors.length], backgroundColor: colors[i % colors.length], borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }));
-                const limits = data.series.filter(s => s.max !== null).map(s => ({ label: 'Batas ' + s.label, limit: s.max, data: data.labels.map(() => s.max), borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
+                const lines = data.series.map((s, i) => ({ label: s.label, key: s.key, data: pointsOf(s.key), borderColor: colors[i % colors.length], backgroundColor: colors[i % colors.length], borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }));
+                const limits = data.series.filter(s => s.max !== null).map(s => ({ label: 'Batas ' + s.label, limit: s.max, data: [], borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
                 return [...lines, ...limits];
+            }
+
+            // Slides the time axis to end now; the line simply ends at the
+            // last reading when the device is silent (no empty points).
+            function redraw() {
+                const data = chartData();
+                if (!chart || !data.windowMs) return;
+                prune(data.windowMs);
+                const max = serverNow();
+                const min = max - data.windowMs;
+                chart.options.scales.x.min = min;
+                chart.options.scales.x.max = max;
+                chart.data.datasets.forEach(ds => {
+                    ds.data = ds.key ? pointsOf(ds.key) : [{ x: min, y: ds.limit }, { x: max, y: ds.limit }];
+                });
+                chart.update('none');
             }
 
             function renderChart() {
                 const canvas = document.getElementById('tempChart');
-                const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
+                const data = chartData();
+                if (!data.series) return;
+                absorb(data);
                 if (!canvas || !window.Chart) return;
+                // A label every 5 minutes on the clock (11:35, 11:40, ...).
+                const step = 5 * 60000;
+                const fiveMinuteTicks = (axis) => {
+                    axis.ticks = [];
+                    for (let t = Math.ceil(axis.min / step) * step; t <= axis.max; t += step) axis.ticks.push({ value: t });
+                };
+                const hhmm = v => window.formatViewerTime(v, 'time').slice(0, 5);
                 chart = new Chart(canvas, {
                     type: 'line',
-                    data: {
-                        labels: data.labels,
-                        datasets: datasetsFor(data),
-                    },
+                    data: { datasets: datasetsFor(data) },
                     options: {
                         animation: false,
                         maintainAspectRatio: false,
-                        interaction: { intersect: false, mode: 'index' },
-                        plugins: { legend: { position: 'top', align: 'end', labels: { color: '#52525b', boxWidth: 10, boxHeight: 2, font: mono } } },
+                        parsing: false,
+                        interaction: { intersect: false, mode: 'nearest', axis: 'x' },
+                        plugins: {
+                            legend: { position: 'top', align: 'end', labels: { color: '#52525b', boxWidth: 10, boxHeight: 2, font: mono } },
+                            tooltip: {
+                                filter: item => Boolean(item.dataset.key),
+                                callbacks: { title: items => items.length ? window.formatViewerTime(items[0].parsed.x, 'time') : '' },
+                            },
+                        },
                         scales: {
-                            x: { ticks: { color: '#71717a', font: mono, maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false }, border: { color: '#e4e4e7' } },
+                            x: { type: 'linear', afterBuildTicks: fiveMinuteTicks, ticks: { color: '#71717a', font: mono, maxRotation: 0, callback: hhmm }, grid: { display: false }, border: { color: '#e4e4e7' } },
                             y: { ticks: { color: '#71717a', font: mono, callback: v => v + (data.unit === '°C' ? '°' : '') }, grid: { color: '#f4f4f5' }, border: { display: false } },
                         },
                     },
                 });
+                redraw();
             }
 
-            // Append each live reading to the chart without reloading anything.
-            // A silent device adds nothing: the line ends at its last reading
-            // and carries on, connected, when it is heard again.
+            // Each live reading goes into the store at its own time; order of
+            // arrival does not matter.
             document.addEventListener('live-refresh:reading', ({ detail }) => {
-                const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
-                if (!chart || detail.identifier !== data.device) return;
-                chart.data.labels.push(window.formatViewerTime(detail.live.at, 'time'));
-                chart.data.datasets.forEach(ds => ds.data.push(ds.key ? (detail.live['ch_' + ds.key] ?? null) : ds.limit));
-                while (chart.data.labels.length > data.maxPoints) {
-                    chart.data.labels.shift();
-                    chart.data.datasets.forEach(ds => ds.data.shift());
-                }
-                chart.update('none');
+                const data = chartData();
+                if (detail.identifier !== data.device) return;
+                const at = Date.parse(detail.live.at);
+                for (const s of data.series ?? []) remember(s.key, at, detail.live['ch_' + s.key]);
+                redraw();
             });
+
+            // Keep the window moving while nothing arrives.
+            setInterval(redraw, 10000);
 
             renderChart();
             document.addEventListener('live-refresh:before-swap', () => { chart?.destroy(); chart = null; });

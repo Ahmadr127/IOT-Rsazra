@@ -129,7 +129,29 @@ class ConnectionDiagnosticsTest extends TestCase
         $chart = $response->viewData('chart');
         $data = collect($chart['series'][0]['data']);
         // The line ends at the last reading: no empty points up to now.
-        $this->assertSame([20.0, 21.0], $data->all());
+        $this->assertSame([20.0, 21.0], $data->pluck(1)->all());
+    }
+
+    public function test_dashboard_chart_points_carry_their_own_time(): void
+    {
+        $device = $this->makeDevice('dev-a');
+        $start = now()->startOfMinute();
+        $this->travelTo($start);
+        $this->read($device, 20.0);
+        // Silent for 4 minutes, then back: the gap is kept on the time axis.
+        $this->travel(4)->minutes();
+        $this->read($device->fresh(), 21.0);
+
+        $chart = $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))
+            ->get(route('dashboard'))->assertOk()->viewData('chart');
+
+        $this->assertSame([
+            [$start->getTimestamp() * 1000, 20.0],
+            [$start->copy()->addMinutes(4)->getTimestamp() * 1000, 21.0],
+        ], $chart['series'][0]['data']->all());
+        $this->assertSame(30 * 60 * 1000, $chart['windowMs']);
+        $this->assertSame(now()->getTimestamp() * 1000, $chart['now']);
+        $this->assertSame(2, $chart['points']);
     }
 
     private function read(Device $device, float $value = 22.0): void
