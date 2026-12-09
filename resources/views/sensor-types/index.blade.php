@@ -22,6 +22,7 @@
             </div>
             <p class="border-b border-zinc-200 px-4 py-2 text-xs text-zinc-500">
                 Jenis sensor dipilih per sensor saat pendaftaran atau ubah perangkat ("Sensor umum"). Nilai di sini adalah nilai awal; setiap perangkat masih bisa menyesuaikannya.
+                Jenis yang masih dipakai sensor perangkat tidak bisa dihapus, supaya data dan riwayatnya tetap utuh; ganti jenis atau hapus sensornya dulu di halaman perangkat.
                 Website hanya bisa memakai driver yang sudah ada di firmware. Sensor dengan chip/protokol sendiri (I2C seperti BME280/SHT31, UART seperti PZEM) butuh driver firmware baru.
             </p>
             <div class="overflow-x-auto">
@@ -50,12 +51,21 @@
                                         {{ $type->rule_min === null ? '—' : $type->rule_min + 0 }} – {{ $type->rule_max === null ? '—' : $type->rule_max + 0 }}
                                     @endif
                                 </td>
-                                <td class="text-right font-mono text-xs tabular-nums">{{ $type->channels_count }}</td>
+                                <td class="whitespace-nowrap text-right text-xs">
+                                    @if ($type->channels_count > 0)
+                                        <span class="font-mono tabular-nums text-zinc-900">{{ $type->channels_count }} sensor</span>
+                                        <p class="text-zinc-500">di {{ $type->devices_count }} perangkat</p>
+                                    @else
+                                        <span class="text-zinc-400">Belum dipakai</span>
+                                    @endif
+                                </td>
                                 <td class="whitespace-nowrap text-right text-xs">
                                     <a href="{{ route('sensor-types.edit', $type) }}" class="text-azra-500 hover:underline">Ubah</a>
+                                    <span class="mx-1 text-zinc-300">·</span>
                                     @if ($type->channels_count === 0)
-                                        <span class="mx-1 text-zinc-300">·</span>
                                         <form method="POST" action="{{ route('sensor-types.destroy', $type) }}" class="inline" onsubmit="return confirm(@js('Hapus jenis sensor "'.$type->name.'"?'));">@csrf @method('DELETE')<button type="submit" class="text-red-600 hover:underline">Hapus</button></form>
+                                    @else
+                                        <button type="button" disabled class="cursor-not-allowed text-zinc-400" title="Tidak bisa dihapus: masih dipakai oleh {{ $type->channels_count }} sensor di {{ $type->devices_count }} perangkat. Ganti jenis atau hapus sensornya di halaman perangkat dulu.">Hapus</button>
                                     @endif
                                 </td>
                             </tr>

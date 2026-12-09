@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\SensorType;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -17,7 +18,9 @@ class SensorTypeController extends Controller
     public function index(): View
     {
         return view('sensor-types.index', [
-            'types' => SensorType::query()->withCount('channels')->orderBy('name')->get(),
+            'types' => SensorType::query()
+                ->withCount(['channels', 'channels as devices_count' => fn ($q) => $q->select(DB::raw('count(distinct device_id)'))])
+                ->orderBy('name')->get(),
         ]);
     }
 
@@ -49,9 +52,14 @@ class SensorTypeController extends Controller
 
     public function destroy(SensorType $sensorType): RedirectResponse
     {
+        // A type in use stays: its sensors and their history refer to it
+        // (the foreign key is restrictOnDelete as well).
         $used = $sensorType->channels()->count();
         if ($used > 0) {
-            return back()->with('error', "\"{$sensorType->name}\" masih dipakai oleh {$used} sensor perangkat dan tidak dapat dihapus.");
+            $devices = $sensorType->channels()->distinct()->count('device_id');
+
+            return back()->with('error', "Jenis sensor \"{$sensorType->name}\" tidak dapat dihapus: masih dipakai oleh {$used} sensor di {$devices} perangkat. "
+                .'Ganti jenis sensor tersebut atau hapus sensornya di halaman perangkat terlebih dahulu.');
         }
         $sensorType->delete();
 

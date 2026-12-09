@@ -121,8 +121,19 @@ class SensorTypeTest extends TestCase
         ]))->assertRedirect();
 
         $admin = $this->admin();
-        $this->actingAs($admin)->delete(route('sensor-types.destroy', $door))->assertSessionHas('error');
+        $this->actingAs($admin)->from(route('sensor-types.index'))->delete(route('sensor-types.destroy', $door))
+            ->assertRedirect(route('sensor-types.index'))
+            ->assertSessionHas('error', fn (string $e) => str_contains($e, 'masih dipakai oleh 1 sensor di 1 perangkat'));
         $this->assertModelExists($door);
+
+        // The list says why the type cannot go, instead of hiding the button.
+        $this->actingAs($admin)->get(route('sensor-types.index'))->assertOk()
+            ->assertSee('di 1 perangkat')
+            ->assertSee('Tidak bisa dihapus: masih dipakai oleh 1 sensor di 1 perangkat', false)
+            ->assertSee('Belum dipakai');
+        $this->actingAs($admin)->followingRedirects()->from(route('sensor-types.index'))
+            ->delete(route('sensor-types.destroy', $door))
+            ->assertSee('tidak dapat dihapus: masih dipakai oleh 1 sensor di 1 perangkat', false);
 
         $this->actingAs($admin)->put(route('sensor-types.update', $door), [
             'name' => 'Saklar pintu', 'driver' => 'analog', 'unit' => 'x', 'decimals' => '0',
