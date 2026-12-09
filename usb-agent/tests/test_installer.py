@@ -28,6 +28,12 @@ class DecideModeTest(unittest.TestCase):
         self.assertEqual(installer.decide_mode(["--uninstall"], True, False), "uninstall")
         self.assertEqual(installer.decide_mode(["C:/x/agent.json"], True, False), "config-file")
 
+    def test_local_mode_never_installs(self):
+        # Started by the website (php artisan usb:watch): even a double-click
+        # style exe must not try to install itself.
+        self.assertEqual(installer.decide_mode(["--local", "--config", "C:/x/a.json"], True, False), "local")
+        self.assertEqual(installer.decide_mode(["--config=C:/x/a.json"], False, False), "local")
+
 
 class CopyFilesTest(unittest.TestCase):
     def test_copies_exe_and_esptool_and_skips_same_file(self):

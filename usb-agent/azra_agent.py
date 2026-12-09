@@ -23,6 +23,12 @@ MQTT topics, <base> = rsazra/agents/<agent id>:
 
 Install: double-click azra-usb-agent.exe once (see installer.py).
 
+Local mode (the PC that runs the website): `php artisan usb:watch` in the
+website folder writes the config and starts
+    python azra_agent.py --local --config <file> [--parent-pid <pid>]
+in the foreground. Nothing is installed, no Downloads folder is read, and the
+agent stops when the website command stops.
+
 Configuration: agent.json made on the website (page "Pasang via USB" >
 "Buat agent"). The agent picks the downloaded file up from the Downloads
 folder by itself and keeps it in %ProgramData%\AzraUsbAgent (see
@@ -55,7 +61,7 @@ from serial.tools import list_ports
 import installer
 from agent_config import ConfigStore, app_dir, read_config
 
-AGENT_VERSION = "1.2.1"
+AGENT_VERSION = "1.3.0"
 TOPIC_ROOT = "rsazra/agents"
 SCAN_SECONDS = 1.5
 REPROBE_AZRA_SECONDS = 30
@@ -395,12 +401,10 @@ class Agent:
         return path
 
     def esptool_command(self) -> list[str]:
-        configured = self.config.get("esptool") or ""
-        candidates = [configured, str(app_dir() / "esptool.exe"), shutil.which("esptool") or "", shutil.which("esptool.exe") or ""]
-        for candidate in candidates:
-            if candidate and Path(candidate).exists():
+        for candidate in esptool_candidates(str(self.config.get("esptool") or "")):
+            if candidate and Path(candidate).is_file():
                 return [candidate]
-        raise RuntimeError("esptool.exe tidak ditemukan; taruh di folder agent")
+        raise RuntimeError("esptool.exe tidak ditemukan; taruh di folder agent atau pasang PlatformIO")
 
     def flash(self, state: PortState, firmware: Path, erase: bool) -> None:
         args = self.esptool_command() + [
@@ -514,6 +518,95 @@ class Agent:
             time.sleep(0.3)
 
 
+def esptool_candidates(configured: str) -> list[str]:
+    """Where esptool may be: the config, beside the program, the built kit
+    (dist), PlatformIO's copy, then PATH."""
+    profile = os.environ.get("USERPROFILE") or str(Path.home())
+    return [
+        configured,
+        str(app_dir() / "esptool.exe"),
+        str(app_dir() / "dist" / "azra-usb-agent" / "esptool.exe"),
+        str(Path(profile) / ".platformio" / "packages" / "tool-esptool" / "esptool.exe"),
+        shutil.which("esptool") or "",
+        shutil.which("esptool.exe") or "",
+    ]
+
+
+def option(args: list[str], name: str) -> str | None:
+    """Value of `--name value` or `--name=value`."""
+    for i, arg in enumerate(args):
+        if arg == name and i + 1 < len(args):
+            return args[i + 1]
+        if arg.startswith(name + "="):
+            return arg[len(name) + 1:]
+    return None
+
+
+def process_alive(pid: int) -> bool:
+    """True while process `pid` runs. Never signals it (on Windows os.kill
+    would terminate it)."""
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def run_local(args: list[str]) -> int:
+    """Local mode: started by `php artisan usb:watch` on the website's own PC
+    with a config it wrote. Foreground, logs to the console only."""
+    fmt = "%(asctime)s %(levelname)s %(message)s"
+    if sys.stdout is not None:
+        logging.basicConfig(level=logging.INFO, format=fmt, stream=sys.stdout)
+    else:  # windowed exe: no console to write to
+        logging.basicConfig(level=logging.INFO, format=fmt, filename=str(app_dir() / "agent-local.log"), encoding="utf-8")
+    path = option(args, "--config")
+    if not path:
+        log.error("Mode lokal butuh --config <file>")
+        return 2
+    config = read_config(Path(path))
+    if not config:
+        log.error("%s tidak ada atau bukan konfigurasi agent yang valid", path)
+        return 1
+    parent = option(args, "--parent-pid")
+    parent_pid = int(parent) if parent and parent.isdigit() else None
+    agent = Agent(config)
+    if parent_pid:
+        def watch_parent() -> None:
+            # The website command was closed without Ctrl+C: do not keep the
+            # COM ports busy on our own.
+            while process_alive(parent_pid):
+                time.sleep(2)
+            log.info("Proses website (%s) berhenti; agent berhenti juga", parent_pid)
+            agent.stop()
+            os._exit(0)
+
+        threading.Thread(target=watch_parent, daemon=True).start()
+    log.info("RS Azra USB agent %s mulai, mode lokal (%s)", AGENT_VERSION, config["agent_id"])
+    try:
+        agent.run()
+    except KeyboardInterrupt:
+        log.info("Dihentikan")
+        agent.stop()
+    return 0
+
+
 def wait_for_config(store: ConfigStore) -> dict[str, Any]:
     """Finds agent.json; without one, waits for it in Downloads."""
     announced = 0.0
@@ -543,6 +636,8 @@ def setup_logging() -> None:
 def main() -> None:
     args = sys.argv[1:]
     mode = installer.decide_mode(args, bool(getattr(sys, "frozen", False)), installer.is_system_account())
+    if mode == "local":
+        raise SystemExit(run_local(args))
     if mode == "install":
         raise SystemExit(installer.install())
     if mode == "uninstall":

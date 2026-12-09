@@ -10,6 +10,10 @@ Downloads, a USB stick, anywhere) and it
 Double-clicking a newer exe later updates the installed one the same way.
   azra-usb-agent.exe --uninstall   removes the task (config is kept)
   azra-usb-agent.exe --run         runs the agent in this window (testing)
+  azra_agent.py --local --config <file>
+                                   local mode: started by the website itself
+                                   (php artisan usb:watch) on the PC that runs
+                                   it; no install, no Downloads pickup
 """
 
 from __future__ import annotations
@@ -37,7 +41,9 @@ def is_system_account() -> bool:
 
 
 def decide_mode(args: list[str], frozen: bool, system: bool) -> str:
-    """run | install | uninstall | config-file"""
+    """run | install | uninstall | config-file | local"""
+    if any(a in ("--local", "--config") or a.startswith("--config=") for a in args):
+        return "local"
     if "--uninstall" in args:
         return "uninstall"
     if "--install" in args:
