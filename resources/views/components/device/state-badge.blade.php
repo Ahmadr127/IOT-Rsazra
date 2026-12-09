@@ -1,3 +1,4 @@
-{{-- NORMAL / ALARM / SENSOR_FAULT badge. identifier: let live-refresh read and replace it. --}}
-@props(['state', 'identifier' => null])
-<span class="status status-{{ strtolower($state) }}" @if ($identifier) data-live="{{ $identifier }}" data-field="state" @endif>{{ $state }}</span>
+{{-- NORMAL / ALARM / SENSOR_FAULT badge for an event. The current room condition of
+     a device uses x-device.condition, which also handles offline devices. --}}
+@props(['state'])
+<span class="status status-{{ strtolower($state) }}">{{ $state }}</span>

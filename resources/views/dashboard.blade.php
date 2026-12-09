@@ -28,7 +28,7 @@
             @else
                 <div class="overflow-x-auto">
                     <table class="table-ops">
-                        <thead><tr><th>Perangkat</th><th>Lokasi</th><th>Koneksi</th><th>Kondisi</th><th class="text-right">Nilai</th><th>Terakhir terlihat ({{ $tz }})</th></tr></thead>
+                        <thead><tr><th>Perangkat</th><th>Lokasi</th><th>Koneksi</th><th><x-device.condition-heading /></th><th class="text-right">Nilai</th><th>Terakhir terlihat ({{ $tz }})</th></tr></thead>
                         <tbody>
                             @foreach ($allDevices as $d)
                                 @php $c = $conditions[$d->id]; $online = $d->isOnline(); @endphp
@@ -36,7 +36,7 @@
                                     <td><a href="{{ route('devices.show', $d) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $d->name }}</a><p class="font-mono text-[0.625rem] text-zinc-400">{{ $d->identifier }}</p></td>
                                     <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">{{ $d->sensorSummary() }}</span></td>
                                     <td><x-device.connection-badge :device="$d" live />@if (! $online && ($hint = $d->offlineHint()) && $hint['cause'] === 'network')<span class="block text-[0.625rem] text-zinc-500">kemungkinan jaringan</span>@endif</td>
-                                    <td>@if ($c)<x-device.state-badge :state="$c['state']" :identifier="$d->identifier" />@else<span class="text-xs text-zinc-400">—</span>@endif</td>
+                                    <td><x-device.condition :device="$d" :condition="$c" live /></td>
                                     <td class="text-right font-mono text-xs tabular-nums">
                                         @forelse ($d->channels as $ch)
                                             <span class="ml-3 whitespace-nowrap"><span class="text-zinc-500">{{ $ch->label }}</span> <span data-live="{{ $d->identifier }}" data-field="ch_{{ $ch->key }}" {!! $ch->liveFormatAttributes() !!}>{{ $ch->formatValue($ch->live_value) }}</span> {{ $ch->displayUnit() }}</span>

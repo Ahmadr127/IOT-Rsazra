@@ -20,7 +20,7 @@ class DeviceController extends Controller
     public function index(): View
     {
         return view('devices.index', [
-            'devices' => Device::query()->with('channels')->orderBy('name')->paginate(15),
+            'devices' => Device::query()->with(['channels', 'latestEvent'])->orderBy('name')->paginate(15),
             'pending' => PendingDevice::query()->orderByDesc('last_seen_at')->get(),
         ]);
     }

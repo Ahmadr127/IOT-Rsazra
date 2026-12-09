@@ -85,7 +85,10 @@
             for (const el of fields) {
                 const field = el.dataset.field;
                 if (field === 'online' && el.textContent.trim().toUpperCase() !== 'ONLINE') return false;
-                if (field === 'state' && el.textContent.trim() !== live.state) return false;
+                // Kondisi ruangan (x-device.condition): data-state is the current state, or
+                // "last"/"none" while the device is not online ("" = online, no condition yet). Any difference means the
+                // server draws it anew (solid badge vs "Terakhir: ...").
+                if (field === 'state' && el.dataset.state !== (live.state ?? '')) return false;
             }
             for (const el of fields) {
                 const field = el.dataset.field;

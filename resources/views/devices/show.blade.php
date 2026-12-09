@@ -38,7 +38,7 @@
         {{-- Live status strip --}}
         <section id="device-monitoring" class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-3 lg:grid-cols-6">
             <div class="bg-white px-4 py-3"><p class="metric-label">Koneksi</p><p class="mt-1.5"><x-device.connection-badge :device="$device" live /></p>@if ($hint = $device->offlineHint())<p class="mt-1 text-[0.6875rem] leading-snug text-zinc-500">{{ $hint['text'] }}</p>@endif</div>
-            <div class="bg-white px-4 py-3"><p class="metric-label">Kondisi</p><p class="mt-1.5">@if ($current)<x-device.state-badge :state="$current['state']" :identifier="$device->identifier" />@else<span class="text-sm text-zinc-400">—</span>@endif</p></div>
+            <div class="bg-white px-4 py-3"><p class="metric-label"><x-device.condition-heading /></p><p class="mt-1.5"><x-device.condition :device="$device" :condition="$current" live /></p></div>
             @foreach ($device->channels->take(3) as $channel)
                 <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
             @endforeach
@@ -81,7 +81,7 @@
                 @else
                     <div class="overflow-x-auto">
                         <table class="table-ops">
-                            <thead><tr><th>Waktu</th><th>Event</th><th>Kondisi</th><th>Nilai</th><th>Detail</th></tr></thead>
+                            <thead><tr><th>Waktu</th><th>Event</th><th>Kondisi ruangan</th><th>Nilai</th><th>Detail</th></tr></thead>
                             <tbody>
                                 @foreach ($recentEvents as $event)
                                     <tr>

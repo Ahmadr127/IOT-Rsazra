@@ -13,6 +13,7 @@ export default {
     safelist: [
         'status-normal', 'status-online', 'status-alarm', 'status-sensor_fault',
         'status-offline', 'status-unknown', 'status-disabled',
+        'status-last-normal', 'status-last-alarm', 'status-last-sensor_fault',
     ],
 
     theme: {

@@ -90,7 +90,7 @@
             <div class="overflow-x-auto">
                 <table class="table-ops">
                     <thead>
-                        <tr><th>Nama</th><th>Jenis sensor</th><th>Lokasi</th><th>Koneksi</th><th>Terakhir terlihat ({{ $tz }})</th><th>Terdaftar</th>@if ($canManage)<th class="text-right">Aksi</th>@endif</tr>
+                        <tr><th>Nama</th><th>Jenis sensor</th><th>Lokasi</th><th>Koneksi</th><th><x-device.condition-heading /></th><th>Terakhir terlihat ({{ $tz }})</th><th>Terdaftar</th>@if ($canManage)<th class="text-right">Aksi</th>@endif</tr>
                     </thead>
                     <tbody>
                         @forelse ($devices as $device)
@@ -98,7 +98,8 @@
                                 <td><a href="{{ route('devices.show', $device) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $device->name }}</a><span class="ml-2 font-mono text-[0.625rem] text-zinc-400">{{ $device->identifier }}</span>@if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
                                 <td><span class="tag">{{ $device->sensorSummary() }}</span></td>
                                 <td class="text-zinc-600">{{ $device->location ?: '—' }}</td>
-                                <td>@if ($device->release_pending)<span class="status status-offline">DILEPAS</span>@else<x-device.connection-badge :device="$device" />@endif</td>
+                                <td>@if ($device->release_pending)<span class="status status-offline">DILEPAS</span>@else<x-device.connection-badge :device="$device" live />@endif</td>
+                                <td><x-device.condition :device="$device" live /></td>
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</td>
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->adopted_at?->inDisplayTz()->format('d/m/Y') ?? '—' }}</td>
                                 @if ($canManage)
@@ -128,5 +129,5 @@
             @if ($devices->hasPages())<div class="border-t border-zinc-200 px-4 py-2">{{ $devices->links() }}</div>@endif
         </section>
     </div>
-    @include('partials.live-refresh', ['ids' => ['pending-devices']])
+    @include('partials.live-refresh', ['ids' => ['pending-devices', 'device-list']])
 </x-app-layout>
