@@ -10,8 +10,8 @@
      any device on the page plus events from others, which change summaries).
      Changes in the adoption lobby only reload a page that shows #pending-devices.
      Pages can listen for "live-refresh:swapped" to re-initialise widgets. --}}
-<script src="https://cdn.jsdelivr.net/npm/pusher-js@8.4.0/dist/web/pusher.min.js"></script>
-<script>
+{{-- type="module": runs after the app bundle (resources/js/bootstrap.js), which provides window.Pusher. --}}
+<script type="module">
     (() => {
         const ids = @json($ids);
         const only = @json($only ?? null);
@@ -45,6 +45,8 @@
                     headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Live-Refresh': '1', 'Accept': 'text/html' },
                     credentials: 'same-origin',
                     cache: 'no-store',
+                    // A stalled server must not block every later refresh (busy stays true until this ends).
+                    signal: AbortSignal.timeout(10000),
                 });
                 // A redirect here usually means the session expired; leave the page as is.
                 if (!response.ok || response.redirected) return;

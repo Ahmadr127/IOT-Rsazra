@@ -9,9 +9,6 @@
         <link rel="icon" type="image/png" href="{{ asset('images/favicon-64.png') }}">
         <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
 
-        <link rel="preconnect" href="https://fonts.bunny.net">
-        <link href="https://fonts.bunny.net/css?family=ibm-plex-sans:400,500,600|ibm-plex-mono:400,500,600&display=swap" rel="stylesheet" />
-
         @include('layouts.partials.viewer-timezone')
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>

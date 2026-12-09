@@ -11,7 +11,7 @@ use Throwable;
 // Windows only (netsh); elsewhere, or when netsh fails, the answer is null.
 class HostWifi
 {
-    private const CACHE_SECONDS = 5;
+    private const CACHE_SECONDS = 60;
 
     private const TIMEOUT_SECONDS = 3;
 
