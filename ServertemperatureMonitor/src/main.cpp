@@ -60,7 +60,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.3.1"
+#define FW_VERSION "2.3.2"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -718,7 +718,9 @@ void resolveLocalMqttHost() {
   }
   Serial.printf("[MQTT] %s = %s\n", net.mqttHost, ip.toString().c_str());
   mqttLocalIp = ip;
-  mqtt.setHost(ip, net.mqttPort);
+  // As text: MQTTClient::setHost(IPAddress) keeps the old host name, and
+  // connect() prefers the name, so the IP would never be used.
+  mqtt.setHost(ip.toString().c_str(), net.mqttPort);
 }
 
 // Connects (or reconnects) as the device, or as a lobby guest before adoption.
