@@ -271,6 +271,78 @@ class UsbAgentTest extends TestCase
         $this->assertNull($store->current());
     }
 
+    public function test_unanswered_install_shows_an_error_instead_of_waiting_forever(): void
+    {
+        $this->configureSettings();
+        app(FirmwareStore::class)->publish($this->fakeImage(), '2.3.0');
+        $agent = $this->agentWithPorts([['port' => 'COM7', 'state' => 'unknown']]);
+        $admin = $this->admin();
+
+        $this->actingAs($admin)->post(route('usb.install', $agent), ['port' => 'COM7', 'kind' => 'install']);
+        $this->actingAs($admin)->get(route('usb.index'))->assertOk()
+            ->assertSee('Menunggu agent menerima perintah')
+            ->assertDontSee('>Pasang</button>', false);
+
+        $this->travel(UsbAgents::ACK_SECONDS + 1)->seconds();
+        $this->actingAs($admin)->get(route('usb.index'))->assertOk()
+            ->assertSee('Agent tidak menanggapi perintah pasang')
+            // The admin may try again.
+            ->assertSee('>Pasang</button>', false);
+    }
+
+    public function test_agent_report_of_the_job_clears_the_waiting_note(): void
+    {
+        $this->configureSettings();
+        app(FirmwareStore::class)->publish($this->fakeImage(), '2.3.0');
+        $agent = $this->agentWithPorts([['port' => 'COM7', 'state' => 'unknown']]);
+        $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM7', 'kind' => 'install']);
+
+        app(UsbAgents::class)->recordPorts($agent->identifier, json_encode(['ports' => [[
+            'port' => 'COM7', 'state' => 'working',
+            'job' => ['kind' => 'install', 'step' => 'flash', 'progress' => 12.5, 'message' => 'Menulis firmware...', 'ok' => null, 'at' => 1],
+        ]]]));
+
+        $this->travel(UsbAgents::ACK_SECONDS + 1)->seconds();
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('Sedang dipasang')->assertSee('13%')
+            ->assertDontSee('Menunggu agent menerima')->assertDontSee('tidak menanggapi')->assertDontSee('Macet');
+    }
+
+    public function test_job_without_news_is_shown_as_stuck_and_can_be_retried(): void
+    {
+        $this->configureSettings();
+        app(FirmwareStore::class)->publish($this->fakeImage(), '2.3.0');
+        $job = ['kind' => 'install', 'step' => 'download', 'progress' => 0, 'message' => 'Mengunduh firmware 2.3.0...', 'ok' => null, 'at' => 1];
+        $agent = $this->agentWithPorts([['port' => 'COM7', 'state' => 'working', 'job' => $job]]);
+
+        // The same report again (agent reconnected) is no news.
+        $this->travel(UsbAgents::STALL_SECONDS - 10)->seconds();
+        app(UsbAgents::class)->recordPorts($agent->identifier, json_encode(['ports' => [['port' => 'COM7', 'state' => 'working', 'job' => $job]]]));
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertDontSee('Macet');
+
+        $this->travel(11)->seconds();
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('Macet')->assertSee('Mengunduh firmware 2.3.0')
+            ->assertSee('Pasang ulang');
+
+        // A finished job is never stuck.
+        app(UsbAgents::class)->recordPorts($agent->identifier, json_encode(['ports' => [['port' => 'COM7', 'state' => 'unknown', 'job' => ['ok' => false, 'message' => 'Flash gagal'] + $job]]]));
+        $this->travel(UsbAgents::STALL_SECONDS + 1)->seconds();
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertSee('Flash gagal')->assertDontSee('Macet');
+    }
+
+    public function test_board_of_a_deleted_device_says_so(): void
+    {
+        $this->configureSettings();
+        app(FirmwareStore::class)->publish($this->fakeImage(), '2.3.0');
+        $this->agentWithPorts([
+            ['port' => 'COM5', 'state' => 'azra', 'hello' => ['mac' => 'AA:BB:CC:DD:EE:05', 'fw' => '2.2.0', 'adopted' => true, 'configured' => true, 'device_id' => 'AC-SERVER-01']],
+        ]);
+
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('AC-SERVER-01')->assertSee('sudah dihapus di website')->assertSee('Pasang ulang');
+    }
+
     public function test_bad_port_reports_are_ignored(): void
     {
         $agent = $this->agentWithPorts([['port' => 'COM7', 'state' => 'unknown']]);

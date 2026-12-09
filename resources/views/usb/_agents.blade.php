@@ -45,7 +45,7 @@
                         <tbody>
                             @foreach ($ports as $port)
                                 @php
-                                    $info = $usb->describe($port);
+                                    $info = $usb->describe($port, $agent);
                                     $hello = $port['hello'] ?? null;
                                     $job = $port['job'] ?? null;
                                 @endphp
@@ -63,7 +63,7 @@
                                             @case('probing') <span class="text-zinc-500">Memeriksa...</span> @break
                                             @case('busy') <span class="text-amber-700">Port sedang dipakai program lain (Serial Monitor/PuTTY?)</span> @break
                                             @case('unknown') <span class="text-zinc-700">Kosong / firmware lain</span> @break
-                                            @case('working') <span class="text-azra-700">Sedang dipasang...</span> @break
+                                            @case('working') <span class="{{ $info['stalled'] ? 'text-red-700' : 'text-azra-700' }}">Sedang dipasang...</span> @break
                                             @case('unconfigured') <span class="text-amber-700">Firmware Azra, belum ada Wi-Fi/server</span> @break
                                             @case('lobby')
                                                 <span class="text-azra-700">Menunggu pendaftaran · kode <b class="font-mono">{{ $hello['code'] ?? '' }}</b></span>
@@ -74,9 +74,27 @@
                                                     @if ($info['device'])<a href="{{ route('devices.show', $info['device']) }}" class="text-azra-500 hover:underline">{{ $info['device']->name }}</a>
                                                     @else<span class="font-mono">{{ $hello['device_id'] ?? '' }}</span>@endif
                                                 </span>
+                                                @if ($info['device_deleted'])
+                                                    <span class="block text-xs text-amber-700">Perangkat ini sudah dihapus di website. Klik Pasang ulang untuk memasang dari awal.</span>
+                                                @endif
                                                 @break
                                         @endswitch
-                                        @if ($job)
+                                        @if ($info['command'])
+                                            @if ($info['command']['late'])
+                                                <div class="mt-1 text-xs text-red-700">
+                                                    Agent tidak menanggapi perintah {{ $info['command']['kind'] === 'install' ? 'pasang' : 'kirim setting' }} ({{ $info['command']['age'] }} detik).
+                                                    Pastikan agent berjalan dan versinya terbaru, lalu klik lagi.
+                                                </div>
+                                            @else
+                                                <div class="mt-1 text-xs text-zinc-600">Menunggu agent menerima perintah... ({{ $info['command']['age'] }} detik)</div>
+                                            @endif
+                                        @endif
+                                        @if ($job && $info['stalled'])
+                                            <div class="mt-1 text-xs text-red-700">
+                                                Macet: tidak ada kabar dari agent sejak {{ \Illuminate\Support\Carbon::createFromTimestamp($job['seen_at'])->inDisplayTz()->format('H:i:s') }}
+                                                ({{ $job['message'] ?? '' }}). Jangan cabut papan bila sedang menulis firmware; tunggu sebentar, lalu klik Pasang ulang.
+                                            </div>
+                                        @elseif ($job)
                                             @php $failed = ($job['ok'] ?? null) === false; $done = ($job['ok'] ?? null) === true; @endphp
                                             <div class="mt-1 text-xs {{ $failed ? 'text-red-700' : ($done ? 'text-emerald-700' : 'text-zinc-600') }}">
                                                 {{ $job['message'] ?? '' }}

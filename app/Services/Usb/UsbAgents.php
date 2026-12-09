@@ -7,6 +7,8 @@ use App\Models\PendingDevice;
 use App\Models\UsbAgent;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Services\Settings;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -23,6 +25,13 @@ class UsbAgents
 {
     /** Port states an agent reports. */
     public const STATES = ['probing', 'azra', 'unknown', 'busy', 'working'];
+
+    /** A command the agent has not answered within this time is shown as failed. */
+    public const ACK_SECONDS = 20;
+
+    /** A running job without any news for this long is shown as stuck. Agents
+     *  report flash progress every second and give up downloads after 60 s. */
+    public const STALL_SECONDS = 120;
 
     public function __construct(
         private BrokerAccounts $broker,
@@ -103,7 +112,11 @@ class UsbAgents
         if ($online) {
             $agent->last_seen_at = now();
         } else {
-            // Ports are unknown while the agent is away.
+            // Ports are unknown while the agent is away, and so is the fate
+            // of commands it had not answered yet.
+            foreach ($agent->portList() as $port) {
+                Cache::forget($this->commandKey($agent, (string) ($port['port'] ?? '')));
+            }
             $agent->ports = [];
         }
         $agent->save();
@@ -146,8 +159,29 @@ class UsbAgents
             return;
         }
         $data = $validator->validated();
+        $previous = collect($agent->portList())->keyBy('port');
 
-        $ports = collect($data['ports'])->map(function (array $p) {
+        $ports = collect($data['ports'])->map(function (array $p) use ($agent, $previous) {
+            // seen_at = server time of the last change to the job. The agent
+            // only reports when something changes, so a job whose seen_at
+            // gets old is stuck (server clock: no trust in the PC's clock).
+            $job = $p['job'] ?? null;
+            if ($job) {
+                $before = $previous->get($p['port'])['job'] ?? null;
+                $seenAt = $before['seen_at'] ?? null;
+                unset($before['seen_at']);
+                // jsonb stores keys sorted: compare without key order.
+                $same = is_array($before) && Arr::sortRecursive($before) === Arr::sortRecursive($job);
+                if (! $same || $seenAt === null) {
+                    $seenAt = now()->timestamp;
+                    // Any change in the job means the agent took the command.
+                    Cache::forget($this->commandKey($agent, $p['port']));
+                }
+                $job['seen_at'] = $seenAt;
+            }
+            if ($p['state'] === 'working') {
+                Cache::forget($this->commandKey($agent, $p['port']));
+            }
             $hello = $p['hello'] ?? null;
             if ($hello) {
                 $hello = [
@@ -167,7 +201,7 @@ class UsbAgents
                 'description' => $p['description'] ?? null,
                 'state' => $p['state'],
                 'hello' => $hello,
-                'job' => $p['job'] ?? null,
+                'job' => $job,
             ];
         })->sortBy('port', SORT_NATURAL)->values()->all();
 
@@ -183,10 +217,14 @@ class UsbAgents
     /**
      * What the USB page shows for a board: what it is, and what the admin can do.
      *
+     * command: the admin's last click the agent has not taken yet
+     * ({kind, age, late}; late = no answer within ACK_SECONDS).
+     * stalled: a running job without news for STALL_SECONDS.
+     *
      * @param  array<string, mixed>  $port
-     * @return array{kind: string, device: ?Device, pending: ?PendingDevice, can_install: bool, needs_confirm: bool}
+     * @return array{kind: string, device: ?Device, pending: ?PendingDevice, can_install: bool, needs_confirm: bool, command: ?array, stalled: bool, device_deleted: bool}
      */
-    public function describe(array $port): array
+    public function describe(array $port, ?UsbAgent $agent = null): array
     {
         $hello = $port['hello'] ?? null;
         $device = null;
@@ -207,14 +245,30 @@ class UsbAgents
                 $kind = 'unconfigured';
             }
         }
-        $working = $port['state'] === 'working';
+        $job = $port['job'] ?? null;
+        $running = $job && ($job['ok'] ?? null) === null;
+        $stalled = $running && isset($job['seen_at'])
+            && now()->timestamp - (int) $job['seen_at'] >= self::STALL_SECONDS;
+        $working = $port['state'] === 'working' && ! $stalled;
+
+        $command = null;
+        if ($agent && ($sent = Cache::get($this->commandKey($agent, (string) $port['port'])))) {
+            $age = max(0, now()->timestamp - (int) $sent['sent_at']);
+            $command = ['kind' => $sent['kind'], 'age' => $age, 'late' => $age >= self::ACK_SECONDS];
+        }
 
         return [
             'kind' => $kind,
             'device' => $device,
             'pending' => $pending,
-            'can_install' => ! $working && in_array($port['state'], ['azra', 'unknown'], true),
+            // A late or stuck command may be sent again.
+            'can_install' => ! $working && ! ($command && ! $command['late'])
+                && in_array($port['state'], ['azra', 'unknown', 'working'], true),
             'needs_confirm' => $kind === 'adopted',
+            'command' => $command,
+            'stalled' => $stalled,
+            // The board still holds the login of a device deleted on the website.
+            'device_deleted' => $kind === 'adopted' && ! $device,
         ];
     }
 
@@ -285,5 +339,18 @@ class UsbAgents
         $prefix = config('mqtt.agents_prefix');
         // Not retained: a command must not run again when the agent reconnects.
         $this->broker->publish("{$prefix}/{$agent->identifier}/cmd", json_encode($command));
+        if (in_array($command['cmd'], ['install', 'provision'], true)) {
+            // The page shows "waiting for the agent" until the agent reports
+            // the job, and an error when it never does (agent stopped, old
+            // agent, port gone): the admin never waits forever.
+            Cache::put($this->commandKey($agent, $command['port']), [
+                'kind' => $command['cmd'], 'sent_at' => now()->timestamp,
+            ], now()->addMinutes(30));
+        }
+    }
+
+    private function commandKey(UsbAgent $agent, string $port): string
+    {
+        return "usb-command:{$agent->identifier}:{$port}";
     }
 }
