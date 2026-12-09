@@ -87,6 +87,7 @@ class Device extends Model
             'booted_at' => 'datetime',
             'outage_started_at' => 'datetime',
             'outage_ended_at' => 'datetime',
+            'chart_settings' => 'array',
         ];
     }
 
@@ -103,6 +104,74 @@ class Device extends Model
     public function readings(): HasMany
     {
         return $this->hasMany(DeviceReading::class);
+    }
+
+    /** Tren window choices, in minutes. */
+    public const CHART_WINDOWS = [15, 30, 60];
+
+    /** Default line colours, in the order of the charted sensors. */
+    public const CHART_COLORS = ['#007774', '#71717a', '#2563eb', '#a16207'];
+
+    /** "Atur grafik" defaults; a device without saved settings uses these. */
+    public const CHART_DEFAULTS = [
+        'window' => 30,          // Tren, minutes (one of CHART_WINDOWS)
+        'y_mode' => 'auto',      // auto | fixed
+        'y_min' => null,
+        'y_max' => null,
+        'show_limits' => true,   // dashed line at each sensor's ALARM limit
+        'hidden' => [],          // sensor keys left out (new sensors show)
+        'colors' => [],          // sensor key => #rrggbb, only the changed ones
+    ];
+
+    /** Sensors with numbers (on/off inputs are not charted), in display order. */
+    public function chartedChannels()
+    {
+        return $this->channels->reject->isDigital()->values();
+    }
+
+    /**
+     * Chart settings in effect: saved values over the defaults, limited to
+     * sensors the device still has. 'colors' holds every charted sensor.
+     *
+     * @return array{window: int, y_mode: string, y_min: ?float, y_max: ?float, show_limits: bool, hidden: list<string>, colors: array<string, string>}
+     */
+    public function chartSettings(): array
+    {
+        $saved = is_array($this->chart_settings) ? $this->chart_settings : [];
+        $s = array_merge(self::CHART_DEFAULTS, array_intersect_key($saved, self::CHART_DEFAULTS));
+        $charted = $this->chartedChannels();
+        $keys = $charted->pluck('key')->all();
+
+        $s['window'] = in_array((int) $s['window'], self::CHART_WINDOWS, true) ? (int) $s['window'] : self::CHART_DEFAULTS['window'];
+        $fixed = $s['y_mode'] === 'fixed' && is_numeric($s['y_min']) && is_numeric($s['y_max']) && (float) $s['y_min'] < (float) $s['y_max'];
+        $s['y_mode'] = $fixed ? 'fixed' : 'auto';
+        $s['y_min'] = $fixed ? (float) $s['y_min'] : null;
+        $s['y_max'] = $fixed ? (float) $s['y_max'] : null;
+        $s['show_limits'] = (bool) $s['show_limits'];
+        $s['hidden'] = array_values(array_intersect(is_array($s['hidden']) ? $s['hidden'] : [], $keys));
+        $saved = is_array($s['colors']) ? $s['colors'] : [];
+        $s['colors'] = [];
+        foreach ($charted as $i => $channel) {
+            $color = $saved[$channel->key] ?? null;
+            $s['colors'][$channel->key] = is_string($color) && preg_match('/\A#[0-9a-f]{6}\z/i', $color)
+                ? strtolower($color)
+                : self::CHART_COLORS[$i % count(self::CHART_COLORS)];
+        }
+
+        return $s;
+    }
+
+    /** What the "Atur grafik" dialog needs to open for this device. */
+    public function chartSettingsPayload(): array
+    {
+        return [
+            'device' => $this->identifier,
+            'name' => $this->name,
+            'url' => route('devices.chart-settings.update', $this),
+            'sensors' => $this->chartedChannels()->map(fn ($c) => ['key' => $c->key, 'label' => $c->label])->all(),
+            'windows' => self::CHART_WINDOWS,
+            'settings' => $this->chartSettings(),
+        ];
     }
 
     public function channels(): HasMany

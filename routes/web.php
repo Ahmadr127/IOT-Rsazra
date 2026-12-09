@@ -27,6 +27,9 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
     Route::post('/devices/pending/{pending}/adopt', [DeviceController::class, 'adopt'])->middleware('permission:devices.manage')->name('devices.adopt.store')->missing($pendingGone);
     Route::patch('/devices/pending/{pending}/ignore', [DeviceController::class, 'ignore'])->middleware('permission:devices.manage')->name('devices.pending.ignore')->missing($pendingGone);
     Route::get('/devices/{device}', [DeviceController::class, 'show'])->middleware('permission:devices.view')->name('devices.show');
+    Route::get('/devices/{device}/trend', [DeviceController::class, 'trend'])->middleware('permission:devices.view')->name('devices.trend');
+    Route::put('/devices/{device}/chart-settings', [DeviceController::class, 'updateChartSettings'])->middleware('permission:charts.manage')->name('devices.chart-settings.update');
+    Route::delete('/devices/{device}/chart-settings', [DeviceController::class, 'resetChartSettings'])->middleware('permission:charts.manage')->name('devices.chart-settings.reset');
     Route::get('/devices/{device}/edit', [DeviceController::class, 'edit'])->middleware('permission:devices.manage')->name('devices.edit');
     Route::put('/devices/{device}', [DeviceController::class, 'update'])->middleware('permission:devices.manage')->name('devices.update');
     Route::patch('/devices/{device}/status', [DeviceController::class, 'updateStatus'])->middleware('permission:devices.manage')->name('devices.status.update');

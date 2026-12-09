@@ -5,6 +5,7 @@
 
     @php
         $tz = now()->inDisplayTz()->format('T');
+        $canManageCharts = Auth::user()->hasPermission('charts.manage');
     @endphp
 
     <div class="space-y-4">
@@ -59,14 +60,16 @@
                 <script type="application/json" id="chart-data">@json($chart)</script>
                 <div class="panel-head">
                     <h2 class="panel-title">Tren{{ $chartDevice ? ' · '.$chartDevice->name : '' }}</h2>
-                    <span class="font-mono text-[0.6875rem] text-zinc-500">{{ $chartMinutes }} menit</span>
+                    <div class="flex items-center gap-3">
+                        <span class="font-mono text-[0.6875rem] text-zinc-500"><span id="trend-minutes">{{ $chartMinutes }}</span> menit</span>
+                        @if ($chartDevice && $canManageCharts)
+                            <button type="button" class="text-xs text-azra-500 hover:text-azra-700 hover:underline" data-chart-settings="{{ json_encode($chartDevice->chartSettingsPayload()) }}" onclick="window.dispatchEvent(new CustomEvent('open-chart-settings', { detail: this }))">Atur grafik</button>
+                        @endif
+                    </div>
                 </div>
                 <div class="panel-body">
-                    @if ($chart['points'] === 0)
-                        <p class="flex h-64 items-center justify-center text-sm text-zinc-500">Tidak ada pembacaan dalam {{ $chartMinutes }} menit terakhir.</p>
-                    @else
-                        <div class="h-64"><canvas id="tempChart" role="img" aria-label="Grafik tren pembacaan sensor"></canvas></div>
-                    @endif
+                    <p id="trend-empty" class="{{ $chart['points'] === 0 ? 'flex' : 'hidden' }} h-64 items-center justify-center text-sm text-zinc-500">Tidak ada pembacaan dalam <span class="trend-minutes-text mx-1">{{ $chartMinutes }}</span> menit terakhir.</p>
+                    <div id="trend-wrap" class="h-64 {{ $chart['points'] === 0 ? 'hidden' : '' }}"><canvas id="tempChart" role="img" aria-label="Grafik tren pembacaan sensor"></canvas></div>
                 </div>
             </section>
 
@@ -98,8 +101,6 @@
         (() => {
             let chart = null;
             const mono = { family: '"IBM Plex Mono", ui-monospace, monospace', size: 10 };
-
-            const colors = ['#007774', '#71717a', '#2563eb', '#a16207'];
 
             // Readings kept by the page, per sensor: Map(epoch ms -> value).
             // They survive a refresh of the panel, so the dense live points
@@ -147,11 +148,24 @@
                 .sort((a, b) => a[0] - b[0])
                 .map(([x, y]) => ({ x, y }));
 
-            // A line per sensor, then a dashed limit line for each sensor that has an upper limit.
+            // A line per shown sensor, then a dashed limit line for each shown
+            // sensor that has an upper limit (unless limit lines are off).
+            // Colours, hidden sensors and limit lines come from "Atur grafik".
+            // Hidden sensors keep their readings in the store.
             function datasetsFor(data) {
-                const lines = data.series.map((s, i) => ({ label: s.label, key: s.key, data: pointsOf(s.key), borderColor: colors[i % colors.length], backgroundColor: colors[i % colors.length], borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }));
-                const limits = data.series.filter(s => s.max !== null).map(s => ({ label: 'Batas ' + s.label, limit: s.max, data: [], borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
+                const st = data.settings ?? {};
+                const shown = data.series.filter(s => !(st.hidden ?? []).includes(s.key));
+                const fallback = ['#007774', '#71717a', '#2563eb', '#a16207'];
+                const color = (s, i) => st.colors?.[s.key] ?? fallback[i % fallback.length];
+                const lines = shown.map((s, i) => ({ label: s.label, key: s.key, data: pointsOf(s.key), borderColor: color(s, i), backgroundColor: color(s, i), borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }));
+                const limits = st.show_limits === false ? [] : shown.filter(s => s.max !== null).map(s => ({ label: 'Batas ' + s.label, limit: s.max, data: [], borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
                 return [...lines, ...limits];
+            }
+
+            // Fixed Y axis from "Atur grafik", or Chart.js picks it.
+            function yRange(data) {
+                const st = data.settings ?? {};
+                return st.y_mode === 'fixed' ? { min: st.y_min, max: st.y_max } : { min: undefined, max: undefined };
             }
 
             // Slides the time axis to end now; the line simply ends at the
@@ -160,6 +174,11 @@
                 const data = chartData();
                 if (!chart || !data.windowMs) return;
                 prune(data.windowMs);
+                // "No readings in the last N minutes" while the window is empty.
+                const has = (data.series ?? []).some(s => (store.get(s.key)?.size ?? 0) > 0);
+                document.getElementById('trend-empty')?.classList.toggle('hidden', has);
+                document.getElementById('trend-empty')?.classList.toggle('flex', !has);
+                document.getElementById('trend-wrap')?.classList.toggle('hidden', !has);
                 const max = serverNow();
                 const min = max - data.windowMs;
                 chart.options.scales.x.min = min;
@@ -200,7 +219,7 @@
                         },
                         scales: {
                             x: { type: 'linear', afterBuildTicks: fiveMinuteTicks, ticks: { color: '#71717a', font: mono, maxRotation: 0, callback: hhmm }, grid: { display: false }, border: { color: '#e4e4e7' } },
-                            y: { ticks: { color: '#71717a', font: mono, callback: v => v + (data.unit === '°C' ? '°' : '') }, grid: { color: '#f4f4f5' }, border: { display: false } },
+                            y: { ...yRange(data), ticks: { color: '#71717a', font: mono, callback: v => v + (data.unit === '°C' ? '°' : '') }, grid: { color: '#f4f4f5' }, border: { display: false } },
                         },
                     },
                 });
@@ -220,10 +239,36 @@
             // Keep the window moving while nothing arrives.
             setInterval(redraw, 10000);
 
+            // "Atur grafik" saved: fetch the data again (the window may be
+            // longer than what the page holds) and draw the chart anew.
+            document.addEventListener('chart-settings:saved', async ({ detail }) => {
+                const data = chartData();
+                if (!data.url || detail.device !== data.device) return;
+                let next;
+                try {
+                    const response = await fetch(data.url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(10000) });
+                    if (!response.ok) throw new Error(response.status);
+                    next = await response.json();
+                } catch (error) {
+                    // Server unreachable: apply the settings to what the page has.
+                    next = { ...data, settings: detail.settings, minutes: detail.settings.window, windowMs: detail.settings.window * 60000 };
+                }
+                if (next.device !== chartData().device) return;
+                document.getElementById('chart-data').textContent = JSON.stringify(next);
+                document.getElementById('trend-minutes').textContent = next.minutes;
+                document.querySelectorAll('.trend-minutes-text').forEach(el => { el.textContent = next.minutes; });
+                chart?.destroy();
+                chart = null;
+                renderChart();
+            });
+
             renderChart();
             document.addEventListener('live-refresh:before-swap', () => { chart?.destroy(); chart = null; });
             document.addEventListener('live-refresh:swapped', renderChart);
         })();
     </script>
     @include('partials.live-refresh', ['ids' => ['ops-summary', 'ops-devices', 'ops-chart', 'ops-events']])
+    @if ($canManageCharts)
+        @include('partials.chart-settings-modal')
+    @endif
 </x-app-layout>

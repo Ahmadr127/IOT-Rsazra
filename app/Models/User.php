@@ -21,6 +21,8 @@ class User extends Authenticatable
         'users.manage' => [self::ROLE_ADMIN],
         'devices.view' => [self::ROLE_ADMIN, self::ROLE_OPERATOR, self::ROLE_VIEWER],
         'devices.manage' => [self::ROLE_ADMIN, self::ROLE_OPERATOR],
+        // "Atur grafik": everybody sees a device's chart settings, only admins change them.
+        'charts.manage' => [self::ROLE_ADMIN],
         'telemetry.view' => [self::ROLE_ADMIN, self::ROLE_OPERATOR, self::ROLE_VIEWER],
         'commands.view' => [self::ROLE_ADMIN, self::ROLE_OPERATOR, self::ROLE_VIEWER],
         'commands.create' => [self::ROLE_ADMIN, self::ROLE_OPERATOR],

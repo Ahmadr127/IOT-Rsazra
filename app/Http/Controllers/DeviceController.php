@@ -8,10 +8,14 @@ use App\Models\PendingDevice;
 use App\Services\DeviceAdoption;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Support\DeviceSetup;
+use App\Support\TrendChart;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Throwable;
 
@@ -37,9 +41,6 @@ class DeviceController extends Controller
 
         return view('devices.show', compact('device', 'current', 'recentEvents', 'history'));
     }
-
-    /** Line colours for history series, in channel order. */
-    private const SERIES_COLORS = ['#007774', '#71717a', '#2563eb', '#a16207'];
 
     /**
      * History per channel from the hourly summaries, in three ranges: last
@@ -68,12 +69,12 @@ class DeviceController extends Controller
         $units = $charted->pluck('unit')->unique();
         $unit = $units->count() === 1 ? $units->first() : ($charted->isEmpty() ? '°C' : '');
         $lines = [];
-        foreach ($charted as $i => $channel) {
+        // Colours, hidden sensors, limit lines and the Y axis come from the
+        // device's chart settings ("Atur grafik"), applied by the page.
+        foreach ($charted as $channel) {
             $suffix = $unit === '' ? " ({$channel->unit})" : '';
-            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} rata-rata{$suffix}", 'col' => 'value_avg',
-                'color' => self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => false];
-            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi{$suffix}", 'col' => 'value_max',
-                'color' => self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => true];
+            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} rata-rata{$suffix}", 'col' => 'value_avg', 'dashed' => false];
+            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi{$suffix}", 'col' => 'value_max', 'dashed' => true];
         }
 
         $series = function ($rows, string $keyFormat, string $labelFormat) use ($lines, $unit) {
@@ -94,17 +95,89 @@ class DeviceController extends Controller
                 'labels' => $groups->map(fn ($g) => $g->first()->at->format($labelFormat))->values()->all(),
                 'unit' => $unit,
                 'datasets' => array_map(fn ($line) => [
-                    'label' => $line['label'], 'color' => $line['color'], 'dashed' => $line['dashed'],
+                    'key' => $line['key'], 'label' => $line['label'], 'dashed' => $line['dashed'],
                     'data' => $groups->map(fn ($g) => $value($g, $line['key'], $line['col']))->values()->all(),
                 ], $lines),
             ];
         };
 
         return [
+            // Upper alarm limit per sensor, for the dashed limit lines.
+            'limits' => $charted->map(fn ($c) => ['key' => $c->key, 'label' => $c->label, 'max' => $c->rule_max === null ? null : (float) $c->rule_max])->all(),
             '24h' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDay()))->values(), 'Y-m-d H', 'H:00'),
             '30d' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDays(30)))->values(), 'Y-m-d', 'd/m'),
             '12m' => $series($rows, 'Y-m', 'M Y'),
         ];
+    }
+
+    /** Tren data as JSON: the device's window, or ?minutes= (at most 60). */
+    public function trend(Request $request, Device $device): JsonResponse
+    {
+        $minutes = $request->filled('minutes') ? (int) $request->query('minutes') : null;
+
+        return response()->json(TrendChart::for($device, $minutes));
+    }
+
+    /** "Atur grafik": save this device's chart settings (admin only). */
+    public function updateChartSettings(Request $request, Device $device): JsonResponse
+    {
+        $device->load('channels');
+        $keys = $device->chartedChannels()->pluck('key')->all();
+        $data = $request->validate([
+            'window' => ['required', 'integer', Rule::in(Device::CHART_WINDOWS)],
+            'y_mode' => ['required', Rule::in(['auto', 'fixed'])],
+            'y_min' => ['nullable', 'required_if:y_mode,fixed', 'numeric', 'between:-1000000,1000000'],
+            'y_max' => ['nullable', 'required_if:y_mode,fixed', 'numeric', 'between:-1000000,1000000'],
+            'show_limits' => ['required', 'boolean'],
+            'hidden' => ['present', 'array'],
+            'hidden.*' => ['string', 'distinct', Rule::in($keys)],
+            'colors' => ['present', 'array'],
+            'colors.*' => ['string', 'regex:/\A#[0-9a-fA-F]{6}\z/'],
+        ], [
+            'window.in' => 'Rentang waktu harus 15, 30 atau 60 menit.',
+            'y_min.required_if' => 'Isi nilai minimum sumbu Y.',
+            'y_max.required_if' => 'Isi nilai maksimum sumbu Y.',
+            'hidden.*.in' => 'Sensor tidak dikenal untuk perangkat ini.',
+            'colors.*.regex' => 'Warna harus berformat #rrggbb.',
+        ]);
+        $fixed = $data['y_mode'] === 'fixed';
+        $unknown = array_diff(array_keys($data['colors']), $keys);
+        if ($fixed && (float) $data['y_min'] >= (float) $data['y_max']) {
+            throw ValidationException::withMessages(['y_max' => 'Nilai maksimum sumbu Y harus lebih besar dari minimum.']);
+        }
+        if ($unknown) {
+            throw ValidationException::withMessages(['colors' => 'Sensor tidak dikenal untuk perangkat ini.']);
+        }
+
+        // Only colours that differ from the default are kept, so a sensor
+        // keeps following the palette until somebody picks a colour for it.
+        $defaults = $device->forceFill(['chart_settings' => null])->chartSettings()['colors'];
+        $colors = [];
+        foreach ($data['colors'] as $key => $color) {
+            if (strtolower($color) !== $defaults[$key]) {
+                $colors[$key] = strtolower($color);
+            }
+        }
+
+        $device->forceFill(['chart_settings' => [
+            'window' => (int) $data['window'],
+            'y_mode' => $data['y_mode'],
+            'y_min' => $fixed ? (float) $data['y_min'] : null,
+            'y_max' => $fixed ? (float) $data['y_max'] : null,
+            'show_limits' => (bool) $data['show_limits'],
+            'hidden' => array_values($data['hidden']),
+            'colors' => $colors,
+        ]])->save();
+
+        return response()->json(['settings' => $device->chartSettings()]);
+    }
+
+    /** "Kembalikan bawaan": back to the default chart settings. */
+    public function resetChartSettings(Device $device): JsonResponse
+    {
+        $device->forceFill(['chart_settings' => null])->save();
+
+        return response()->json(['settings' => $device->load('channels')->chartSettings()]);
     }
 
     public function edit(Device $device): View

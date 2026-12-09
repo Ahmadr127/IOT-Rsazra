@@ -11,6 +11,7 @@
     @php
         $tz = now()->inDisplayTz()->format('T');
         $canManage = Auth::user()->hasPermission('devices.manage');
+        $canManageCharts = Auth::user()->hasPermission('charts.manage');
     @endphp
 
     <div class="space-y-4">
@@ -57,12 +58,18 @@
         {{-- Long-term history from hourly summaries --}}
         <section class="panel" x-data="{ range: '24h' }">
             <script type="application/json" id="history-data">@json($history)</script>
+            <script type="application/json" id="chart-settings-data">@json($device->chartSettings())</script>
             <div class="panel-head">
                 <h2 class="panel-title">Riwayat pembacaan</h2>
+                <div class="flex items-center gap-3">
+                @if ($canManageCharts && $device->chartedChannels()->isNotEmpty())
+                    <button type="button" class="text-xs text-azra-500 hover:text-azra-700 hover:underline" data-chart-settings="{{ json_encode($device->chartSettingsPayload()) }}" onclick="window.dispatchEvent(new CustomEvent('open-chart-settings', { detail: this }))">Atur grafik</button>
+                @endif
                 <div class="flex overflow-hidden rounded border border-zinc-300 text-xs">
                     @foreach (['24h' => '24 jam', '30d' => '30 hari', '12m' => '12 bulan'] as $key => $label)
                         <button type="button" class="px-2.5 py-1" :class="range === '{{ $key }}' ? 'bg-azra-500 text-white' : 'bg-white text-zinc-600 hover:bg-azra-50'" @click="range = '{{ $key }}'; window.showHistory('{{ $key }}')">{{ $label }}</button>
                     @endforeach
+                </div>
                 </div>
             </div>
             <div class="panel-body">
@@ -176,8 +183,36 @@
             const empty = document.getElementById('history-empty');
             const mono = { family: '"IBM Plex Mono", ui-monospace, monospace', size: 10 };
             let chart = null;
+            let current = '24h';
+            // "Atur grafik": colours, hidden sensors, limit lines, fixed Y axis.
+            let settings = JSON.parse(document.getElementById('chart-settings-data').textContent);
+
+            // Average and highest line per shown sensor in the sensor's colour,
+            // then a red dashed line at each shown sensor's upper alarm limit.
+            function datasetsFor(d) {
+                const hidden = settings.hidden ?? [];
+                const lines = d.datasets.filter(ds => !hidden.includes(ds.key)).map(ds => {
+                    const color = settings.colors?.[ds.key] ?? '#007774';
+                    return {
+                        label: ds.label, data: ds.data, borderColor: color, backgroundColor: color,
+                        borderWidth: ds.dashed ? 1 : 1.5, borderDash: ds.dashed ? [4, 4] : [],
+                        pointRadius: ds.dashed || d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: true,
+                    };
+                });
+                const limits = settings.show_limits === false ? [] : (all.limits ?? [])
+                    .filter(l => l.max !== null && !hidden.includes(l.key))
+                    .map(l => ({ label: 'Batas ' + l.label, data: d.labels.map(() => l.max), borderColor: '#dc2626', backgroundColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
+                return [...lines, ...limits];
+            }
+
+            document.addEventListener('chart-settings:saved', ({ detail }) => {
+                if (detail.device !== @json($device->identifier)) return;
+                settings = detail.settings;
+                window.showHistory(current);
+            });
 
             window.showHistory = (range) => {
+                current = range;
                 const d = all[range];
                 const has = d.labels.length > 0;
                 canvas.parentElement.classList.toggle('hidden', !has);
@@ -188,14 +223,7 @@
                 if (!has || !window.Chart) return;
                 chart = new Chart(canvas, {
                     type: 'line',
-                    data: {
-                        labels: d.labels,
-                        datasets: d.datasets.map(ds => ({
-                            label: ds.label, data: ds.data, borderColor: ds.color, backgroundColor: ds.color,
-                            borderWidth: ds.dashed ? 1 : 1.5, borderDash: ds.dashed ? [4, 4] : [],
-                            pointRadius: ds.dashed || d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: true,
-                        })),
-                    },
+                    data: { labels: d.labels, datasets: datasetsFor(d) },
                     options: {
                         animation: false,
                         maintainAspectRatio: false,
@@ -203,7 +231,7 @@
                         plugins: { legend: { position: 'top', align: 'end', labels: { color: '#52525b', boxWidth: 10, boxHeight: 2, font: mono } } },
                         scales: {
                             x: { ticks: { color: '#71717a', font: mono, maxTicksLimit: 12, maxRotation: 0 }, grid: { display: false }, border: { color: '#e4e4e7' } },
-                            y: { ticks: { color: '#71717a', font: mono, callback: v => v + (d.unit === '°C' ? '°' : ' ' + d.unit) }, grid: { color: '#f4f4f5' }, border: { display: false } },
+                            y: { ...(settings.y_mode === 'fixed' ? { min: settings.y_min, max: settings.y_max } : {}), ticks: { color: '#71717a', font: mono, callback: v => v + (d.unit === '°C' ? '°' : ' ' + d.unit) }, grid: { color: '#f4f4f5' }, border: { display: false } },
                         },
                     },
                 });
@@ -212,4 +240,7 @@
         })();
     </script>
     @include('partials.live-refresh', ['ids' => ['device-monitoring', 'device-events'], 'only' => [$device->identifier]])
+    @if ($canManageCharts)
+        @include('partials.chart-settings-modal')
+    @endif
 </x-app-layout>

@@ -160,6 +160,6 @@ class ServerSideConditionTest extends TestCase
             ->get(route('devices.show', $device))
             ->assertOk()
             ->assertSee('Riwayat pembacaan')
-            ->assertSee('"label":"INLET rata-rata","color":"#007774","dashed":false,"data":[25', false);
+            ->assertSee('"key":"in","label":"INLET rata-rata","dashed":false,"data":[25', false);
     }
 }
