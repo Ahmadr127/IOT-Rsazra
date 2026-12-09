@@ -10,7 +10,7 @@
 
         <ol class="list-decimal space-y-1 pl-5 text-sm text-zinc-700">
             <li>Klik <b>Unduh</b> di browser pada PC tempat ESP dicolok. File <code class="font-mono">{{ $filename }}</code> masuk ke folder Downloads.</li>
-            <li>Agent (sudah dipasang sekali dengan <code class="font-mono">install-startup.ps1</code> sebagai administrator) mengambil file itu dalam beberapa detik, menyimpannya, lalu menghapusnya dari Downloads. Agent muncul ONLINE di halaman Pasang via USB.</li>
+            <li>Agent (dipasang sekali dengan klik dua kali <code class="font-mono">azra-usb-agent.exe</code>, sebelum atau sesudah mengunduh) mengambil file itu dalam beberapa detik, menyimpannya, lalu menghapusnya dari Downloads. Agent muncul ONLINE di halaman Pasang via USB.</li>
             <li>Bila agent berjalan di PC lain (bukan PC server), ubah <code class="font-mono">broker_host</code> dan <code class="font-mono">website_url</code> ke alamat PC server sebelum mengunduh.</li>
         </ol>
 
