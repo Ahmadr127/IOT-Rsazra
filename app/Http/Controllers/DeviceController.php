@@ -123,6 +123,9 @@ class DeviceController extends Controller
     {
         $device->load('channels');
         $keys = $device->chartedChannels()->pluck('key')->all();
+        if (is_array($request->input('colors'))) {
+            $request->merge(['colors' => array_map(fn ($c) => is_string($c) ? strtolower($c) : $c, $request->input('colors'))]);
+        }
         $data = $request->validate([
             'window' => ['required', 'integer', Rule::in(Device::CHART_WINDOWS)],
             'y_mode' => ['required', Rule::in(['auto', 'fixed'])],
@@ -132,13 +135,13 @@ class DeviceController extends Controller
             'hidden' => ['present', 'array'],
             'hidden.*' => ['string', 'distinct', Rule::in($keys)],
             'colors' => ['present', 'array'],
-            'colors.*' => ['string', 'regex:/\A#[0-9a-fA-F]{6}\z/'],
+            'colors.*' => ['string', Rule::in(array_keys(Device::CHART_PALETTE))],
         ], [
             'window.in' => 'Rentang waktu harus 15, 30 atau 60 menit.',
             'y_min.required_if' => 'Isi nilai minimum sumbu Y.',
             'y_max.required_if' => 'Isi nilai maksimum sumbu Y.',
             'hidden.*.in' => 'Sensor tidak dikenal untuk perangkat ini.',
-            'colors.*.regex' => 'Warna harus berformat #rrggbb.',
+            'colors.*.in' => 'Pilih salah satu warna yang tersedia.',
         ]);
         $fixed = $data['y_mode'] === 'fixed';
         $unknown = array_diff(array_keys($data['colors']), $keys);

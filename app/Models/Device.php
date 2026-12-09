@@ -109,8 +109,49 @@ class Device extends Model
     /** Tren window choices, in minutes. */
     public const CHART_WINDOWS = [15, 30, 60];
 
-    /** Default line colours, in the order of the charted sensors. */
-    public const CHART_COLORS = ['#007774', '#71717a', '#2563eb', '#a16207'];
+    /**
+     * Line colours an admin can pick in "Atur grafik" (hex => name). Saving
+     * accepts only these; colours saved before this list existed still draw.
+     */
+    public const CHART_PALETTE = [
+        '#007774' => 'Teal',
+        '#dc2626' => 'Merah',
+        '#16a34a' => 'Hijau',
+        '#2563eb' => 'Biru',
+        '#eab308' => 'Kuning',
+        '#ea580c' => 'Oranye',
+        '#7c3aed' => 'Ungu',
+        '#6b7280' => 'Abu-abu',
+        '#1f2937' => 'Hitam',
+    ];
+
+    /** Default line colours, in the order of the charted sensors (all from CHART_PALETTE). */
+    public const CHART_COLORS = ['#007774', '#6b7280', '#2563eb', '#ea580c'];
+
+    /** The palette colour closest to $hex (RGB distance), for colours saved before the palette. */
+    public static function nearestChartColor(string $hex): string
+    {
+        $hex = strtolower($hex);
+        if (isset(self::CHART_PALETTE[$hex])) {
+            return $hex;
+        }
+        if (! preg_match('/\A#[0-9a-f]{6}\z/', $hex)) {
+            return self::CHART_COLORS[0];
+        }
+        $rgb = fn (string $h) => array_map('hexdec', str_split(substr($h, 1), 2));
+        [$r, $g, $b] = $rgb($hex);
+        $best = null;
+        $bestDistance = PHP_INT_MAX;
+        foreach (array_keys(self::CHART_PALETTE) as $candidate) {
+            [$cr, $cg, $cb] = $rgb($candidate);
+            $distance = ($r - $cr) ** 2 + ($g - $cg) ** 2 + ($b - $cb) ** 2;
+            if ($distance < $bestDistance) {
+                [$best, $bestDistance] = [$candidate, $distance];
+            }
+        }
+
+        return $best;
+    }
 
     /** "Atur grafik" defaults; a device without saved settings uses these. */
     public const CHART_DEFAULTS = [
@@ -170,7 +211,11 @@ class Device extends Model
             'url' => route('devices.chart-settings.update', $this),
             'sensors' => $this->chartedChannels()->map(fn ($c) => ['key' => $c->key, 'label' => $c->label])->all(),
             'windows' => self::CHART_WINDOWS,
-            'settings' => $this->chartSettings(),
+            'palette' => collect(self::CHART_PALETTE)->map(fn ($name, $hex) => ['hex' => $hex, 'name' => $name])->values()->all(),
+            'settings' => $settings = $this->chartSettings(),
+            // What the dialog preselects: a colour saved before the palette
+            // existed shows as the nearest palette colour.
+            'choices' => array_map(self::nearestChartColor(...), $settings['colors']),
         ];
     }
 

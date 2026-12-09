@@ -25,7 +25,7 @@ class ChartSettingsTest extends TestCase
         $this->assertTrue($s['show_limits']);
         $this->assertSame([], $s['hidden']);
         // Palette colours in sensor order; the on/off input is not charted.
-        $this->assertSame(['in' => '#007774', 'out' => '#71717a'], $s['colors']);
+        $this->assertSame(['in' => '#007774', 'out' => '#6b7280'], $s['colors']);
     }
 
     public function test_saved_settings_drop_sensors_the_device_no_longer_has(): void
@@ -36,7 +36,7 @@ class ChartSettingsTest extends TestCase
         $s = $device->fresh()->chartSettings();
         $this->assertSame(30, $s['window']);
         $this->assertSame(['out'], $s['hidden']);
-        $this->assertSame(['in' => '#abcdef', 'out' => '#71717a'], $s['colors']);
+        $this->assertSame(['in' => '#abcdef', 'out' => '#6b7280'], $s['colors']);
     }
 
     public function test_admin_can_save_and_reset_the_settings(): void
@@ -46,11 +46,11 @@ class ChartSettingsTest extends TestCase
         $this->asRole(User::ROLE_ADMIN)
             ->putJson(route('devices.chart-settings.update', $device), $this->valid([
                 'window' => 60, 'y_mode' => 'fixed', 'y_min' => 10, 'y_max' => 40, 'show_limits' => false,
-                'hidden' => ['out'], 'colors' => ['in' => '#FF0000', 'out' => '#71717a'],
+                'hidden' => ['out'], 'colors' => ['in' => '#DC2626', 'out' => '#6b7280'],
             ]))
             ->assertOk()
             ->assertJsonPath('settings.window', 60)
-            ->assertJsonPath('settings.colors.in', '#ff0000');
+            ->assertJsonPath('settings.colors.in', '#dc2626');
 
         $stored = $device->fresh()->chart_settings;
         $this->assertSame(60, $stored['window']);
@@ -60,7 +60,7 @@ class ChartSettingsTest extends TestCase
         $this->assertFalse($stored['show_limits']);
         $this->assertSame(['out'], $stored['hidden']);
         // Only the colour that differs from the palette is kept.
-        $this->assertSame(['in' => '#ff0000'], $stored['colors']);
+        $this->assertSame(['in' => '#dc2626'], $stored['colors']);
 
         $this->deleteJson(route('devices.chart-settings.reset', $device))
             ->assertOk()
@@ -80,12 +80,48 @@ class ChartSettingsTest extends TestCase
         $this->putJson($url, $this->valid(['y_mode' => 'fixed', 'y_min' => null, 'y_max' => 30]))->assertJsonValidationErrors('y_min');
         $this->putJson($url, $this->valid(['colors' => ['in' => 'red']]))->assertJsonValidationErrors('colors.in');
         $this->putJson($url, $this->valid(['colors' => ['in' => '#12345']]))->assertJsonValidationErrors('colors.in');
+        // Only palette colours can be saved now, even if well-formed.
+        $this->putJson($url, $this->valid(['colors' => ['in' => '#ff0000']]))
+            ->assertJsonValidationErrors(['colors.in' => 'Pilih salah satu warna yang tersedia.']);
         $this->putJson($url, $this->valid(['hidden' => ['nope']]))->assertJsonValidationErrors('hidden.0');
         // The on/off input is not a charted sensor.
         $this->putJson($url, $this->valid(['hidden' => ['door']]))->assertJsonValidationErrors('hidden.0');
-        $this->putJson($url, $this->valid(['colors' => ['nope' => '#000000']]))->assertJsonValidationErrors('colors');
+        $this->putJson($url, $this->valid(['colors' => ['nope' => '#dc2626']]))->assertJsonValidationErrors('colors');
 
         $this->assertNull($device->fresh()->chart_settings);
+    }
+
+    public function test_every_default_colour_is_in_the_palette(): void
+    {
+        foreach (Device::CHART_COLORS as $color) {
+            $this->assertArrayHasKey($color, Device::CHART_PALETTE);
+        }
+    }
+
+    public function test_colour_saved_before_the_palette_still_draws_and_maps_to_nearest_palette_colour(): void
+    {
+        $device = $this->makeDevice();
+        // #ff0000 and #a16207 were possible with the old free colour picker.
+        $device->forceFill(['chart_settings' => ['colors' => ['in' => '#ff0000', 'out' => '#a16207']]])->save();
+        $device = $device->fresh();
+
+        // Charts keep the stored colour as it is.
+        $this->assertSame(['in' => '#ff0000', 'out' => '#a16207'], $device->chartSettings()['colors']);
+        $this->asRole(User::ROLE_ADMIN)
+            ->getJson(route('devices.trend', $device))
+            ->assertOk()
+            ->assertJsonPath('settings.colors.in', '#ff0000');
+
+        // The dialog preselects the nearest palette colour.
+        $payload = $device->chartSettingsPayload();
+        $this->assertSame(['in' => '#dc2626', 'out' => '#ea580c'], $payload['choices']);
+        $this->assertCount(count(Device::CHART_PALETTE), $payload['palette']);
+        $this->assertSame(['hex' => '#dc2626', 'name' => 'Merah'], $payload['palette'][1]);
+
+        // Saving that preselection is accepted.
+        $this->putJson(route('devices.chart-settings.update', $device), $this->valid(['colors' => $payload['choices']]))
+            ->assertOk()
+            ->assertJsonPath('settings.colors.out', '#ea580c');
     }
 
     public function test_operator_and_viewer_cannot_change_the_settings(): void
@@ -157,7 +193,7 @@ class ChartSettingsTest extends TestCase
     {
         return array_merge([
             'window' => 30, 'y_mode' => 'auto', 'y_min' => null, 'y_max' => null,
-            'show_limits' => true, 'hidden' => [], 'colors' => ['in' => '#007774', 'out' => '#71717a'],
+            'show_limits' => true, 'hidden' => [], 'colors' => ['in' => '#007774', 'out' => '#6b7280'],
         ], $overrides);
     }
 

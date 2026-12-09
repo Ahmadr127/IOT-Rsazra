@@ -14,6 +14,7 @@
         url: '',
         sensors: [],
         windows: [15, 30, 60],
+        palette: [],
         form: { window: 30, y_mode: 'auto', y_min: '', y_max: '', show_limits: true, hidden: [], colors: {} },
         errors: [],
         busy: false,
@@ -27,6 +28,14 @@
             this.url = data.url;
             this.sensors = data.sensors;
             this.windows = data.windows;
+            this.palette = data.palette ?? [];
+            // A colour saved before the palette existed preselects the nearest
+            // palette colour (worked out by the server), so the next save keeps it close.
+            const allowed = this.palette.map(p => p.hex);
+            const colors = {};
+            for (const [key, hex] of Object.entries(s.colors)) {
+                colors[key] = allowed.includes(hex) ? hex : (data.choices?.[key] ?? allowed[0]);
+            }
             this.form = {
                 window: s.window,
                 y_mode: s.y_mode,
@@ -34,7 +43,7 @@
                 y_max: s.y_max ?? '',
                 show_limits: s.show_limits,
                 hidden: [...s.hidden],
-                colors: { ...s.colors },
+                colors,
             };
             this.errors = [];
             this.$dispatch('open-modal', 'chart-settings');
@@ -136,14 +145,23 @@
                     <p class="label">Sensor yang ditampilkan</p>
                     <ul class="mt-1.5 divide-y divide-zinc-100 rounded border border-zinc-200">
                         <template x-for="sensor in sensors" :key="sensor.key">
-                            <li class="flex items-center justify-between gap-3 px-3 py-1.5">
+                            <li class="space-y-1.5 px-3 py-2">
                                 <label class="flex min-w-0 items-center gap-2 text-sm text-zinc-700">
                                     <input type="checkbox" :checked="isShown(sensor.key)" @change="toggle(sensor.key)" class="rounded border-zinc-300 text-azra-500 focus:ring-azra-500">
                                     <span class="truncate" x-text="sensor.label"></span>
                                 </label>
-                                <label class="flex items-center gap-1.5 text-xs text-zinc-500">Warna
-                                    <input type="color" x-model="form.colors[sensor.key]" class="h-7 w-10 cursor-pointer rounded border border-zinc-300 bg-white p-0.5">
-                                </label>
+                                {{-- Colour: one radio per palette colour, shown as a swatch. --}}
+                                <div role="radiogroup" :aria-label="'Warna garis ' + sensor.label" class="flex flex-wrap items-center gap-1.5 pl-6">
+                                    <template x-for="c in palette" :key="c.hex">
+                                        <label class="cursor-pointer" :title="c.name">
+                                            <input type="radio" class="peer sr-only" :name="'color-' + sensor.key" :value="c.hex" x-model="form.colors[sensor.key]" :aria-label="c.name">
+                                            <span class="flex h-6 w-6 items-center justify-center rounded-full ring-offset-2 transition peer-checked:ring-2 peer-checked:ring-azra-500 peer-focus-visible:ring-2 peer-focus-visible:ring-zinc-400" :style="'background-color: ' + c.hex">
+                                                <svg x-show="form.colors[sensor.key] === c.hex" class="h-3.5 w-3.5 text-white" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-8 8a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L8 12.6l7.3-7.3a1 1 0 0 1 1.4 0Z" clip-rule="evenodd"/></svg>
+                                            </span>
+                                        </label>
+                                    </template>
+                                    <span class="ml-1 text-xs text-zinc-500" x-text="palette.find(c => c.hex === form.colors[sensor.key])?.name ?? ''"></span>
+                                </div>
                             </li>
                         </template>
                     </ul>

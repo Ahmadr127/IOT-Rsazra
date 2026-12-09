@@ -155,7 +155,7 @@
             function datasetsFor(data) {
                 const st = data.settings ?? {};
                 const shown = data.series.filter(s => !(st.hidden ?? []).includes(s.key));
-                const fallback = ['#007774', '#71717a', '#2563eb', '#a16207'];
+                const fallback = @json(\App\Models\Device::CHART_COLORS);
                 const color = (s, i) => st.colors?.[s.key] ?? fallback[i % fallback.length];
                 const lines = shown.map((s, i) => ({ label: s.label, key: s.key, data: pointsOf(s.key), borderColor: color(s, i), backgroundColor: color(s, i), borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }));
                 const limits = st.show_limits === false ? [] : shown.filter(s => s.max !== null).map(s => ({ label: 'Batas ' + s.label, limit: s.max, data: [], borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
