@@ -33,6 +33,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <MQTT.h>
 #include <Preferences.h>
 #include <WiFiManager.h>
@@ -59,7 +60,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.3.0"
+#define FW_VERSION "2.3.1"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -684,8 +685,41 @@ const char* mqttFailureReason() {
   }
 }
 
-// A "name.local" server address needs no extra code: the ESP32 network stack
-// resolves .local names with mDNS on every connect.
+// A "name.local" server address (e.g. the laptop's own name) is resolved with
+// ESPmDNS. The network stack's built-in .local lookup is not enough: it asks
+// from a random port and only takes a unicast answer, but Windows answers by
+// multicast to port 5353 only, so the board never learned the laptop's IP and
+// could not reach the broker. The address is looked up again after a failed
+// connect, because the laptop's IP changes with the network.
+IPAddress mqttLocalIp;  // INADDR_NONE until a .local server was found
+
+bool mqttHostIsLocal() {
+  size_t len = strlen(net.mqttHost);
+  return len > 6 && strcasecmp(net.mqttHost + len - 6, ".local") == 0;
+}
+
+void resolveLocalMqttHost() {
+  static bool mdnsStarted = false;
+  if (!mdnsStarted) {
+    char name[16];
+    snprintf(name, sizeof(name), "azra-%s", claimCode());
+    mdnsStarted = MDNS.begin(name);
+    if (!mdnsStarted) Serial.println("[MQTT] mDNS tidak bisa dimulai");
+  }
+  char host[sizeof(net.mqttHost)];
+  strlcpy(host, net.mqttHost, sizeof(host));
+  host[strlen(host) - 6] = '\0';  // queryHost wants the name without ".local"
+  IPAddress ip = mdnsStarted ? MDNS.queryHost(host, 2000) : INADDR_NONE;
+  if (ip == INADDR_NONE) {
+    // Fall back to the network stack's own lookup (works on some networks).
+    Serial.printf("[MQTT] %s tidak ditemukan lewat mDNS (server mati atau beda jaringan?)\n", net.mqttHost);
+    mqtt.setHost(net.mqttHost, net.mqttPort);
+    return;
+  }
+  Serial.printf("[MQTT] %s = %s\n", net.mqttHost, ip.toString().c_str());
+  mqttLocalIp = ip;
+  mqtt.setHost(ip, net.mqttPort);
+}
 
 // Connects (or reconnects) as the device, or as a lobby guest before adoption.
 bool ensureMqtt() {
@@ -703,6 +737,7 @@ bool ensureMqtt() {
     mqtt.onMessage(onMqttMessage);
     started = true;
   }
+  if (mqttHostIsLocal() && mqttLocalIp == INADDR_NONE) resolveLocalMqttHost();
 
   // The MQTT client ID is always the secret claim ID, never the device ID:
   // the broker drops a connection when another one uses the same client ID,
@@ -715,6 +750,7 @@ bool ensureMqtt() {
     Serial.printf("[MQTT] Gagal terhubung ke %s:%u: %s (error=%d, return code=%d)\n",
                   net.mqttHost, net.mqttPort, mqttFailureReason(),
                   (int)mqtt.lastError(), (int)mqtt.returnCode());
+    if (mqtt.lastError() == LWMQTT_NETWORK_FAILED_CONNECT) mqttLocalIp = INADDR_NONE;  // look it up again
     return false;
   }
 
