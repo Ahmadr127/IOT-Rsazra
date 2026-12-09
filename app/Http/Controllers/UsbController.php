@@ -61,6 +61,7 @@ class UsbController extends Controller
         return view('usb.config', [
             'agent' => $agent,
             'config' => json_encode($this->agents->configFile($agent, $token, $request->root()), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
+            'filename' => $this->agents->configFileName($agent),
         ]);
     }
 

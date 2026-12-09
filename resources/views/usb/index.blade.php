@@ -42,7 +42,7 @@
                 </div>
                 <button type="submit" class="btn-primary">Buat agent</button>
             </form>
-            <p class="panel-body pt-0 text-xs text-zinc-500">Menghasilkan file <code class="font-mono">agent.json</code> untuk ditaruh di samping <code class="font-mono">azra-usb-agent.exe</code> di PC tempat ESP dicolok.</p>
+            <p class="panel-body pt-0 text-xs text-zinc-500">Menghasilkan file agent untuk PC tempat ESP dicolok. Unduh dari browser di PC itu: agent mengambilnya otomatis dari folder Downloads, tidak perlu dipindahkan.</p>
         </section>
     </div>
 

@@ -34,7 +34,7 @@
             @if (! $agent->online)
                 <p class="panel-body text-sm text-zinc-500">
                     Agent belum tersambung{{ $agent->last_seen_at ? ' sejak '.$agent->last_seen_at->inDisplayTz()->format('d/m H:i') : '' }}.
-                    Jalankan <code class="font-mono">azra-usb-agent.exe</code> di PC itu (dengan <code class="font-mono">agent.json</code> di sampingnya).
+                    Pasang <code class="font-mono">azra-usb-agent.exe</code> di PC itu (sekali, <code class="font-mono">install-startup.ps1</code> sebagai administrator); file agent yang diunduh di PC itu diambil otomatis dari folder Downloads.
                 </p>
             @elseif (empty($ports))
                 <p class="panel-body text-sm text-zinc-500">Belum ada ESP yang dicolok. (Hanya chip USB ESP: CP210x, CH340/CH9102, FTDI, USB bawaan ESP.)</p>

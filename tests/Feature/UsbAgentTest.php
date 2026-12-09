@@ -130,8 +130,18 @@ class UsbAgentTest extends TestCase
         [$method, $identifier, $token] = $this->calls[1];
         $this->assertSame(['syncAgent', $agent->identifier], [$method, $identifier]);
         $this->assertTrue($agent->tokenMatches($token));
-        $response->assertOk()->assertSee($token)->assertSee($agent->identifier);
+        $response->assertOk()->assertSee($token)->assertSee($agent->identifier)
+            // Distinctive name: the agent takes it from Downloads by itself.
+            ->assertSee('azra-usb-agent-pc-ruang-server.json')
+            ->assertSee('tidak perlu dipindahkan');
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()->assertDontSee($token);
+    }
+
+    public function test_config_file_name_falls_back_to_identifier(): void
+    {
+        $agent = UsbAgent::query()->create(['name' => '!!!', 'identifier' => 'agent-abc123', 'token_hash' => str_repeat('0', 64)]);
+
+        $this->assertSame('azra-usb-agent-agent-abc123.json', app(UsbAgents::class)->configFileName($agent));
     }
 
     public function test_ports_report_is_shown_and_lobby_board_links_to_adoption(): void

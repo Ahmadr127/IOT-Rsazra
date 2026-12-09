@@ -6,16 +6,18 @@
     <div class="max-w-3xl space-y-4">
         <div class="notice-warn">Berisi token agent dan hanya ditampilkan <b>sekali</b>. Simpan sekarang. Bila hilang, pakai "Ganti token".</div>
 
+        <div class="notice-ok">File akan otomatis diambil oleh agent di PC ini — tidak perlu dipindahkan.</div>
+
         <ol class="list-decimal space-y-1 pl-5 text-sm text-zinc-700">
-            <li>Unduh file ini dan taruh di folder yang sama dengan <code class="font-mono">azra-usb-agent.exe</code> dan <code class="font-mono">esptool.exe</code> di PC tempat ESP dicolok.</li>
-            <li>Bila agent berjalan di PC lain (bukan PC server), ubah <code class="font-mono">broker_host</code> dan <code class="font-mono">website_url</code> ke alamat PC server.</li>
-            <li>Jalankan <code class="font-mono">azra-usb-agent.exe</code>. Agent muncul ONLINE di halaman Pasang via USB.</li>
+            <li>Klik <b>Unduh</b> di browser pada PC tempat ESP dicolok. File <code class="font-mono">{{ $filename }}</code> masuk ke folder Downloads.</li>
+            <li>Agent (sudah dipasang sekali dengan <code class="font-mono">install-startup.ps1</code> sebagai administrator) mengambil file itu dalam beberapa detik, menyimpannya, lalu menghapusnya dari Downloads. Agent muncul ONLINE di halaman Pasang via USB.</li>
+            <li>Bila agent berjalan di PC lain (bukan PC server), ubah <code class="font-mono">broker_host</code> dan <code class="font-mono">website_url</code> ke alamat PC server sebelum mengunduh.</li>
         </ol>
 
-        <textarea id="agent-json" readonly rows="10" class="field font-mono text-xs">{{ $config }}</textarea>
+        <textarea id="agent-json" rows="10" class="field font-mono text-xs">{{ $config }}</textarea>
 
         <div class="flex gap-2">
-            <button type="button" id="agent-download" class="btn-primary">Unduh agent.json</button>
+            <button type="button" id="agent-download" class="btn-primary">Unduh {{ $filename }}</button>
             <a href="{{ route('usb.index') }}" class="btn-secondary">Selesai</a>
         </div>
     </div>
@@ -25,7 +27,7 @@
             const blob = new Blob([document.getElementById('agent-json').value], { type: 'application/json' });
             const link = document.createElement('a');
             link.href = URL.createObjectURL(blob);
-            link.download = 'agent.json';
+            link.download = @json($filename);
             link.click();
             URL.revokeObjectURL(link.href);
         });

@@ -8,6 +8,7 @@ use App\Models\UsbAgent;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Services\Settings;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 // "Pasang via USB": agents report the boards plugged into their PC, and an
@@ -80,6 +81,15 @@ class UsbAgents
             'website_url' => rtrim($websiteUrl, '/'),
             'esptool' => '',
         ];
+    }
+
+    /** Download name of agent.json. The agent picks files with this name
+     *  (and the old agent*.json) up from the Downloads folder by itself. */
+    public function configFileName(UsbAgent $agent): string
+    {
+        $name = Str::limit(Str::slug($agent->name), 40, '') ?: $agent->identifier;
+
+        return 'azra-usb-agent-'.$name.'.json';
     }
 
     public function recordStatus(string $identifier, string $message): void
