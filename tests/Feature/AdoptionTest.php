@@ -148,6 +148,43 @@ class AdoptionTest extends TestCase
         $this->assertNull($device->fresh()->adoption_claim);
     }
 
+    public function test_a_board_that_went_quiet_cannot_be_registered(): void
+    {
+        // Yesterday's lobby entry: the board was installed again since (new code) or is off.
+        $pending = $this->hello();
+        $pending->forceFill(['last_seen_at' => now()->subHours(18)])->save();
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->get(route('devices.index'))->assertOk()
+            ->assertSee('tidak aktif')->assertDontSee(route('devices.adopt.create', $pending));
+        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))
+            ->assertRedirect(route('devices.index'))->assertSessionHas('mqttWarning');
+        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm())
+            ->assertRedirect(route('devices.index'))->assertSessionHas('mqttWarning');
+
+        $this->assertSame(0, Device::query()->count());
+        $this->assertSame([], $this->calls->getArrayCopy());
+
+        // It says hello again: it can be registered.
+        $this->hello();
+        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk();
+    }
+
+    public function test_edit_page_says_when_a_registered_board_has_not_logged_in_yet(): void
+    {
+        $pending = $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5]]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm());
+        $device = Device::query()->sole();
+
+        $this->actingAs($admin)->get(route('devices.edit', $device))->assertOk()
+            ->assertSee('papan belum tersambung sejak didaftarkan')->assertDontSee('sensor dilaporkan papan');
+
+        app(DeviceAdoption::class)->confirmOnline($device);
+        $this->actingAs($admin)->get(route('devices.edit', $device))->assertOk()
+            ->assertSee('sensor dilaporkan papan')->assertDontSee('papan belum tersambung');
+    }
+
     public function test_name_is_required_and_a_typed_identifier_is_ignored(): void
     {
         $pending = $this->hello();

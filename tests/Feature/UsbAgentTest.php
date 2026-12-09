@@ -164,6 +164,23 @@ class UsbAgentTest extends TestCase
             ->assertSee(route('devices.adopt.create', $pending));
     }
 
+    public function test_installed_board_that_never_reaches_the_server_says_why(): void
+    {
+        $this->configureSettings();
+        $hello = ['mac' => 'aa:bb:cc:dd:ee:01', 'fw' => '2.3.0', 'adopted' => false, 'configured' => true, 'device_id' => '', 'code' => '7cdb', 'wifi_ssid' => 'Ryann'];
+        $this->agentWithPorts([['port' => 'COM12', 'chip' => 'CH340', 'state' => 'azra', 'hello' => $hello,
+            'job' => ['kind' => 'install', 'step' => 'done', 'progress' => 100, 'message' => 'Selesai', 'ok' => true, 'at' => now()->subMinutes(5)->timestamp]]]);
+        // An old lobby entry of the same board does not count as "on the server".
+        $old = PendingDevice::query()->create([
+            'claim' => str_repeat('b', 28).'0000', 'mac_address' => 'AA:BB:CC:DD:EE:01', 'code' => '0000',
+            'hardware' => [], 'first_seen_at' => now()->subDay(), 'last_seen_at' => now()->subDay(),
+        ]);
+
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('papan tidak bisa menjangkau server')->assertSee('Ryann')->assertSee('server-iot.local')
+            ->assertDontSee(route('devices.adopt.create', $old));
+    }
+
     public function test_install_sends_firmware_and_settings_to_the_agent_not_retained(): void
     {
         $this->configureSettings();

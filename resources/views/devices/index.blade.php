@@ -39,8 +39,8 @@
                             <thead><tr><th>MAC</th><th>Kode</th><th>Firmware</th><th>Sensor terdeteksi</th><th>Pertama terlihat ({{ $tz }})</th><th>Terakhir terlihat</th><th class="text-right">Aksi</th></tr></thead>
                             <tbody>
                                 @foreach ($waiting as $p)
-                                    @php $previous = $p->previousDevice(); @endphp
-                                    <tr>
+                                    @php $previous = $p->previousDevice(); $active = $p->isActive(); @endphp
+                                    <tr class="{{ $active ? '' : 'text-zinc-400 opacity-60' }}">
                                         <td class="font-mono text-xs">{{ $p->mac_address }}@if ($previous)<span class="block text-[0.625rem] text-amber-700">sebelumnya {{ $previous->name }}</span>@endif</td>
                                         <td class="font-mono text-xs font-semibold">{{ $p->code }}</td>
                                         <td class="font-mono text-xs">{{ $p->firmware_version ?: '—' }}</td>
@@ -52,10 +52,14 @@
                                             @endforelse
                                         </td>
                                         <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $p->first_seen_at->inDisplayTz()->format('d/m H:i:s') }}</td>
-                                        <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $p->last_seen_at->inDisplayTz()->format('d/m H:i:s') }}</td>
+                                        <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $p->last_seen_at->inDisplayTz()->format('d/m H:i:s') }}@unless ($active)<span class="block font-sans text-[0.625rem] text-amber-700">tidak aktif</span>@endunless</td>
                                         <td class="whitespace-nowrap text-right">
                                             <form method="POST" action="{{ route('devices.pending.ignore', $p) }}" class="inline">@csrf @method('PATCH')<input type="hidden" name="ignored" value="1"><button type="submit" class="text-xs text-zinc-500 hover:text-zinc-900">Abaikan</button></form>
-                                            <a href="{{ route('devices.adopt.create', $p) }}" class="btn-primary ml-2">Daftarkan</a>
+                                            @if ($active)
+                                                <a href="{{ route('devices.adopt.create', $p) }}" class="btn-primary ml-2">Daftarkan</a>
+                                            @else
+                                                <span class="ml-2 text-xs text-zinc-500" title="Papan ini tidak mengirim kabar lebih dari {{ \App\Models\PendingDevice::ACTIVE_SECONDS }} detik: mati, dicabut, atau sudah dipasang ulang dengan kode baru.">Tidak aktif</span>
+                                            @endif
                                         </td>
                                     </tr>
                                 @endforeach

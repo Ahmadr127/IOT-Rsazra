@@ -15,6 +15,14 @@ class PendingDevice extends Model
     /** Entries not heard from for this long are removed. */
     public const FORGET_AFTER_HOURS = 24;
 
+    /**
+     * A waiting board says hello every 30 s. One not heard from for longer
+     * is off, unplugged, or was installed again (new claim, new entry):
+     * it cannot be registered, or the login would go to a board that is
+     * not there (and the sensors shown would be stale).
+     */
+    public const ACTIVE_SECONDS = 90;
+
     protected $fillable = [
         'claim', 'mac_address', 'code', 'firmware_version', 'hardware', 'ignored', 'first_seen_at', 'last_seen_at',
     ];
@@ -29,6 +37,11 @@ class PendingDevice extends Model
             'first_seen_at' => 'datetime',
             'last_seen_at' => 'datetime',
         ];
+    }
+
+    public function isActive(): bool
+    {
+        return $this->last_seen_at !== null && $this->last_seen_at->gte(now()->subSeconds(self::ACTIVE_SECONDS));
     }
 
     /** Device record this board belonged to before (same MAC), if any. */

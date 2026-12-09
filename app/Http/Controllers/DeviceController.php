@@ -154,8 +154,11 @@ class DeviceController extends Controller
     }
 
     /** Sends a waiting board the adoption form. */
-    public function adoptForm(PendingDevice $pending): View
+    public function adoptForm(PendingDevice $pending): View|RedirectResponse
     {
+        if (! $pending->isActive()) {
+            return $this->inactiveBoard($pending);
+        }
         $previous = $pending->previousDevice();
 
         return view('devices.adopt', [
@@ -172,6 +175,9 @@ class DeviceController extends Controller
 
     public function adopt(Request $request, PendingDevice $pending, DeviceAdoption $adoption): RedirectResponse
     {
+        if (! $pending->isActive()) {
+            return $this->inactiveBoard($pending);
+        }
         $target = $request->input('target', 'new');
         if ($target === 'new') {
             $data = DeviceSetup::validate($request, $pending->firmware_version);
@@ -197,6 +203,17 @@ class DeviceController extends Controller
 
         return redirect()->route($needsProbes ? 'devices.edit' : 'devices.show', $device)
             ->with('status', $needsProbes ? 'device-adopted-needs-setup' : 'device-adopted');
+    }
+
+    // A lobby entry that went quiet must not be registered: the board is off
+    // or was installed again under a new code, so the login would never
+    // reach it and the sensors listed are old.
+    private function inactiveBoard(PendingDevice $pending): RedirectResponse
+    {
+        return redirect()->route('devices.index')->with('mqttWarning',
+            "Papan {$pending->mac_address} (kode {$pending->code}) tidak terlihat sejak "
+            .$pending->last_seen_at->inDisplayTz()->format('d/m H:i:s')
+            .'. Nyalakan papan itu dan tunggu sampai statusnya aktif lagi; papan yang baru dipasang ulang muncul dengan kode baru.');
     }
 
     /** Hides a waiting board from the list, or shows it again. */

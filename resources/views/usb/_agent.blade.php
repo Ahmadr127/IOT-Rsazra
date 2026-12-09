@@ -71,7 +71,24 @@
                                     @case('unconfigured') <span class="text-amber-700">Firmware Azra, belum ada Wi-Fi/server</span> @break
                                     @case('lobby')
                                         <span class="text-azra-700">Menunggu pendaftaran · kode <b class="font-mono">{{ $hello['code'] ?? '' }}</b></span>
-                                        @if (! $info['pending'])<span class="block text-xs text-zinc-500">Belum muncul di server{{ ($hello['wifi_ssid'] ?? '') !== '' ? ' (Wi-Fi '.$hello['wifi_ssid'].')' : '' }}...</span>@endif
+                                        @if (! $info['pending'] || ! $info['pending']->isActive())
+                                            @php
+                                                // Give a fresh install a minute to boot and join Wi-Fi before warning.
+                                                $since = $job['at'] ?? $port['checked_at'] ?? null;
+                                                $late = $since === null || now()->timestamp - (int) $since >= 60;
+                                                $ssid = $hello['wifi_ssid'] ?? '';
+                                            @endphp
+                                            @if ($late)
+                                                <span class="block text-xs text-amber-700">
+                                                    Belum muncul di server: papan tidak bisa menjangkau server.
+                                                    Pastikan Wi-Fi <b>{{ $ssid !== '' ? $ssid : '(kosong)' }}</b> menyala dan server
+                                                    <span class="font-mono">{{ app(\App\Services\Settings::class)->get('broker_host') }}</span> tersambung ke jaringan yang sama,
+                                                    atau ubah Wi-Fi papan baru di Pengaturan lalu klik <b>Kirim setting saja</b>.
+                                                </span>
+                                            @else
+                                                <span class="block text-xs text-zinc-500">Belum muncul di server{{ $ssid !== '' ? ' (Wi-Fi '.$ssid.')' : '' }}...</span>
+                                            @endif
+                                        @endif
                                         @break
                                     @case('adopted')
                                         <span class="text-zinc-700">Sudah terdaftar:
@@ -110,7 +127,7 @@
                                 @endif
                             </td>
                             <td class="whitespace-nowrap text-right">
-                                @if ($info['pending'])
+                                @if ($info['pending']?->isActive())
                                     <a href="{{ route('devices.adopt.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
                                 @endif
                                 @if ($canSend && $info['can_install'] && $firmware)
