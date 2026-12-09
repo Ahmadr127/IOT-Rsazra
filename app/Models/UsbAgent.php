@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
 // A USB agent: the program on a PC that detects boards plugged into its COM
-// ports (see draftkodeiot/usb-agent). Logs into the broker as `identifier`
+// ports (see usb-agent/). Logs into the broker as `identifier`
 // with a token whose sha256 is `token_hash`.
 //
 // The agent with identifier LOCAL_IDENTIFIER is the website's own: it runs on

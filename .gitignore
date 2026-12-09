@@ -21,3 +21,15 @@ yarn-error.log
 /.nova
 /.vscode
 /.zed
+
+# Firmware (PlatformIO) and USB agent: build outputs and local secrets
+/firmware/.pio
+/firmware/secrets.ini
+/firmware/secrets.ini.bak
+/usb-agent/.venv
+/usb-agent/build
+/usb-agent/dist
+/usb-agent/*.spec
+/usb-agent/agent*.json
+/usb-agent/azra-usb-agent-*.json
+*.dump

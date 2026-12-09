@@ -1,67 +1,153 @@
-# IoT Device Management
+# IoT RS Azra — Pemantauan Suhu Ruang Server
 
-A Laravel application for registering and monitoring the RS Azra IoT temperature devices. Devices publish raw temperatures over MQTT (Mosquitto); the website decides NORMAL / ALARM / SENSOR_FAULT with each device's own rules, keeps history, and updates open pages live through Laravel Reverb.
+Sistem pemantauan suhu (dan sensor lain) untuk ruang server RS Azra. Papan ESP32 membaca sensor lalu mengirim nilainya ke server lewat MQTT. Website Laravel ini yang menentukan kondisi tiap perangkat (NORMAL / ALARM / SENSOR_FAULT) berdasarkan batas yang diatur per perangkat, menyimpan riwayat, dan memperbarui dashboard secara langsung.
 
-## Requirements
+Repositori ini berisi tiga bagian sekaligus:
 
-- PHP 8.3 or newer within the Laravel 12 supported range
-- Composer
-- PostgreSQL
-- Node.js and npm
+- **Website** (Laravel) — di root repositori
+- **Firmware ESP32** (PlatformIO) — folder `firmware/`
+- **USB agent** (Python) — folder `usb-agent/`, untuk fitur "Pasang via USB"
 
-## Local setup
+## Arsitektur
 
-1. Create the PostgreSQL database configured in `.env` (default: `iot_management`), and a separate `iot_management_test` database for the test suite.
-2. Set the PostgreSQL username and password in `.env`.
-3. Install PHP and frontend dependencies:
+```
+ESP32 + sensor
+   │  MQTT (port 1883)
+   ▼
+Mosquitto (broker, di PC server)
+   │
+   ▼
+php artisan mqtt:listen  ──►  PostgreSQL
+   │
+   ▼
+Laravel Reverb (WebSocket, port 8080)  ──►  Dashboard di browser
+```
+
+- Papan hanya membaca sensor dan mengirim angka mentah ke topik `rsazra/devices/<id>/reading`. Semua keputusan (alarm, gangguan sensor, offline) dibuat di server.
+- Papan baru masuk ke "lobby" broker dulu (`rsazra/lobby/...`), lalu didaftarkan dari website. Setelah didaftarkan, papan mendapat akun broker sendiri.
+- `php artisan usb:watch` menjalankan USB agent di PC ini supaya papan yang dicolok lewat USB bisa langsung dipasang firmware dan diatur dari website.
+
+## Struktur folder
+
+```
+app/, config/, database/, resources/, routes/, tests/   Website Laravel
+firmware/                Proyek PlatformIO untuk ESP32
+  src/main.cpp           Kode firmware
+  platformio.ini         Konfigurasi build (env esp32dev dan generic)
+  secrets.ini            Wi-Fi / server / password lobby lokal (TIDAK di-commit)
+  tools/build-generic.ps1  Build firmware generik untuk "Pasang via USB"
+  legacy/                Firmware lama (arsip, tidak dipakai)
+usb-agent/               Program agent USB (Python)
+  azra_agent.py          Agent utama
+  build-exe.ps1          Build agent jadi .exe untuk PC lain
+  tests/                 Unit test agent
+```
+
+## Kebutuhan
+
+- **Laragon** (PHP 8.3+ dan PostgreSQL), Composer
+- **Node.js** dan npm
+- **Mosquitto** (broker MQTT) dengan plugin dynamic-security
+- **PlatformIO** (untuk build firmware) — esptool bawaan PlatformIO juga dipakai USB agent
+- **Python 3.10+** (untuk USB agent)
+
+## Setup pertama kali
+
+1. Salin `.env.example` jadi `.env`, lalu isi koneksi database, akun admin Mosquitto (`MQTT_*`), dan `MQTT_LOBBY_PASSWORD`.
+2. Buat database `iot_management` dan database terpisah `iot_management_test` untuk test.
+3. Pasang dependensi dan build tampilan:
 
    ```sh
    composer install
    npm install
    npm run build
-   ```
-
-4. Generate an application key if `.env` does not already have one, then apply migrations:
-
-   ```sh
    php artisan key:generate
    php artisan migrate
    ```
 
-5. Start the three processes (each in its own terminal):
+4. Siapkan akun dan hak akses di broker (sekali, ulangi kalau broker di-reset):
 
    ```sh
-   php artisan serve --host=0.0.0.0 --port=8000
-   php artisan reverb:start
-   php artisan mqtt:listen
+   php artisan mqtt:setup
    ```
 
-   Restart `mqtt:listen` after code changes; it is long-running.
+5. Buat akun Admin pertama (password diminta lewat prompt tersembunyi), atau daftar lewat `/register` saat tabel user masih kosong:
 
-Tests always run against `iot_management_test` (set in `phpunit.xml`) and refuse to run against any database whose name does not end in `_test`, because they reset the database.
+   ```sh
+   php artisan iot:bootstrap-admin admin
+   ```
 
-All application pages require login. Guests are redirected to the login page. On an empty users table, the first account registered at `/register` becomes Admin; registration closes afterward. This initial account requires only a username and password. Passwords must be non-empty and have no minimum length.
+6. Siapkan USB agent (sekali):
 
-If the users table already contains accounts, the migration generates each username from the part of its email address before `@` (adding a suffix if needed), preserves existing passwords, makes email optional, and assigns the `viewer` role. Promote an existing account with:
+   ```sh
+   cd usb-agent
+   python -m venv .venv
+   .venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+## Menjalankan (4 terminal)
+
+Jalankan masing-masing di terminal sendiri, dari root repositori:
 
 ```sh
-php artisan iot:user-role your-username admin
+php artisan serve --host=0.0.0.0 --port=8000
+php artisan reverb:start
+php artisan mqtt:listen
+php artisan usb:watch
 ```
 
-To create or reset the initial Admin directly, run this command and enter the password at its hidden prompts:
+- `--host=0.0.0.0` wajib supaya website bisa dibuka dari perangkat lain di jaringan yang sama.
+- `mqtt:listen` berjalan terus; **restart setelah ada perubahan kode**.
+- `usb:watch` otomatis memakai `usb-agent/.venv`. Kalau agent ada di tempat lain, isi `USB_AGENT_DIR` atau `USB_AGENT_COMMAND` di `.env`.
+
+## Mendaftarkan perangkat baru
+
+**Lewat "Pasang via USB" (disarankan):**
+
+1. Pastikan `usb:watch` berjalan, lalu colok papan ESP32 ke PC server.
+2. Buka halaman **Pasang via USB**. Papan muncul di daftar port.
+3. Klik **Pasang**: firmware dipasang dan papan diberi Wi-Fi + alamat server sesuai **Pengaturan sistem**.
+4. Papan menyala dan muncul di halaman **Perangkat** bagian "Perangkat baru menunggu".
+5. Klik **Daftarkan**, isi nama perangkat dan sensornya, simpan.
+
+**Lewat portal Wi-Fi:** kalau papan belum punya Wi-Fi, ia membuka hotspot `AZRA-SETUP` (alamat `192.168.4.1`). Isi Wi-Fi dan alamat server, lalu daftarkan dari halaman Perangkat seperti di atas.
+
+## Build dan publish firmware
+
+Firmware generik (tanpa Wi-Fi/password di dalamnya) dipakai oleh fitur "Pasang via USB":
 
 ```sh
-php artisan iot:bootstrap-admin admin
+powershell -ExecutionPolicy Bypass -File firmware\tools\build-generic.ps1
+php artisan firmware:publish "firmware\.pio\build\generic\azra-esp32-generic.bin" --fw=<versi>
 ```
 
-Admins can create additional accounts with only a username and password, choose their role, and update existing roles from the **Pengguna** page. Roles are `admin`, `operator`, and `viewer`; the last Admin cannot be demoted.
+Untuk memperbarui papan yang sudah terdaftar tanpa menghapus pendaftarannya, upload langsung dari folder `firmware`:
 
-Registering a device creates its MQTT broker account (username = device identifier, password = the token shown once). The identifier cannot be changed afterwards.
+```sh
+cd firmware
+pio run -t upload
+```
 
-## Application areas
+## Test
 
-- `app/Console/Commands/MqttListen.php` — receives device readings and online/offline status
-- `app/Services/DeviceIngest.php` — stores readings and decides each device's condition
-- `app/Services/ReadingSummaries.php` — hourly summaries and retention
-- `app/Services/Mqtt/BrokerAccounts.php` — device accounts on the broker
-- `resources/views` — Blade web interface
+```sh
+php artisan test
+usb-agent\.venv\Scripts\python.exe -m unittest discover -s usb-agent\tests
+```
+
+Test website selalu memakai database `iot_management_test` (diatur di `phpunit.xml`) dan menolak berjalan di database yang namanya tidak berakhiran `_test`, karena test mengosongkan database.
+
+## Akun dan peran
+
+Semua halaman butuh login. Peran: `admin`, `operator`, dan `viewer`. Admin bisa membuat akun dan mengubah peran di halaman **Pengguna**; Admin terakhir tidak bisa diturunkan. Ubah peran lewat terminal:
+
+```sh
+php artisan iot:user-role nama-user admin
+```
+
+## Catatan
+
+- Laptop/PC server dan papan ESP32 harus berada di **jaringan Wi-Fi/hotspot yang sama**. Wi-Fi untuk papan baru diatur di **Pengaturan sistem**.
+- Alamat broker boleh berupa nama `.local` (mDNS), jadi perubahan IP laptop tidak masalah.
+- Jangan pernah commit `.env`, `firmware/secrets.ini`, file `agent*.json`, atau file backup database (`*.dump`).
+- Tahan tombol BOOT 10 detik untuk reset pabrik papan.

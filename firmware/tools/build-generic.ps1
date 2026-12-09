@@ -3,7 +3,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\build-generic.ps1
 # Output: .pio\build\generic\azra-esp32-generic.bin
 # Then publish it to the website:
-#   php artisan firmware:publish "<path to that .bin>"
+#   php artisan firmware:publish "firmware\.pio\build\generic\azra-esp32-generic.bin" --fw=<version>
+#   (run from the repository root)
 $ErrorActionPreference = 'Stop'
 
 $project = Join-Path $PSScriptRoot '..' | Resolve-Path
