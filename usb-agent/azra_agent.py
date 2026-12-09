@@ -55,7 +55,7 @@ from serial.tools import list_ports
 import installer
 from agent_config import ConfigStore, app_dir, read_config
 
-AGENT_VERSION = "1.2.0"
+AGENT_VERSION = "1.2.1"
 TOPIC_ROOT = "rsazra/agents"
 SCAN_SECONDS = 1.5
 REPROBE_AZRA_SECONDS = 30
@@ -63,6 +63,9 @@ RETRY_BUSY_SECONDS = 10
 PROBE_SECONDS = 6
 PROVISION_SECONDS = 30
 FLASH_BAUD = "460800"
+# A full erase + write takes well under 2 minutes at 460800 baud.
+FLASH_SILENT_SECONDS = 90
+FLASH_MAX_SECONDS = 300
 
 # USB-serial chips found on ESP32 boards: (VID, PID or None for any) -> name
 KNOWN_CHIPS: dict[tuple[int, int | None], str] = {
@@ -300,8 +303,30 @@ class Agent:
         if kind == "install" and state.hello and state.hello.get("adopted") and not command.get("force"):
             self.set_job(state, kind, "error", 0, "Papan sudah diadopsi; konfirmasi dulu di website", ok=False)
             return
-        if not self.start_worker(state, self.run_job, kind, command):
-            log.warning("%s sedang sibuk; perintah %s diabaikan", port, kind)
+        with self.lock:
+            running = state.job and state.job.get("ok") is None and state.state == "working"
+        if running:
+            # The website already shows the running job and its progress.
+            log.warning("%s sedang dipasang; perintah %s diabaikan", port, kind)
+            return
+        # Tell the website at once that the command arrived.
+        self.set_job(state, kind, "queued", 0, "Perintah diterima...")
+        # The port may be in the middle of a routine check (a few seconds):
+        # wait for it instead of dropping the admin's click.
+        if not self.wait_until_free(state, PROBE_SECONDS + 3) or not self.start_worker(state, self.run_job, kind, command):
+            log.warning("%s sibuk; perintah %s tidak dijalankan", port, kind)
+            self.set_job(state, kind, "error", 0, "Port sedang dipakai agent; coba lagi", ok=False)
+
+    def wait_until_free(self, state: PortState, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while True:
+            with self.lock:
+                thread = state.busy_thread
+            if not thread or not thread.is_alive():
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            thread.join(0.2)
 
     def set_job(self, state: PortState, kind: str, step: str, progress: float, message: str, ok: bool | None = None) -> None:
         with self.lock:
@@ -388,15 +413,37 @@ class Agent:
         args += ["0x0", str(firmware)]
         self.set_job(state, "install", "flash", 0, "Menghapus flash..." if erase else "Menulis firmware...")
         creation = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=creation)
+        process = subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=creation,
+        )
         tail: list[str] = []
         chunk = b""
         last_report = 0.0
+        last_output = [time.monotonic()]
+        timed_out: list[str] = []
+        started = time.monotonic()
+
+        def watchdog() -> None:
+            # esptool must never hang the job: kill it when it goes silent or
+            # takes far longer than a flash ever does.
+            while process.poll() is None:
+                now = time.monotonic()
+                if now - last_output[0] > FLASH_SILENT_SECONDS:
+                    timed_out.append(f"esptool tidak ada kabar {FLASH_SILENT_SECONDS} detik")
+                elif now - started > FLASH_MAX_SECONDS:
+                    timed_out.append(f"lebih dari {FLASH_MAX_SECONDS} detik")
+                if timed_out:
+                    process.kill()
+                    return
+                time.sleep(1)
+
+        threading.Thread(target=watchdog, daemon=True).start()
         assert process.stdout
         while True:
             byte = process.stdout.read(1)
             if not byte:
                 break
+            last_output[0] = time.monotonic()
             if byte not in (b"\r", b"\n"):
                 chunk += byte
                 continue
@@ -412,7 +459,10 @@ class Agent:
             elif "Erasing" in text and time.monotonic() - last_report > 0.5:
                 last_report = time.monotonic()
                 self.set_job(state, "install", "flash", 0, "Menghapus flash...")
+        process.stdout.close()
         if process.wait() != 0:
+            if timed_out:
+                raise RuntimeError(f"Flash dihentikan: {timed_out[0]}. Cabut-colok papan lalu Pasang ulang")
             reason = next((t for t in reversed(tail) if "rror" in t or "ailed" in t), tail[-1] if tail else "")
             raise RuntimeError(f"Flash gagal: {reason}")
         log.info("%s firmware ditulis", state.port)
