@@ -39,6 +39,8 @@
 #include <ArduinoJson.h>
 #include <atomic>
 #include <esp_mac.h>
+#include <esp_system.h>
+#include <esp_timer.h>
 
 #ifndef IOT_WIFI_SSID
 #define IOT_WIFI_SSID ""
@@ -57,7 +59,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.2.0"
+#define FW_VERSION "2.3.0"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -521,9 +523,28 @@ void readChannels(float *values) {
   if (simulateFault && cfg.count > 0) values[0] = NAN;
 }
 
-// {"mac":..,"fw":..,"code":..,"cfg":v,"onewire_pin":4,"probes":[{"rom":..,"t":..}]}
-// Sent as the lobby hello and as the device /info, so the website can show
-// which DS18B20 probes are on the bus (with live temperature) for assignment.
+// Why this boot happened, for the website's "why was it offline" (2.3.0):
+// a board that restarted after an outage lost power (or crashed); one that
+// kept running only lost its connection.
+const char* bootReasonText() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "power_on";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_PANIC:    return "panic";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:      return "watchdog";
+    case ESP_RST_SW:       return "software";
+    case ESP_RST_EXT:      return "external";
+    default:               return "other";
+  }
+}
+
+// {"mac":..,"fw":..,"code":..,"cfg":v,"onewire_pin":4,"probes":[{"rom":..,"t":..}],
+//  "boot":"power_on","uptime":s,"rssi":dBm,"ssid":..}
+// Sent as the lobby hello and as the device /info (on every connect and every
+// 30 s), so the website can show which DS18B20 probes are on the bus (with
+// live temperature) for assignment, and why the board was last offline.
 String buildAnnouncement() {
   JsonDocument doc;
   doc["mac"] = macText;
@@ -531,6 +552,12 @@ String buildAnnouncement() {
   doc["code"] = claimCode();
   doc["cfg"] = cfg.version;
   doc["onewire_pin"] = cfg.oneWirePin;
+  doc["boot"] = bootReasonText();
+  doc["uptime"] = (uint32_t)(esp_timer_get_time() / 1000000ULL);  // no 49-day millis() wrap
+  if (WiFi.status() == WL_CONNECTED) {
+    doc["rssi"] = WiFi.RSSI();
+    doc["ssid"] = WiFi.SSID();
+  }
   JsonArray probes = doc["probes"].to<JsonArray>();
 
   oneWire.reset_search();
@@ -825,7 +852,12 @@ String buildReading(const float *values) {
     out += isnan(values[i]) ? String("null") : String(values[i], 2);
     out += '}';
   }
-  out += "]}";
+  out += ']';
+  if (WiFi.status() == WL_CONNECTED) {  // Wi-Fi signal, so a weak link shows on the website
+    out += ",\"rssi\":";
+    out += String(WiFi.RSSI());
+  }
+  out += '}';
   return out;
 }
 
