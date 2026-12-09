@@ -108,15 +108,17 @@
                                             ."Semua riwayat (pembacaan, event, grafik) ikut terhapus permanen dan tidak bisa dikembalikan. Login papan di broker juga dihapus.\n\n"
                                             ."Papan yang sedang online kembali ke \"Perangkat baru menunggu\". Papan yang offline perlu direset: tahan tombol BOOT 10 detik.";
                                     @endphp
-                                    <td class="whitespace-nowrap text-right text-xs">
-                                        <a href="{{ route('devices.show', $device) }}" class="text-zinc-600 hover:text-zinc-900">Detail</a>
-                                        <span class="mx-1 text-zinc-300">·</span>
-                                        <a href="{{ route('devices.edit', $device) }}" class="text-azra-500 hover:underline">Ubah</a>
-                                        <span class="mx-1 text-zinc-300">·</span>
-                                        <form method="POST" action="{{ route('devices.destroy', $device) }}" class="inline"
-                                              onsubmit="return confirm(@js($deleteConfirm));">
-                                            @csrf @method('DELETE')<button type="submit" class="text-red-600 hover:underline">Hapus</button>
-                                        </form>
+                                    <td class="whitespace-nowrap text-right">
+                                        <div class="inline-flex items-center justify-end gap-2 text-xs leading-5">
+                                            <a href="{{ route('devices.show', $device) }}" class="leading-5 text-zinc-600 hover:text-zinc-900">Detail</a>
+                                            <span class="leading-5 text-zinc-300" aria-hidden="true">·</span>
+                                            <a href="{{ route('devices.edit', $device) }}" class="leading-5 text-azra-500 hover:underline">Ubah</a>
+                                            <span class="leading-5 text-zinc-300" aria-hidden="true">·</span>
+                                            <form method="POST" action="{{ route('devices.destroy', $device) }}" class="m-0 inline-flex"
+                                                  onsubmit="return confirm(@js($deleteConfirm));">
+                                                @csrf @method('DELETE')<button type="submit" class="m-0 border-0 bg-transparent p-0 text-xs leading-5 text-red-600 hover:underline">Hapus</button>
+                                            </form>
+                                        </div>
                                     </td>
                                 @endif
                             </tr>
