@@ -16,11 +16,16 @@ Route::get('/', function () {
 
 Route::get('/dashboard', DashboardController::class)->middleware('auth')->name('dashboard');
 
-Route::middleware('auth')->group(function () {
+// A lobby entry is deleted when its board is registered, re-announces
+// with a new claim or goes unheard for a day. A page still listing it
+// (opened earlier, or in a background tab) must not end in a bare 404.
+$pendingGone = fn () => redirect()->route('devices.index')->with('status', 'pending-gone');
+
+Route::middleware('auth')->group(function () use ($pendingGone) {
     Route::get('/devices', [DeviceController::class, 'index'])->middleware('permission:devices.view')->name('devices.index');
-    Route::get('/devices/pending/{pending}/adopt', [DeviceController::class, 'adoptForm'])->middleware('permission:devices.manage')->name('devices.adopt.create');
-    Route::post('/devices/pending/{pending}/adopt', [DeviceController::class, 'adopt'])->middleware('permission:devices.manage')->name('devices.adopt.store');
-    Route::patch('/devices/pending/{pending}/ignore', [DeviceController::class, 'ignore'])->middleware('permission:devices.manage')->name('devices.pending.ignore');
+    Route::get('/devices/pending/{pending}/adopt', [DeviceController::class, 'adoptForm'])->middleware('permission:devices.manage')->name('devices.adopt.create')->missing($pendingGone);
+    Route::post('/devices/pending/{pending}/adopt', [DeviceController::class, 'adopt'])->middleware('permission:devices.manage')->name('devices.adopt.store')->missing($pendingGone);
+    Route::patch('/devices/pending/{pending}/ignore', [DeviceController::class, 'ignore'])->middleware('permission:devices.manage')->name('devices.pending.ignore')->missing($pendingGone);
     Route::get('/devices/{device}', [DeviceController::class, 'show'])->middleware('permission:devices.view')->name('devices.show');
     Route::get('/devices/{device}/edit', [DeviceController::class, 'edit'])->middleware('permission:devices.manage')->name('devices.edit');
     Route::put('/devices/{device}', [DeviceController::class, 'update'])->middleware('permission:devices.manage')->name('devices.update');

@@ -25,8 +25,19 @@
         let busy = false;
         let again = false;
 
+        // A change that arrives while the tab is hidden is fetched when the
+        // tab is shown again, so the page never keeps buttons for rows that
+        // are gone (a lobby entry deleted meanwhile gave a 404 on "Abaikan").
+        let missed = false;
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && missed) refresh();
+        });
+        // Back/forward cache: a page restored from memory may be minutes old.
+        window.addEventListener('pageshow', (event) => { if (event.persisted) refresh(); });
+
         async function refresh() {
-            if (document.hidden) return;
+            if (document.hidden) { missed = true; return; }
+            missed = false;
             if (busy) { again = true; return; }
             busy = true;
             try {

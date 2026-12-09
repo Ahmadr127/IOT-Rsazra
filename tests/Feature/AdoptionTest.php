@@ -170,6 +170,48 @@ class AdoptionTest extends TestCase
         $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk();
     }
 
+    public function test_ignore_hides_a_waiting_board_and_shows_it_again(): void
+    {
+        $pending = $this->hello();
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->from(route('devices.index'))
+            ->patch(route('devices.pending.ignore', $pending), ['ignored' => '1'])
+            ->assertRedirect(route('devices.index'));
+        $this->assertTrue($pending->fresh()->ignored);
+        // A second click (double submit) changes nothing and is no error.
+        $this->actingAs($admin)->from(route('devices.index'))
+            ->patch(route('devices.pending.ignore', $pending), ['ignored' => '1'])
+            ->assertRedirect(route('devices.index'));
+        $this->assertTrue($pending->fresh()->ignored);
+
+        $this->actingAs($admin)->from(route('devices.index'))
+            ->patch(route('devices.pending.ignore', $pending), ['ignored' => '0']);
+        $this->assertFalse($pending->fresh()->ignored);
+        $this->assertSame([], $this->calls->getArrayCopy());
+    }
+
+    public function test_a_board_that_left_the_lobby_gives_a_message_instead_of_a_404(): void
+    {
+        // The page was opened while the board waited; it was registered,
+        // re-announced with a new claim or pruned before the click.
+        $pending = $this->hello();
+        $pending->delete();
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->patch(route('devices.pending.ignore', $pending), ['ignored' => '1'])
+            ->assertRedirect(route('devices.index'))->assertSessionHas('status', 'pending-gone');
+        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))
+            ->assertRedirect(route('devices.index'))->assertSessionHas('status', 'pending-gone');
+        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm())
+            ->assertRedirect(route('devices.index'))->assertSessionHas('status', 'pending-gone');
+
+        $this->actingAs($admin)->get(route('devices.index'))->assertOk()
+            ->assertSee('Perangkat sudah tidak ada di daftar menunggu.');
+        $this->assertSame(0, Device::query()->count());
+        $this->assertSame([], $this->calls->getArrayCopy());
+    }
+
     public function test_edit_page_says_when_a_registered_board_has_not_logged_in_yet(): void
     {
         $pending = $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5]]);

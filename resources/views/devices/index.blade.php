@@ -17,6 +17,8 @@
             <div class="notice-ok">Perangkat diaktifkan.</div>
         @elseif (session('status') === 'device-disabled')
             <div class="notice-warn">Perangkat dinonaktifkan.</div>
+        @elseif (session('status') === 'pending-gone')
+            <div class="notice-warn">Perangkat sudah tidak ada di daftar menunggu. Daftar di bawah sudah diperbarui.</div>
         @elseif (session('status') === 'device-deleted')
             <div class="notice-ok">Perangkat {{ session('deletedName') }} dihapus beserta riwayatnya.</div>
         @endif
