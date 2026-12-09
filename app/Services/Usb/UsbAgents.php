@@ -56,6 +56,39 @@ class UsbAgents
         return [$agent, $token];
     }
 
+    /**
+     * The website's own agent (php artisan usb:watch): created when missing,
+     * with a new token on every call (only its hash is stored, so the old one
+     * cannot be read back). @return array{0: UsbAgent, 1: string}
+     */
+    public function ensureLocal(): array
+    {
+        $this->broker->ensureBackendRole();
+        $token = UsbAgent::newToken();
+        $agent = UsbAgent::query()->firstOrNew(['identifier' => UsbAgent::LOCAL_IDENTIFIER]);
+        $agent->name = UsbAgent::LOCAL_NAME;
+        $agent->token_hash = hash('sha256', $token);
+        $agent->save();
+        $this->broker->syncAgent($agent, $token);
+
+        return [$agent, $token];
+    }
+
+    /** Config of the local agent: same PC as the broker and the website. @return array<string, mixed> */
+    public function localConfigFile(UsbAgent $agent, string $token): array
+    {
+        $host = (string) config('mqtt.host');
+
+        return [
+            'agent_id' => $agent->identifier,
+            'token' => $token,
+            'broker_host' => in_array($host, ['', 'localhost'], true) ? '127.0.0.1' : $host,
+            'broker_port' => (int) config('mqtt.port'),
+            'website_url' => rtrim((string) config('usb_agent.website_url'), '/'),
+            'esptool' => (string) config('usb_agent.esptool'),
+        ];
+    }
+
     public function regenerateToken(UsbAgent $agent): string
     {
         $token = UsbAgent::newToken();

@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Services\Settings;
 use App\Services\Usb\FirmwareStore;
+use App\Services\Usb\LocalAgent;
 use App\Services\Usb\UsbAgents;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
@@ -369,5 +370,93 @@ class UsbAgentTest extends TestCase
         ]);
         $this->assertSame(self::WIFI, app(Settings::class)->newDeviceWifiPassword());
         $this->actingAs($admin)->get(route('settings.edit'))->assertDontSee(self::WIFI);
+    }
+
+    public function test_local_agent_is_created_once_and_gets_a_new_token_on_every_start(): void
+    {
+        config(['mqtt.host' => 'localhost', 'mqtt.port' => 1883, 'usb_agent.website_url' => 'http://127.0.0.1:8000/']);
+        $usb = app(UsbAgents::class);
+
+        [$first, $token1] = $usb->ensureLocal();
+        [$second, $token2] = $usb->ensureLocal();
+
+        $this->assertSame(1, UsbAgent::query()->count());
+        $this->assertTrue($second->is($first));
+        $this->assertTrue($second->isLocal());
+        $this->assertSame(UsbAgent::LOCAL_NAME, $second->fresh()->name);
+        $this->assertNotSame($token1, $token2);
+        $this->assertTrue($second->fresh()->tokenMatches($token2));
+        $this->assertContains(['syncAgent', UsbAgent::LOCAL_IDENTIFIER, $token2], $this->calls->getArrayCopy());
+        $this->assertContains(['ensureBackendRole'], $this->calls->getArrayCopy());
+
+        $config = $usb->localConfigFile($second, $token2);
+        $this->assertSame('127.0.0.1', $config['broker_host']);
+        $this->assertSame('http://127.0.0.1:8000', $config['website_url']);
+        $this->assertSame(UsbAgent::LOCAL_IDENTIFIER, $config['agent_id']);
+    }
+
+    public function test_local_agent_config_is_written_to_private_storage_and_removed(): void
+    {
+        $local = app(LocalAgent::class);
+        $path = $local->writeConfig(['agent_id' => 'agent-local', 'token' => 'secret-token']);
+
+        $this->assertStringStartsWith(storage_path('app/private'), $path);
+        $this->assertSame('secret-token', json_decode(file_get_contents($path), true)['token']);
+        $local->forgetConfig();
+        $this->assertFileDoesNotExist($path);
+    }
+
+    public function test_local_agent_runs_the_python_script_in_local_mode(): void
+    {
+        $dir = $this->storage.'/usb-agent';
+        File::makeDirectory($dir.'/.venv/Scripts', 0755, true);
+        File::put($dir.'/azra_agent.py', '');
+        File::put($dir.'/.venv/Scripts/python.exe', '');
+        config(['usb_agent.dir' => $dir, 'usb_agent.command' => '']);
+
+        $line = app(LocalAgent::class)->process('C:\cfg dir\local.json', 4242)->getCommandLine();
+
+        $this->assertStringContainsString('python.exe', $line);
+        $this->assertStringContainsString('azra_agent.py', $line);
+        $this->assertStringContainsString('--local', $line);
+        $this->assertStringContainsString('local.json', $line);
+        $this->assertStringContainsString('4242', $line);
+    }
+
+    public function test_local_agent_command_can_be_set_in_env(): void
+    {
+        config(['usb_agent.command' => 'C:\agent\azra-usb-agent.exe']);
+
+        $line = app(LocalAgent::class)->process('C:\cfg\local.json', 1)->getCommandLine();
+
+        $this->assertStringStartsWith('C:\agent\azra-usb-agent.exe --local --config', $line);
+    }
+
+    public function test_page_shows_this_pc_without_creating_an_agent(): void
+    {
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee(UsbAgent::LOCAL_NAME)->assertSee('php artisan usb:watch')
+            ->assertSee('Agent di PC lain');
+
+        [$agent] = app(UsbAgents::class)->ensureLocal();
+        app(UsbAgents::class)->recordPorts($agent->identifier, json_encode([
+            'ports' => [['port' => 'COM5', 'chip' => 'CP210x', 'state' => 'unknown']], 'agent' => ['version' => '1.3.0'],
+        ]));
+
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('COM5')->assertSee('Kosong / firmware lain')
+            ->assertDontSee('Ganti token');
+    }
+
+    public function test_local_agent_cannot_be_deleted_or_get_a_downloadable_token(): void
+    {
+        [$agent] = app(UsbAgents::class)->ensureLocal();
+        $this->calls->exchangeArray([]);
+
+        $this->actingAs($this->admin())->delete(route('usb.agents.destroy', $agent))->assertSessionHas('error');
+        $this->actingAs($this->admin())->post(route('usb.agents.token', $agent))->assertSessionHas('error');
+
+        $this->assertTrue(UsbAgent::query()->whereKey($agent->id)->exists());
+        $this->assertSame([], $this->calls->getArrayCopy());
     }
 }

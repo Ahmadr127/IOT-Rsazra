@@ -19,8 +19,12 @@ class UsbController extends Controller
 
     public function index(Request $request, FirmwareStore $firmware): View
     {
+        $all = UsbAgent::query()->orderBy('name')->get();
         $data = [
-            'agents' => UsbAgent::query()->orderBy('name')->get(),
+            // This PC's agent (php artisan usb:watch) first, then the agents
+            // installed on other PCs.
+            'local' => $all->first(fn (UsbAgent $a) => $a->isLocal()),
+            'agents' => $all->reject(fn (UsbAgent $a) => $a->isLocal())->values(),
             'firmware' => $firmware->current(),
             'settingsError' => is_string($error = $this->agents->boardSettings()) ? $error : null,
             'usb' => $this->agents,
@@ -46,6 +50,9 @@ class UsbController extends Controller
 
     public function regenerate(Request $request, UsbAgent $agent): View|RedirectResponse
     {
+        if ($agent->isLocal()) {
+            return back()->with('error', 'Agent server ini mendapat token baru sendiri setiap php artisan usb:watch dijalankan.');
+        }
         try {
             $token = $this->agents->regenerateToken($agent);
         } catch (Throwable $e) {
@@ -67,6 +74,9 @@ class UsbController extends Controller
 
     public function destroy(UsbAgent $agent): RedirectResponse
     {
+        if ($agent->isLocal()) {
+            return back()->with('error', 'Agent server ini tidak bisa dihapus; hentikan php artisan usb:watch bila tidak dipakai.');
+        }
         try {
             $this->agents->delete($agent);
         } catch (Throwable $e) {

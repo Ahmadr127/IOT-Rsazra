@@ -1,150 +1,18 @@
-{{-- Port list per agent; refreshed every 2 s by usb/index. --}}
+{{-- This PC's agent (php artisan usb:watch), then agents on other PCs; refreshed every 2 s by usb/index. --}}
 <div id="usb-agents" class="space-y-4">
-    @forelse ($agents as $agent)
-        @php
-            $ports = $agent->portList();
-            $blank = collect($ports)->where('state', 'unknown')->count();
-            $canSend = $agent->online && ! $settingsError;
-        @endphp
-        <section class="panel overflow-hidden">
-            <div class="panel-head flex flex-wrap items-center gap-3">
-                <h2 class="panel-title">{{ $agent->name }}</h2>
-                @if ($agent->online)
-                    <span class="rounded bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">ONLINE</span>
-                @else
-                    <span class="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600">OFFLINE</span>
-                @endif
-                <span class="font-mono text-xs text-zinc-500">{{ $agent->identifier }}{{ $agent->host ? ' · '.$agent->host : '' }}{{ $agent->agent_version ? ' · v'.$agent->agent_version : '' }}</span>
-                <div class="ml-auto flex items-center gap-2">
-                    @if ($blank > 0 && $canSend && $firmware)
-                        <form method="POST" action="{{ route('usb.install-all', $agent) }}" onsubmit="return confirm('Pasang firmware ke {{ $blank }} papan kosong di {{ $agent->name }}?')">
-                            @csrf<input type="hidden" name="erase" value="0">
-                            <button type="submit" class="btn-primary">Pasang semua ({{ $blank }})</button>
-                        </form>
-                    @endif
-                    <form method="POST" action="{{ route('usb.agents.token', $agent) }}" onsubmit="return confirm('Ganti token? agent.json lama berhenti bekerja.')">
-                        @csrf<button type="submit" class="text-xs text-zinc-500 hover:text-zinc-900">Ganti token</button>
-                    </form>
-                    <form method="POST" action="{{ route('usb.agents.destroy', $agent) }}" onsubmit="return confirm('Hapus agent {{ $agent->name }}?')">
-                        @csrf @method('DELETE')<button type="submit" class="text-xs text-red-600 hover:text-red-800">Hapus</button>
-                    </form>
-                </div>
-            </div>
-
-            @if (! $agent->online)
-                <p class="panel-body text-sm text-zinc-500">
-                    Agent belum tersambung{{ $agent->last_seen_at ? ' sejak '.$agent->last_seen_at->inDisplayTz()->format('d/m H:i') : '' }}.
-                    Klik dua kali <code class="font-mono">azra-usb-agent.exe</code> di PC itu (sekali, setujui izin administrator; agent memasang dirinya sendiri); file agent yang diunduh di PC itu diambil otomatis dari folder Downloads.
-                </p>
-            @elseif (empty($ports))
-                <p class="panel-body text-sm text-zinc-500">Belum ada ESP yang dicolok. (Hanya chip USB ESP: CP210x, CH340/CH9102, FTDI, USB bawaan ESP.)</p>
-            @else
-                <div class="overflow-x-auto">
-                    <table class="table-ops">
-                        <thead><tr><th>Port</th><th>Papan</th><th>Status</th><th class="text-right">Aksi</th></tr></thead>
-                        <tbody>
-                            @foreach ($ports as $port)
-                                @php
-                                    $info = $usb->describe($port, $agent);
-                                    $hello = $port['hello'] ?? null;
-                                    $job = $port['job'] ?? null;
-                                @endphp
-                                <tr>
-                                    <td class="whitespace-nowrap font-mono text-sm font-semibold">{{ $port['port'] }}<span class="block text-[0.625rem] font-normal text-zinc-500">{{ $port['chip'] ?? '' }}</span></td>
-                                    <td class="font-mono text-xs text-zinc-600">
-                                        @if ($hello)
-                                            MAC {{ $hello['mac'] ?? '—' }} · fw {{ $hello['fw'] ?? '—' }}
-                                        @else
-                                            —
-                                        @endif
-                                    </td>
-                                    <td class="text-sm">
-                                        @switch($info['kind'])
-                                            @case('probing') <span class="text-zinc-500">Memeriksa...</span> @break
-                                            @case('busy') <span class="text-amber-700">Port sedang dipakai program lain (Serial Monitor/PuTTY?)</span> @break
-                                            @case('unknown') <span class="text-zinc-700">Kosong / firmware lain</span> @break
-                                            @case('working') <span class="{{ $info['stalled'] ? 'text-red-700' : 'text-azra-700' }}">Sedang dipasang...</span> @break
-                                            @case('unconfigured') <span class="text-amber-700">Firmware Azra, belum ada Wi-Fi/server</span> @break
-                                            @case('lobby')
-                                                <span class="text-azra-700">Menunggu pendaftaran · kode <b class="font-mono">{{ $hello['code'] ?? '' }}</b></span>
-                                                @if (! $info['pending'])<span class="block text-xs text-zinc-500">Belum muncul di server{{ ($hello['wifi_ssid'] ?? '') !== '' ? ' (Wi-Fi '.$hello['wifi_ssid'].')' : '' }}...</span>@endif
-                                                @break
-                                            @case('adopted')
-                                                <span class="text-zinc-700">Sudah terdaftar:
-                                                    @if ($info['device'])<a href="{{ route('devices.show', $info['device']) }}" class="text-azra-500 hover:underline">{{ $info['device']->name }}</a>
-                                                    @else<span class="font-mono">{{ $hello['device_id'] ?? '' }}</span>@endif
-                                                </span>
-                                                @if ($info['device_deleted'])
-                                                    <span class="block text-xs text-amber-700">Perangkat ini sudah dihapus di website. Klik Pasang ulang untuk memasang dari awal.</span>
-                                                @endif
-                                                @break
-                                        @endswitch
-                                        @if ($info['command'])
-                                            @if ($info['command']['late'])
-                                                <div class="mt-1 text-xs text-red-700">
-                                                    Agent tidak menanggapi perintah {{ $info['command']['kind'] === 'install' ? 'pasang' : 'kirim setting' }} ({{ $info['command']['age'] }} detik).
-                                                    Pastikan agent berjalan dan versinya terbaru, lalu klik lagi.
-                                                </div>
-                                            @else
-                                                <div class="mt-1 text-xs text-zinc-600">Menunggu agent menerima perintah... ({{ $info['command']['age'] }} detik)</div>
-                                            @endif
-                                        @endif
-                                        @if ($job && $info['stalled'])
-                                            <div class="mt-1 text-xs text-red-700">
-                                                Macet: tidak ada kabar dari agent sejak {{ \Illuminate\Support\Carbon::createFromTimestamp($job['seen_at'])->inDisplayTz()->format('H:i:s') }}
-                                                ({{ $job['message'] ?? '' }}). Jangan cabut papan bila sedang menulis firmware; tunggu sebentar, lalu klik Pasang ulang.
-                                            </div>
-                                        @elseif ($job)
-                                            @php $failed = ($job['ok'] ?? null) === false; $done = ($job['ok'] ?? null) === true; @endphp
-                                            <div class="mt-1 text-xs {{ $failed ? 'text-red-700' : ($done ? 'text-emerald-700' : 'text-zinc-600') }}">
-                                                {{ $job['message'] ?? '' }}
-                                                @if (! $failed && ! $done && ($job['step'] ?? '') === 'flash')
-                                                    <span class="font-mono">{{ number_format((float) ($job['progress'] ?? 0), 0) }}%</span>
-                                                    <span class="mt-1 block h-1.5 w-48 overflow-hidden rounded bg-zinc-200"><span class="block h-full bg-azra-500" style="width: {{ (float) ($job['progress'] ?? 0) }}%"></span></span>
-                                                @endif
-                                            </div>
-                                        @endif
-                                    </td>
-                                    <td class="whitespace-nowrap text-right">
-                                        @if ($info['pending'])
-                                            <a href="{{ route('devices.adopt.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
-                                        @endif
-                                        @if ($canSend && $info['can_install'] && $firmware)
-                                            <form method="POST" action="{{ route('usb.install', $agent) }}" class="inline"
-                                                  @if ($info['needs_confirm']) onsubmit="return confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')" @endif>
-                                                @csrf
-                                                <input type="hidden" name="port" value="{{ $port['port'] }}">
-                                                <input type="hidden" name="kind" value="install">
-                                                <input type="hidden" name="erase" value="0">
-                                                <input type="hidden" name="force" value="{{ $info['needs_confirm'] ? 1 : 0 }}">
-                                                <button type="submit" class="{{ $info['kind'] === 'unknown' ? 'btn-primary' : 'btn-secondary' }} ml-2">{{ $info['kind'] === 'unknown' ? 'Pasang' : 'Pasang ulang' }}</button>
-                                            </form>
-                                        @endif
-                                        @if ($canSend && $port['state'] === 'azra')
-                                            <form method="POST" action="{{ route('usb.install', $agent) }}" class="inline">
-                                                @csrf
-                                                <input type="hidden" name="port" value="{{ $port['port'] }}">
-                                                <input type="hidden" name="kind" value="provision">
-                                                <button type="submit" class="ml-2 text-xs text-zinc-600 hover:text-zinc-900" title="Kirim Wi-Fi, alamat server dan kata sandi lobby saja, tanpa flash">Kirim setting saja</button>
-                                            </form>
-                                        @endif
-                                        @if ($agent->online && in_array($port['state'], ['unknown', 'busy'], true))
-                                            <form method="POST" action="{{ route('usb.probe', $agent) }}" class="inline">
-                                                @csrf<input type="hidden" name="port" value="{{ $port['port'] }}">
-                                                <button type="submit" class="ml-2 text-xs text-zinc-500 hover:text-zinc-900">Periksa lagi</button>
-                                            </form>
-                                        @endif
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
-            @endif
-        </section>
-    @empty
+    @if ($local)
+        @include('usb._agent', ['agent' => $local])
+    @else
         <section class="panel">
-            <p class="panel-body text-sm text-zinc-500">Belum ada agent. Buat satu di bawah untuk PC tempat ESP dicolok.</p>
+            <div class="panel-head flex flex-wrap items-center gap-3">
+                <h2 class="panel-title">{{ \App\Models\UsbAgent::LOCAL_NAME }}</h2>
+                <span class="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600">OFFLINE</span>
+            </div>
+            <p class="panel-body text-sm text-zinc-500">@include('usb._local_hint')</p>
         </section>
-    @endforelse
+    @endif
+
+    @foreach ($agents as $agent)
+        @include('usb._agent')
+    @endforeach
 </div>

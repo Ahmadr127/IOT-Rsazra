@@ -8,8 +8,18 @@ use Illuminate\Support\Str;
 // A USB agent: the program on a PC that detects boards plugged into its COM
 // ports (see draftkodeiot/usb-agent). Logs into the broker as `identifier`
 // with a token whose sha256 is `token_hash`.
+//
+// The agent with identifier LOCAL_IDENTIFIER is the website's own: it runs on
+// the PC that runs the website, started by `php artisan usb:watch`, which
+// creates it and gives it a new token on every start. Nobody downloads a
+// config for it.
 class UsbAgent extends Model
 {
+    /** newIdentifier() makes agent-<6 chars>, so this one never collides. */
+    public const LOCAL_IDENTIFIER = 'agent-local';
+
+    public const LOCAL_NAME = 'Server ini';
+
     protected $fillable = ['identifier', 'name', 'token_hash', 'online', 'ports', 'agent_version', 'host', 'last_seen_at'];
 
     protected $hidden = ['token_hash'];
@@ -35,6 +45,11 @@ class UsbAgent extends Model
     public static function newToken(): string
     {
         return bin2hex(random_bytes(24));
+    }
+
+    public function isLocal(): bool
+    {
+        return $this->identifier === self::LOCAL_IDENTIFIER;
     }
 
     public function tokenMatches(string $token): bool

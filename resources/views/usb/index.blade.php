@@ -18,7 +18,7 @@
         @endif
 
         <p class="text-sm text-zinc-600">
-            Colok papan ESP32 ke PC yang menjalankan agent USB, di port mana saja. Papan muncul di bawah dalam beberapa detik.
+            Colok papan ESP32 ke port USB mana saja di PC server ini (yang menjalankan website, dengan <code class="font-mono">php artisan usb:watch</code>). Papan muncul di bawah dalam beberapa detik.
             <b>Pasang</b> menulis firmware{{ $firmware ? ' '.$firmware['version'] : '' }} lalu mengirim Wi-Fi dan alamat server lewat kabel; setelah restart papan muncul di
             <a href="{{ route('devices.index') }}#pending-devices" class="text-azra-500 hover:underline">Perangkat baru menunggu</a> untuk didaftarkan.
             Tidak ada yang dipasang sebelum tombol diklik.
@@ -31,8 +31,9 @@
 
         @include('usb._agents')
 
-        <section class="panel">
-            <div class="panel-head"><h2 class="panel-title">Tambah agent</h2></div>
+        <details class="panel" @if ($errors->has('name') || $agents->isNotEmpty()) open @endif>
+            <summary class="panel-head cursor-pointer select-none"><span class="panel-title">Agent di PC lain (opsional)</span></summary>
+            <p class="panel-body pb-0 text-xs text-zinc-500">Hanya bila ESP dicolok ke PC lain, bukan PC server ini. Untuk PC server ini tidak perlu membuat agent.</p>
             <form method="POST" action="{{ route('usb.agents.store') }}" class="panel-body flex flex-wrap items-end gap-3">
                 @csrf
                 <div class="min-w-[16rem] flex-1">
@@ -43,7 +44,7 @@
                 <button type="submit" class="btn-primary">Buat agent</button>
             </form>
             <p class="panel-body pt-0 text-xs text-zinc-500">Menghasilkan file agent untuk PC tempat ESP dicolok. Unduh dari browser di PC itu: agent mengambilnya otomatis dari folder Downloads, tidak perlu dipindahkan.</p>
-        </section>
+        </details>
     </div>
 
     <script>
