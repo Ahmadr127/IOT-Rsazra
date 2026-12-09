@@ -46,6 +46,9 @@
                 </header>
 
                 <main class="flex-1 p-4 lg:p-5">
+                    @if (\App\Services\ListenerHealth::isDown())
+                        <div class="notice-warn mb-4"><b>Server penerima data mati</b> sejak {{ \App\Services\ListenerHealth::aliveAt()->inDisplayTz()->format('d/m/Y H:i') }}. Website tidak menerima data dari perangkat, jadi status perangkat belum bisa diketahui (bukan berarti perangkatnya mati). Cek terminal <code class="font-mono">php artisan mqtt:listen</code> dan broker Mosquitto.</div>
+                    @endif
                     {{ $slot }}
                 </main>
             </div>

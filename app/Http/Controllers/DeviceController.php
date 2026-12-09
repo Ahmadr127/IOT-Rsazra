@@ -76,8 +76,22 @@ class DeviceController extends Controller
                 'color' => self::SERIES_COLORS[$i % count(self::SERIES_COLORS)], 'dashed' => true];
         }
 
-        $series = function ($rows, string $keyFormat, string $labelFormat) use ($lines, $unit) {
+        $offline = ! $device->isOnline();
+        $series = function ($rows, string $keyFormat, string $labelFormat, string $unitStep) use ($lines, $unit, $offline, $tz) {
             $groups = $rows->groupBy(fn ($r) => $r->at->format($keyFormat));
+            // Every hour / day / month from the first one with data, empty
+            // where the device sent nothing, so the line breaks there. While
+            // the device is offline the empty part runs up to now.
+            if ($groups->isNotEmpty()) {
+                $first = $rows->first()->at->copy()->startOf($unitStep);
+                $last = $offline ? now()->setTimezone($tz)->startOf($unitStep) : $rows->last()->at->copy()->startOf($unitStep);
+                $filled = collect();
+                for ($t = $first; $t->lte($last); $t->add(1, $unitStep)) {
+                    $key = $t->format($keyFormat);
+                    $filled[$key] = $groups[$key] ?? collect([(object) ['at' => $t->copy(), 'channel_key' => null]]);
+                }
+                $groups = $filled;
+            }
             $value = function ($group, string $key, string $col) {
                 $g = $group->where('channel_key', $key)->whereNotNull($col);
                 if ($g->isEmpty()) {
@@ -101,9 +115,9 @@ class DeviceController extends Controller
         };
 
         return [
-            '24h' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDay())), 'Y-m-d H', 'H:00'),
-            '30d' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDays(30))), 'Y-m-d', 'd/m'),
-            '12m' => $series($rows, 'Y-m', 'M Y'),
+            '24h' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDay()))->values(), 'Y-m-d H', 'H:00', 'hour'),
+            '30d' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDays(30)))->values(), 'Y-m-d', 'd/m', 'day'),
+            '12m' => $series($rows, 'Y-m', 'M Y', 'month'),
         ];
     }
 

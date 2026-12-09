@@ -102,12 +102,16 @@ class DeviceIngest
                 ->exists();
 
         $wasOnline = $device->isOnline();
+        if (! $wasOnline) {
+            $this->noteBackOnline($device, $now);
+        }
+        $rssi = $data['rssi'] ?? null;
         $device->forceFill([
             'live_state' => $state,
             'live_at' => $now,
             'last_seen_at' => $now,
             'connection_status' => 'online',
-        ])->save();
+        ] + (is_int($rssi) && $rssi >= -120 && $rssi <= 0 ? ['wifi_rssi' => $rssi] : []))->save();
 
         foreach ($device->channels as $channel) {
             $channel->forceFill(['live_value' => $values[$channel->key] ?? null, 'live_at' => $now])->save();
@@ -235,10 +239,50 @@ class DeviceIngest
     // its Last Will when the broker loses it.
     public function recordConnection(Device $device, bool $online): void
     {
+        if ($online && ! $device->isOnline()) {
+            $this->noteBackOnline($device, now());
+        }
         $device->forceFill(array_filter([
             'connection_status' => $online ? 'online' : 'offline',
             'last_seen_at' => $online ? now() : null,
         ]))->save();
         DeviceUpdated::notify($device, 'status');
+    }
+
+    /**
+     * The device was offline and is heard again: remember the outage. If the
+     * listener stopped receiving when the device went quiet, the server was
+     * the cause. Otherwise the cause waits for the board's report of how it
+     * started (DeviceAdoption::recordInfo). Saved by the caller.
+     */
+    private function noteBackOnline(Device $device, $now): void
+    {
+        if ($device->last_seen_at === null) {
+            return;
+        }
+        $device->forceFill([
+            'outage_started_at' => $device->last_seen_at,
+            'outage_ended_at' => $now,
+            'outage_cause' => ListenerHealth::wasDownAt($device->last_seen_at) ? 'server' : 'pending',
+        ]);
+    }
+
+    /**
+     * Cause of a pending outage from the board's report: if it started
+     * after the outage began it lost power or restarted (its start reason
+     * says which); if it kept running, only the connection dropped.
+     */
+    public static function causeFromBoot(Device $device): string
+    {
+        if ($device->booted_at === null || $device->boot_reason === null) {
+            return 'unknown';
+        }
+        // Uptime is whole seconds and the last reading may be up to one
+        // interval old, so allow a little slack.
+        if ($device->booted_at->lt($device->outage_started_at->copy()->subSeconds(10))) {
+            return 'network';
+        }
+
+        return Device::BOOT_CAUSES[$device->boot_reason] ?? 'power';
     }
 }

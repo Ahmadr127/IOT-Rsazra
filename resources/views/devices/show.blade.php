@@ -37,7 +37,7 @@
 
         {{-- Live status strip --}}
         <section id="device-monitoring" class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-3 lg:grid-cols-6">
-            <div class="bg-white px-4 py-3"><p class="metric-label">Koneksi</p><p class="mt-1.5"><x-device.connection-badge :device="$device" live /></p></div>
+            <div class="bg-white px-4 py-3"><p class="metric-label">Koneksi</p><p class="mt-1.5"><x-device.connection-badge :device="$device" live /></p>@if ($hint = $device->offlineHint())<p class="mt-1 text-[0.6875rem] leading-snug text-zinc-500">{{ $hint['text'] }}</p>@endif</div>
             <div class="bg-white px-4 py-3"><p class="metric-label">Kondisi</p><p class="mt-1.5">@if ($current)<x-device.state-badge :state="$current['state']" :identifier="$device->identifier" />@else<span class="text-sm text-zinc-400">—</span>@endif</p></div>
             @foreach ($device->channels->take(3) as $channel)
                 <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
@@ -114,6 +114,9 @@
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Jenis sensor</dt><dd class="text-right"><span class="tag">{{ $device->sensorSummary() }}</span></dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Lokasi</dt><dd class="text-right text-zinc-900">{{ $device->location ?: '—' }}</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">MAC</dt><dd class="font-mono text-xs text-zinc-700">{{ $device->mac_address ?: '—' }}</dd></div>
+                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Sinyal WiFi</dt><dd class="text-right text-xs text-zinc-700">@if ($device->wifi_rssi !== null)<span class="font-mono tabular-nums">{{ $device->wifi_rssi }} dBm</span> · <span class="{{ $device->signalLabel() === 'lemah' ? 'font-semibold text-amber-600' : '' }}">{{ $device->signalLabel() }}</span>@if ($device->wifi_ssid)<span class="block text-[0.6875rem] text-zinc-400">{{ $device->wifi_ssid }}</span>@endif @else — @endif</dd></div>
+                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Putus terakhir</dt><dd class="text-right text-xs text-zinc-700">@if ($device->outage_cause)<span class="font-semibold">{{ $device->lastOutageLabel() }}</span><span class="block font-mono text-[0.6875rem] tabular-nums text-zinc-400">{{ $device->outage_started_at->inDisplayTz()->format('d/m H:i') }}–{{ $device->outage_ended_at->inDisplayTz()->format('H:i') }} · {{ $device->outage_started_at->diffForHumans($device->outage_ended_at, \Carbon\CarbonInterface::DIFF_ABSOLUTE, true) }}</span>@else — @endif</dd></div>
+                        <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Menyala sejak</dt><dd class="text-right text-xs text-zinc-700">@if ($device->booted_at)<span class="font-mono tabular-nums">{{ $device->booted_at->inDisplayTz()->format('d/m/Y H:i') }}</span><span class="block text-[0.6875rem] text-zinc-400">{{ \App\Models\Device::BOOT_REASONS[$device->boot_reason] ?? '—' }}</span>@else — @endif</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Firmware</dt><dd class="font-mono text-xs text-zinc-700">{{ $device->firmware_version ?: '—' }}</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Pengaturan sensor</dt><dd class="font-mono text-xs text-zinc-700">versi {{ $device->config_version }}@if ($device->applied_config_version === $device->config_version) · dipakai papan @elseif ($device->applied_config_version !== null) · papan versi {{ $device->applied_config_version }} @endif</dd></div>
                         <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Terdaftar</dt><dd class="font-mono text-xs tabular-nums text-zinc-700">{{ $device->adopted_at?->inDisplayTz()->format('d/m/Y H:i') ?? '—' }}</dd></div>
@@ -191,7 +194,7 @@
                         datasets: d.datasets.map(ds => ({
                             label: ds.label, data: ds.data, borderColor: ds.color, backgroundColor: ds.color,
                             borderWidth: ds.dashed ? 1 : 1.5, borderDash: ds.dashed ? [4, 4] : [],
-                            pointRadius: ds.dashed || d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: true,
+                            pointRadius: ds.dashed || d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: false,
                         })),
                     },
                     options: {

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Device;
 use App\Models\DeviceEvent;
+use App\Services\DeviceIngest;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 
@@ -60,6 +61,7 @@ class DashboardController extends Controller
                     'at' => $live,
                 ]);
             }
+            $points = $this->withGaps($points, $chartDevice, $since);
         }
         $units = $charted->pluck('unit')->unique();
 
@@ -79,7 +81,50 @@ class DashboardController extends Controller
                     'key' => $c->key, 'label' => $c->label, 'max' => $c->rule_max === null ? null : (float) $c->rule_max,
                     'data' => $points->map(fn ($p) => isset($p->values[$c->key]) ? (float) $p->values[$c->key] : null),
                 ])->all(),
+                'device' => $chartDevice?->identifier,
+                'maxPoints' => self::CHART_MAX_POINTS,
+                // The page adds empty points itself once the device is silent this long.
+                'gapMs' => $chartDevice ? self::gapSeconds($chartDevice) * 1000 : null,
+                'lastAt' => $chartDevice?->last_seen_at?->copy()->utc()->toIso8601ZuluString(),
             ],
         ]);
+    }
+
+    /** Silence longer than this breaks the line: the device was offline. */
+    public static function gapSeconds(Device $device): int
+    {
+        return max(DeviceIngest::HISTORY_INTERVAL_SECONDS * 2 + 15, $device->rules()['online_timeout_seconds']);
+    }
+
+    /**
+     * Empty points (null values) where the device was silent, every 30 s,
+     * so the line breaks there and the time axis keeps running. While the
+     * device is offline the empty part runs up to now.
+     */
+    private function withGaps($points, Device $device, Carbon $since)
+    {
+        $gap = self::gapSeconds($device);
+        $step = DeviceIngest::HISTORY_INTERVAL_SECONDS;
+        $empty = fn ($at) => (object) ['values' => [], 'at' => $at];
+        $out = collect();
+        $prev = null;
+        foreach ($points as $p) {
+            $at = Carbon::parse($p->at);
+            if ($prev && $prev->diffInSeconds($at) > $gap) {
+                for ($t = $prev->copy()->addSeconds($step); $t->lt($at); $t->addSeconds($step)) {
+                    $out->push($empty($t->copy()));
+                }
+            }
+            $out->push($p);
+            $prev = $at;
+        }
+        if (! $device->isOnline()) {
+            $from = $prev ? $prev->copy()->addSeconds($step) : $since->copy();
+            for ($t = $from->max($since); $t->lte(now()); $t->addSeconds($step)) {
+                $out->push($empty($t->copy()));
+            }
+        }
+
+        return $out->take(-self::CHART_MAX_POINTS)->values();
     }
 }

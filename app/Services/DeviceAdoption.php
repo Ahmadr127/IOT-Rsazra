@@ -108,6 +108,21 @@ class DeviceAdoption
 
         // The MAC is unique; a clash means a record still holds this board.
         $macTaken = Device::query()->where('mac_address', $info['mac'])->whereKeyNot($device->getKey())->exists();
+        // Firmware 2.3.0: Wi-Fi network and signal, why and when it started.
+        $data = json_decode($message, true);
+        $uptime = $data['uptime'] ?? null;
+        $boot = $data['boot'] ?? null;
+        $rssi = $data['rssi'] ?? null;
+        $ssid = $data['ssid'] ?? null;
+        $device->forceFill(array_filter([
+            'wifi_rssi' => is_int($rssi) && $rssi >= -120 && $rssi <= 0 ? $rssi : null,
+            'wifi_ssid' => is_string($ssid) && $ssid !== '' ? mb_substr($ssid, 0, 64) : null,
+            'boot_reason' => is_string($boot) && isset(Device::BOOT_REASONS[$boot]) ? $boot : null,
+            'booted_at' => is_int($uptime) && $uptime >= 0 ? now()->subSeconds($uptime) : null,
+        ], fn ($v) => $v !== null));
+        if ($device->outage_cause === 'pending') {
+            $device->outage_cause = is_int($uptime) && $device->boot_reason !== null ? DeviceIngest::causeFromBoot($device) : 'unknown';
+        }
         $device->forceFill(array_filter([
             'mac_address' => $macTaken ? null : $info['mac'],
             'firmware_version' => $info['fw'],

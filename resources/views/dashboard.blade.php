@@ -35,7 +35,7 @@
                                 <tr class="{{ $online ? '' : 'text-zinc-400' }}">
                                     <td><a href="{{ route('devices.show', $d) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $d->name }}</a><p class="font-mono text-[0.625rem] text-zinc-400">{{ $d->identifier }}</p></td>
                                     <td class="text-xs text-zinc-600">{{ $d->location ?: '—' }}<span class="block text-[0.625rem] text-zinc-400">{{ $d->sensorSummary() }}</span></td>
-                                    <td><x-device.connection-badge :device="$d" live /></td>
+                                    <td><x-device.connection-badge :device="$d" live />@if (! $online && ($hint = $d->offlineHint()) && $hint['cause'] === 'network')<span class="block text-[0.625rem] text-zinc-500">kemungkinan jaringan</span>@endif</td>
                                     <td>@if ($c)<x-device.state-badge :state="$c['state']" :identifier="$d->identifier" />@else<span class="text-xs text-zinc-400">—</span>@endif</td>
                                     <td class="text-right font-mono text-xs tabular-nums">
                                         @forelse ($d->channels as $ch)
@@ -56,7 +56,7 @@
         <div class="grid gap-4 xl:grid-cols-3">
             {{-- Trend --}}
             <section id="ops-chart" class="panel xl:col-span-2">
-                <script type="application/json" id="chart-data">@json($chart + ['device' => $chartDevice?->identifier, 'maxPoints' => 600])</script>
+                <script type="application/json" id="chart-data">@json($chart)</script>
                 <div class="panel-head">
                     <h2 class="panel-title">Tren{{ $chartDevice ? ' · '.$chartDevice->name : '' }}</h2>
                     <span class="font-mono text-[0.6875rem] text-zinc-500">{{ $chartMinutes }} menit</span>
@@ -104,7 +104,7 @@
 
             // A line per sensor, then a dashed limit line for each sensor that has an upper limit.
             function datasetsFor(data) {
-                const lines = data.series.map((s, i) => ({ label: s.label, key: s.key, data: s.data, borderColor: colors[i % colors.length], backgroundColor: colors[i % colors.length], borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }));
+                const lines = data.series.map((s, i) => ({ label: s.label, key: s.key, data: s.data, borderColor: colors[i % colors.length], backgroundColor: colors[i % colors.length], borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: false }));
                 const limits = data.series.filter(s => s.max !== null).map(s => ({ label: 'Batas ' + s.label, limit: s.max, data: data.labels.map(() => s.max), borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
                 return [...lines, ...limits];
             }
@@ -132,22 +132,40 @@
                 });
             }
 
-            // Append each live reading to the chart without reloading anything.
-            document.addEventListener('live-refresh:reading', ({ detail }) => {
+            function pushPoint(at, live) {
                 const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
-                if (!chart || detail.identifier !== data.device) return;
-                chart.data.labels.push(window.formatViewerTime(detail.live.at, 'time'));
-                chart.data.datasets.forEach(ds => ds.data.push(ds.key ? (detail.live['ch_' + ds.key] ?? null) : ds.limit));
+                chart.data.labels.push(window.formatViewerTime(at, 'time'));
+                chart.data.datasets.forEach(ds => ds.data.push(ds.key ? (live ? (live['ch_' + ds.key] ?? null) : null) : ds.limit));
                 while (chart.data.labels.length > data.maxPoints) {
                     chart.data.labels.shift();
                     chart.data.datasets.forEach(ds => ds.data.shift());
                 }
                 chart.update('none');
+            }
+
+            // Append each live reading to the chart without reloading anything.
+            let lastHeardAt = null;
+            document.addEventListener('live-refresh:reading', ({ detail }) => {
+                const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
+                if (!chart || detail.identifier !== data.device) return;
+                lastHeardAt = Date.now();
+                pushPoint(detail.live.at, detail.live);
             });
+
+            // A silent device breaks the line right away: every 30 s without
+            // readings past the offline limit adds an empty point, so the time
+            // axis keeps running and the gap grows.
+            setInterval(() => {
+                const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
+                if (!chart || !data.gapMs) return;
+                const last = lastHeardAt ?? (data.lastAt ? Date.parse(data.lastAt) : null);
+                if (last === null || Date.now() - last < data.gapMs) return;
+                pushPoint(new Date().toISOString(), null);
+            }, 30000);
 
             renderChart();
             document.addEventListener('live-refresh:before-swap', () => { chart?.destroy(); chart = null; });
-            document.addEventListener('live-refresh:swapped', renderChart);
+            document.addEventListener('live-refresh:swapped', () => { lastHeardAt = null; renderChart(); });
         })();
     </script>
     @include('partials.live-refresh', ['ids' => ['ops-summary', 'ops-devices', 'ops-chart', 'ops-events']])

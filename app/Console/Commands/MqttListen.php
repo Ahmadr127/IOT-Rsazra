@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Device;
 use App\Services\DeviceAdoption;
 use App\Services\DeviceIngest;
+use App\Services\ListenerHealth;
 use App\Services\ReadingSummaries;
 use App\Services\Usb\UsbAgents;
 use Illuminate\Console\Command;
@@ -51,10 +52,23 @@ class MqttListen extends Command
                 $client->subscribe("{$agentsPrefix}/+/ports", fn ($topic, $message) => $this->handleAgent($agents, $topic, $message), 1);
                 $client->subscribe("{$agentsPrefix}/+/status", fn ($topic, $message) => $this->handleAgent($agents, $topic, $message), 1);
 
+                // Pages show "server" instead of blaming devices once this
+                // heartbeat stops (listener stopped or broker unreachable).
+                ListenerHealth::connected();
+                $lastBeat = time();
+
                 // Hourly summaries and clean-up run inside this process, so no
                 // extra scheduler terminal is needed.
                 $lastSummary = 0;
-                $client->registerLoopEventHandler(function () use (&$lastSummary, $summaries, $adoption) {
+                $client->registerLoopEventHandler(function () use (&$lastSummary, &$lastBeat, $summaries, $adoption) {
+                    if (time() - $lastBeat >= ListenerHealth::BEAT_SECONDS) {
+                        $lastBeat = time();
+                        try {
+                            ListenerHealth::beat();
+                        } catch (Throwable $e) {
+                            Log::error('Listener heartbeat failed: '.$e->getMessage());
+                        }
+                    }
                     if (time() - $lastSummary < self::SUMMARY_EVERY_SECONDS) {
                         return;
                     }

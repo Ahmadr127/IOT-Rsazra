@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ListenerHealth;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -82,6 +83,10 @@ class Device extends Model
             'onewire_pin' => 'integer',
             'hardware' => 'array',
             'hardware_at' => 'datetime',
+            'wifi_rssi' => 'integer',
+            'booted_at' => 'datetime',
+            'outage_started_at' => 'datetime',
+            'outage_ended_at' => 'datetime',
         ];
     }
 
@@ -188,5 +193,107 @@ class Device extends Model
             && $this->last_seen_at->greaterThanOrEqualTo(
                 now()->subSeconds(max(1, $this->rules()['online_timeout_seconds']))
             );
+    }
+
+    /** Below this the Wi-Fi signal is shown as weak. */
+    public const WEAK_RSSI = -75;
+
+    /** Why the last outage happened, as people read it. */
+    public const OUTAGE_CAUSES = [
+        'network' => 'Koneksi WiFi/jaringan (papan tetap menyala)',
+        'power' => 'Listrik mati (papan menyala ulang)',
+        'brownout' => 'Daya drop (tegangan listrik turun)',
+        'crash' => 'Papan error lalu restart sendiri',
+        'restart' => 'Papan restart (perintah atau pembaruan)',
+        'reset_button' => 'Tombol reset di papan ditekan',
+        'server' => 'Server/broker mati (bukan perangkat)',
+        'unknown' => 'Tidak diketahui (firmware lama, belum melapor)',
+        'pending' => 'Menunggu laporan papan...',
+    ];
+
+    /** Board start reasons (firmware 2.3.0 "boot") to an outage cause. */
+    public const BOOT_CAUSES = [
+        'power_on' => 'power',
+        'brownout' => 'brownout',
+        'panic' => 'crash',
+        'watchdog' => 'crash',
+        'software' => 'restart',
+        'external' => 'reset_button',
+    ];
+
+    public const BOOT_REASONS = [
+        'power_on' => 'Listrik nyala',
+        'brownout' => 'Daya drop',
+        'panic' => 'Error program',
+        'watchdog' => 'Papan macet (watchdog)',
+        'software' => 'Restart oleh perintah',
+        'external' => 'Tombol reset',
+        'other' => 'Lainnya',
+    ];
+
+    /** ONLINE, OFFLINE, NONAKTIF, or UNKNOWN while the server itself is not receiving. */
+    public function connectionState(): string
+    {
+        if (! $this->is_enabled) {
+            return 'disabled';
+        }
+        if ($this->isOnline()) {
+            return 'online';
+        }
+
+        return ListenerHealth::isDown() ? 'unknown' : 'offline';
+    }
+
+    public function signalLabel(): ?string
+    {
+        if ($this->wifi_rssi === null) {
+            return null;
+        }
+
+        return match (true) {
+            $this->wifi_rssi >= -60 => 'kuat',
+            $this->wifi_rssi >= self::WEAK_RSSI => 'sedang',
+            default => 'lemah',
+        };
+    }
+
+    public function lastOutageLabel(): ?string
+    {
+        return $this->outage_cause ? (self::OUTAGE_CAUSES[$this->outage_cause] ?? $this->outage_cause) : null;
+    }
+
+    /**
+     * Best guess while the device is offline right now; the real cause is
+     * only known once the board is back and reports how it started.
+     *
+     * @return array{cause: string, text: string}|null null while online
+     */
+    public function offlineHint(): ?array
+    {
+        $state = $this->connectionState();
+        if ($state === 'unknown') {
+            return ['cause' => 'server', 'text' => 'Server penerima data mati; status perangkat belum bisa diketahui.'];
+        }
+        if ($state !== 'offline' || $this->last_seen_at === null) {
+            return null;
+        }
+
+        // Devices on the same Wi-Fi that went quiet within a minute of this one.
+        $others = self::query()
+            ->whereKeyNot($this->getKey())
+            ->where('is_enabled', true)
+            ->when($this->wifi_ssid !== null, fn ($q) => $q->where('wifi_ssid', $this->wifi_ssid))
+            ->whereBetween('last_seen_at', [$this->last_seen_at->copy()->subMinute(), $this->last_seen_at->copy()->addMinute()])
+            ->get()
+            ->reject->isOnline()
+            ->count();
+        if ($others > 0) {
+            return ['cause' => 'network', 'text' => "Kemungkinan jaringan: {$others} perangkat lain di WiFi yang sama putus bersamaan."];
+        }
+        if ($this->wifi_rssi !== null && $this->wifi_rssi < self::WEAK_RSSI) {
+            return ['cause' => 'weak_signal', 'text' => "Belum pasti. Sinyal WiFi terakhir lemah ({$this->wifi_rssi} dBm), kemungkinan jaringan."];
+        }
+
+        return ['cause' => 'waiting', 'text' => 'Belum diketahui. Penyebab (listrik atau jaringan) muncul setelah papan tersambung lagi.'];
     }
 }
