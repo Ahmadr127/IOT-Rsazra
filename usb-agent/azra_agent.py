@@ -21,9 +21,11 @@ MQTT topics, <base> = rsazra/agents/<agent id>:
                  {"cmd":"provision","port":"COM7","settings":{...}}
                  {"cmd":"probe","port":"COM7"}
 
-Configuration: agent.json next to the program (made on the website, page
-"Pasang via USB" > "Tambah agent"). Passwords from the website are kept in
-memory only and never written to the log.
+Configuration: agent.json made on the website (page "Pasang via USB" >
+"Buat agent"). The agent picks the downloaded file up from the Downloads
+folder by itself and keeps it in %ProgramData%\AzraUsbAgent (see
+agent_config.py); agent.json next to the program still works. Passwords from
+the website are kept in memory only and never written to the log.
 """
 
 from __future__ import annotations
@@ -48,7 +50,9 @@ import paho.mqtt.client as mqtt
 import serial
 from serial.tools import list_ports
 
-AGENT_VERSION = "1.0.0"
+from agent_config import ConfigStore, app_dir, read_config
+
+AGENT_VERSION = "1.1.0"
 TOPIC_ROOT = "rsazra/agents"
 SCAN_SECONDS = 1.5
 REPROBE_AZRA_SECONDS = 30
@@ -71,14 +75,9 @@ KNOWN_CHIPS: dict[tuple[int, int | None], str] = {
     (0x303A, None): "ESP USB",
 }
 
+CONFIG_CHECK_SECONDS = 5
+
 log = logging.getLogger("azra-agent")
-
-
-def app_dir() -> Path:
-    """Folder of the .exe (PyInstaller) or of this script."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
 
 
 def chip_name(vid: int | None, pid: int | None) -> str | None:
@@ -416,10 +415,26 @@ class Agent:
         log.info("%s firmware ditulis", state.port)
 
     # ---------- main loop ----------
-    def run(self) -> None:
+    def idle(self) -> bool:
+        with self.lock:
+            return not any(p.busy_thread and p.busy_thread.is_alive() for p in self.ports.values())
+
+    def stop(self) -> None:
+        try:
+            if self.mqtt.is_connected():
+                self.mqtt.publish(f"{self.base}/status", "offline", qos=1, retain=True).wait_for_publish(3)
+            self.mqtt.disconnect()
+        except Exception:
+            pass
+        self.mqtt.loop_stop()
+
+    def run(self, store: ConfigStore | None = None) -> dict[str, Any] | None:
+        """Runs until a newer agent.json shows up in Downloads; returns it.
+        Without a store (config given on the command line) it never returns."""
         self.mqtt.connect_async(self.config["broker_host"], int(self.config.get("broker_port", 1883)), keepalive=30)
         self.mqtt.loop_start()
         last_scan = 0.0
+        last_config_check = time.monotonic()
         while True:
             if time.monotonic() - last_scan >= SCAN_SECONDS:
                 last_scan = time.monotonic()
@@ -427,6 +442,18 @@ class Agent:
                     self.scan()
                 except Exception:
                     log.exception("Gagal membaca daftar port")
+            # A re-issued token is picked up between jobs, never mid-flash.
+            if store and time.monotonic() - last_config_check >= CONFIG_CHECK_SECONDS and self.idle():
+                last_config_check = time.monotonic()
+                try:
+                    newer = store.check_newer(self.config)
+                except Exception as e:
+                    newer = None
+                    log.warning("Gagal memeriksa agent.json baru: %s", e)
+                if newer:
+                    log.info("Konfigurasi baru (%s); menyambung ulang ke broker", newer["agent_id"])
+                    self.stop()
+                    return newer
             # At most ~3 snapshots a second, however busy the jobs are.
             if self.publish_needed.is_set() and self.mqtt.is_connected():
                 self.publish_needed.clear()
@@ -434,15 +461,22 @@ class Agent:
             time.sleep(0.3)
 
 
-def load_config() -> dict[str, Any]:
-    path = Path(sys.argv[1]) if len(sys.argv) > 1 else app_dir() / "agent.json"
-    if not path.exists():
-        raise SystemExit(f"agent.json tidak ada di {path}. Unduh dari website (Pasang via USB > Tambah agent).")
-    config = json.loads(path.read_text(encoding="utf-8"))
-    for key in ("agent_id", "token", "broker_host", "website_url"):
-        if not config.get(key):
-            raise SystemExit(f"agent.json: '{key}' kosong")
-    return config
+def wait_for_config(store: ConfigStore) -> dict[str, Any]:
+    """Finds agent.json; without one, waits for it in Downloads."""
+    announced = 0.0
+    while True:
+        try:
+            found = store.load()
+        except OSError as e:
+            found = None
+            log.error("%s", e)
+        if found:
+            return found.config
+        if time.monotonic() - announced >= 300:
+            announced = time.monotonic()
+            log.info("Menunggu agent.json dari website (klik Buat agent di halaman Pasang via USB); "
+                     "file di folder Downloads diambil otomatis")
+        time.sleep(CONFIG_CHECK_SECONDS)
 
 
 def setup_logging() -> None:
@@ -455,13 +489,20 @@ def setup_logging() -> None:
 
 def main() -> None:
     setup_logging()
-    try:
-        config = load_config()
-    except SystemExit as e:
-        log.error("%s", e)
-        raise
-    log.info("RS Azra USB agent %s mulai (%s)", AGENT_VERSION, config["agent_id"])
-    Agent(config).run()
+    if len(sys.argv) > 1:
+        # Explicit file (testing): used as is, no Downloads pickup.
+        config = read_config(Path(sys.argv[1]))
+        if not config:
+            log.error("%s tidak ada atau bukan agent.json yang valid", sys.argv[1])
+            raise SystemExit(1)
+        log.info("RS Azra USB agent %s mulai (%s)", AGENT_VERSION, config["agent_id"])
+        Agent(config).run()
+        return
+    store = ConfigStore()
+    config = wait_for_config(store)
+    while True:
+        log.info("RS Azra USB agent %s mulai (%s)", AGENT_VERSION, config["agent_id"])
+        config = Agent(config).run(store) or config
 
 
 if __name__ == "__main__":

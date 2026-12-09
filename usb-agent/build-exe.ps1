@@ -1,6 +1,8 @@
 # Builds dist\azra-usb-agent\ with azra-usb-agent.exe and esptool.exe.
-# Copy that folder to the PC where boards are plugged in, add agent.json
-# (website: Pasang via USB > Tambah agent) and run install-startup.ps1 there.
+# Copy that folder to the PC where boards are plugged in and run
+# install-startup.ps1 there as administrator. agent.json (website: Pasang via
+# USB > Buat agent, downloaded in a browser on that PC) is taken from the
+# Downloads folder by the agent; it does not have to be moved.
 #   powershell -ExecutionPolicy Bypass -File build-exe.ps1
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
