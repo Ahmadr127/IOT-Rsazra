@@ -2,19 +2,34 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\HostWifi;
 use App\Services\Settings;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class SettingsController extends Controller
 {
-    public function edit(Settings $settings): View
+    public function edit(Settings $settings, HostWifi $hostWifi): View
     {
+        $values = $settings->all();
+        // The password itself never goes into the page; admins fetch it on demand (revealWifiPassword).
+        $values['new_device_wifi_password'] = $values['new_device_wifi_password'] !== '' ? 'stored' : '';
+
         return view('settings.edit', [
-            'values' => $settings->all(),
+            'values' => $values,
             'suggestedHost' => strtolower(gethostname()).'.local',
+            'hostSsid' => $hostWifi->currentSsid(),
         ]);
+    }
+
+    // Admin only: the stored Wi-Fi password for new boards, fetched by the eye button.
+    public function revealWifiPassword(Settings $settings): JsonResponse
+    {
+        return response()
+            ->json(['password' => $settings->newDeviceWifiPassword()])
+            ->header('Cache-Control', 'no-store, private');
     }
 
     // System-wide values only; detection rules are set per device.

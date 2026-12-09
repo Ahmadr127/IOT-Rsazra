@@ -5,6 +5,8 @@
 
     @php
         $v = fn (string $key) => old($key, $values[$key]);
+        $savedSsid = (string) $values['new_device_wifi_ssid'];
+        $hasPassword = $values['new_device_wifi_password'] !== '';
         $field = function (string $key, string $label, string $unit = '', string $hint = '', string $type = 'number', string $step = '1') use ($v, $errors) {
             return view('settings._field', compact('key', 'label', 'unit', 'hint', 'type', 'step') + ['value' => $v($key), 'errors' => $errors]);
         };
@@ -44,11 +46,46 @@
                 <div>
                     <label for="new_device_wifi_password" class="label">Kata sandi Wi-Fi</label>
                     <input id="new_device_wifi_password" name="new_device_wifi_password" type="password" maxlength="63" autocomplete="new-password" class="field mt-1"
-                           placeholder="{{ $values['new_device_wifi_password'] !== '' ? '•••••••• (tersimpan, kosongkan bila tidak diganti)' : '' }}">
+                           placeholder="{{ $hasPassword ? 'Kosongkan bila tidak diganti' : '' }}">
                     <label class="mt-1 flex items-center gap-2 text-xs text-zinc-600"><input type="checkbox" name="new_device_wifi_open" value="1" class="rounded border-zinc-300"> Wi-Fi tanpa kata sandi</label>
                     @error('new_device_wifi_password')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                 </div>
-                <p class="hint sm:col-span-2">Dikirim ke papan lewat kabel USB saat "Pasang via USB", bersama alamat server di atas. Kata sandi disimpan terenkripsi dan tidak pernah ditampilkan lagi.</p>
+                <div class="sm:col-span-2 rounded border border-zinc-200 bg-zinc-50 p-3 text-sm"
+                     x-data="wifiReveal(@js(route('settings.wifi.reveal')))">
+                    <p class="font-medium text-zinc-700">Tersimpan sekarang</p>
+                    <dl class="mt-1 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1">
+                        <dt class="text-zinc-500">Wi-Fi</dt>
+                        <dd class="font-mono" data-testid="saved-ssid">{{ $savedSsid !== '' ? $savedSsid : '—' }}</dd>
+                        <dt class="text-zinc-500">Kata sandi</dt>
+                        <dd class="flex flex-wrap items-center gap-2">
+                            @if (! $hasPassword)
+                                <span class="text-zinc-500">{{ $savedSsid !== '' ? 'tanpa kata sandi' : '—' }}</span>
+                            @else
+                                <span class="font-mono" x-text="shown ? password : '••••••••'">••••••••</span>
+                                @if (auth()->user()->hasPermission('users.manage'))
+                                    <button type="button" class="btn-secondary px-2 py-0.5 text-xs" @click="toggle()" :disabled="loading"
+                                            :aria-label="shown ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'">
+                                        <svg x-show="!shown" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                                        <svg x-show="shown" x-cloak class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"/></svg>
+                                        <span x-text="shown ? 'Sembunyikan' : 'Tampilkan'">Tampilkan</span>
+                                    </button>
+                                    <button type="button" class="btn-secondary px-2 py-0.5 text-xs" @click="copy()" :disabled="loading">
+                                        <span x-text="copied ? 'Tersalin' : 'Salin'">Salin</span>
+                                    </button>
+                                    <span x-show="error" x-cloak class="text-xs text-red-600" x-text="error"></span>
+                                @else
+                                    <span class="text-xs text-zinc-500">(hanya admin yang bisa melihat)</span>
+                                @endif
+                            @endif
+                        </dd>
+                        <dt class="text-zinc-500">Laptop server</dt>
+                        <dd class="font-mono" data-testid="host-ssid">{{ $hostSsid ?? 'tidak diketahui' }}</dd>
+                    </dl>
+                    @if ($hostSsid !== null && $savedSsid !== '' && $hostSsid !== $savedSsid)
+                        <div class="notice-warn mt-2">Laptop sekarang di Wi-Fi <strong>{{ $hostSsid }}</strong>, perangkat baru akan dipasang ke <strong>{{ $savedSsid }}</strong>. Pastikan perangkat bisa menjangkau server lewat Wi-Fi itu, atau ganti Nama Wi-Fi di atas lalu simpan.</div>
+                    @endif
+                </div>
+                <p class="hint sm:col-span-2">Dikirim ke papan lewat kabel USB saat "Pasang via USB", bersama alamat server di atas. Kata sandi disimpan terenkripsi; admin bisa melihatnya dengan tombol Tampilkan. Kosongkan kolom kata sandi bila tidak diganti.</p>
             </div>
         </section>
 
@@ -56,4 +93,47 @@
             <button type="submit" class="btn-primary">Simpan pengaturan</button>
         </div>
     </form>
+
+    <script>
+        function wifiReveal(url) {
+            return {
+                password: '', loaded: false, shown: false, loading: false, copied: false, error: '',
+                async load() {
+                    if (this.loaded) return true;
+                    this.loading = true; this.error = '';
+                    try {
+                        const res = await fetch(url, {
+                            method: 'POST',
+                            headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
+                            cache: 'no-store',
+                        });
+                        if (!res.ok) throw new Error(res.status);
+                        this.password = (await res.json()).password;
+                        this.loaded = true;
+                    } catch (e) {
+                        this.error = 'Gagal memuat kata sandi.';
+                    } finally {
+                        this.loading = false;
+                    }
+                    return this.loaded;
+                },
+                async toggle() {
+                    if (this.shown) { this.shown = false; return; }
+                    if (await this.load()) this.shown = true;
+                },
+                async copy() {
+                    if (!(await this.load())) return;
+                    try {
+                        await navigator.clipboard.writeText(this.password);
+                    } catch (e) {
+                        // http on a LAN address: no Clipboard API, fall back to a hidden textarea.
+                        const t = document.createElement('textarea');
+                        t.value = this.password; t.style.position = 'fixed'; t.style.opacity = '0';
+                        document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+                    }
+                    this.copied = true; setTimeout(() => this.copied = false, 1500);
+                },
+            };
+        }
+    </script>
 </x-app-layout>
