@@ -104,7 +104,7 @@
 
             // A line per sensor, then a dashed limit line for each sensor that has an upper limit.
             function datasetsFor(data) {
-                const lines = data.series.map((s, i) => ({ label: s.label, key: s.key, data: s.data, borderColor: colors[i % colors.length], backgroundColor: colors[i % colors.length], borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: false }));
+                const lines = data.series.map((s, i) => ({ label: s.label, key: s.key, data: s.data, borderColor: colors[i % colors.length], backgroundColor: colors[i % colors.length], borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }));
                 const limits = data.series.filter(s => s.max !== null).map(s => ({ label: 'Batas ' + s.label, limit: s.max, data: data.labels.map(() => s.max), borderColor: '#dc2626', borderWidth: 1, borderDash: [4, 4], pointRadius: 0 }));
                 return [...lines, ...limits];
             }
@@ -132,40 +132,24 @@
                 });
             }
 
-            function pushPoint(at, live) {
+            // Append each live reading to the chart without reloading anything.
+            // A silent device adds nothing: the line ends at its last reading
+            // and carries on, connected, when it is heard again.
+            document.addEventListener('live-refresh:reading', ({ detail }) => {
                 const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
-                chart.data.labels.push(window.formatViewerTime(at, 'time'));
-                chart.data.datasets.forEach(ds => ds.data.push(ds.key ? (live ? (live['ch_' + ds.key] ?? null) : null) : ds.limit));
+                if (!chart || detail.identifier !== data.device) return;
+                chart.data.labels.push(window.formatViewerTime(detail.live.at, 'time'));
+                chart.data.datasets.forEach(ds => ds.data.push(ds.key ? (detail.live['ch_' + ds.key] ?? null) : ds.limit));
                 while (chart.data.labels.length > data.maxPoints) {
                     chart.data.labels.shift();
                     chart.data.datasets.forEach(ds => ds.data.shift());
                 }
                 chart.update('none');
-            }
-
-            // Append each live reading to the chart without reloading anything.
-            let lastHeardAt = null;
-            document.addEventListener('live-refresh:reading', ({ detail }) => {
-                const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
-                if (!chart || detail.identifier !== data.device) return;
-                lastHeardAt = Date.now();
-                pushPoint(detail.live.at, detail.live);
             });
-
-            // A silent device breaks the line right away: every 30 s without
-            // readings past the offline limit adds an empty point, so the time
-            // axis keeps running and the gap grows.
-            setInterval(() => {
-                const data = JSON.parse(document.getElementById('chart-data')?.textContent || '{}');
-                if (!chart || !data.gapMs) return;
-                const last = lastHeardAt ?? (data.lastAt ? Date.parse(data.lastAt) : null);
-                if (last === null || Date.now() - last < data.gapMs) return;
-                pushPoint(new Date().toISOString(), null);
-            }, 30000);
 
             renderChart();
             document.addEventListener('live-refresh:before-swap', () => { chart?.destroy(); chart = null; });
-            document.addEventListener('live-refresh:swapped', () => { lastHeardAt = null; renderChart(); });
+            document.addEventListener('live-refresh:swapped', renderChart);
         })();
     </script>
     @include('partials.live-refresh', ['ids' => ['ops-summary', 'ops-devices', 'ops-chart', 'ops-events']])

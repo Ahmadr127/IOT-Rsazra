@@ -194,7 +194,7 @@
                         datasets: d.datasets.map(ds => ({
                             label: ds.label, data: ds.data, borderColor: ds.color, backgroundColor: ds.color,
                             borderWidth: ds.dashed ? 1 : 1.5, borderDash: ds.dashed ? [4, 4] : [],
-                            pointRadius: ds.dashed || d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: false,
+                            pointRadius: ds.dashed || d.labels.length > 40 ? 0 : 2, tension: 0.2, spanGaps: true,
                         })),
                     },
                     options: {

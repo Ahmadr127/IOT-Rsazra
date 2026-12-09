@@ -11,7 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 // Why a device went offline (firmware 2.3.0 reports boot reason, uptime and
-// Wi-Fi signal) and the chart breaking while it is offline.
+// Wi-Fi signal), and the chart line never breaking.
 class ConnectionDiagnosticsTest extends TestCase
 {
     use RefreshDatabase;
@@ -116,7 +116,7 @@ class ConnectionDiagnosticsTest extends TestCase
         $this->assertSame('waiting', $a->fresh()->offlineHint()['cause']);
     }
 
-    public function test_dashboard_chart_breaks_while_the_device_is_offline(): void
+    public function test_dashboard_chart_has_no_empty_points_while_the_device_is_offline(): void
     {
         $device = $this->makeDevice('dev-a');
         $this->travelTo(now()->startOfMinute());
@@ -128,10 +128,8 @@ class ConnectionDiagnosticsTest extends TestCase
         $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))->get(route('dashboard'))->assertOk();
         $chart = $response->viewData('chart');
         $data = collect($chart['series'][0]['data']);
-        // Two real points, then empty ones every 30 s up to now.
-        $this->assertSame([20.0, 21.0], $data->take(2)->all());
-        $this->assertGreaterThanOrEqual(9, $data->slice(2)->count());
-        $this->assertTrue($data->slice(2)->every(fn ($v) => $v === null));
+        // The line ends at the last reading: no empty points up to now.
+        $this->assertSame([20.0, 21.0], $data->all());
     }
 
     private function read(Device $device, float $value = 22.0): void
