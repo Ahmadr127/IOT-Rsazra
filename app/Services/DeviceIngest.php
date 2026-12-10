@@ -225,10 +225,13 @@ class DeviceIngest
                 if (($when === 'on' && $active) || ($when === 'off' && ! $active)) {
                     $reasons[] = $c->label.': '.$c->formatValue($v);
                 }
-            } elseif ($c->rule_min !== null && $v < $c->rule_min) {
-                $reasons[] = sprintf('%s %.2f %s di bawah minimum %.2f %s', $c->label, $v, $c->unit, $c->rule_min, $c->unit);
-            } elseif ($c->rule_max !== null && $v > $c->rule_max) {
-                $reasons[] = sprintf('%s %.2f %s di atas maksimum %.2f %s', $c->label, $v, $c->unit, $c->rule_max, $c->unit);
+            } else {
+                [$lo, $hi] = $c->alarmLimits();
+                if ($lo !== null && $v < $lo) {
+                    $reasons[] = sprintf('%s %.2f %s di bawah minimum %.2f %s', $c->label, $v, $c->unit, $lo, $c->unit);
+                } elseif ($hi !== null && $v > $hi) {
+                    $reasons[] = sprintf('%s %.2f %s di atas maksimum %.2f %s', $c->label, $v, $c->unit, $hi, $c->unit);
+                }
             }
         }
 

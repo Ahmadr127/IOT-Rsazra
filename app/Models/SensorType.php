@@ -162,8 +162,9 @@ class SensorType extends Model
             'sensor_type_id' => $this->id,
             'label' => $this->name,
             'unit' => $this->unit ?? '',
-            'rule_min' => $this->rule_min,
-            'rule_max' => $this->rule_max,
+            // Empty: the sensor follows this type's ALARM limits live.
+            'rule_min' => null,
+            'rule_max' => null,
         ] + ($this->settings ?? []);
     }
 
@@ -175,6 +176,8 @@ class SensorType extends Model
             'name' => $this->name,
             'driver' => $this->driver,
             'defaults' => $this->channelDefaults(),
+            'rule_min' => $this->rule_min,
+            'rule_max' => $this->rule_max,
         ];
     }
 }

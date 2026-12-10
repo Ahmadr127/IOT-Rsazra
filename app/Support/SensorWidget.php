@@ -53,8 +53,7 @@ class SensorWidget
     {
         [$a, $b] = $channel->gaugeRange();
         $warn = ($b - $a) * self::WARNING_SHARE;
-        $lo = $channel->rule_min;
-        $hi = $channel->rule_max;
+        [$lo, $hi] = $channel->alarmLimits();
         $c = self::ZONE_COLORS;
 
         $bands = [];

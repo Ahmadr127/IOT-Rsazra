@@ -32,6 +32,9 @@ class DeviceChannel extends Model
         'sensor_type_id', 'key', 'label', 'type', 'settings', 'unit', 'rule_min', 'rule_max', 'position',
     ];
 
+    /** Its type is needed for the ALARM limits it inherits (alarmLimits). */
+    protected $with = ['sensorType'];
+
     protected function casts(): array
     {
         return [
@@ -56,6 +59,32 @@ class DeviceChannel extends Model
     public function isDigital(): bool
     {
         return $this->type === 'digital';
+    }
+
+    /**
+     * ALARM limits in force: the sensor's own bottom/top when either is set,
+     * else those of its sensor type, read live (changing the type applies to
+     * every sensor without own limits at once). Digital inputs have none.
+     *
+     * @return array{0: ?float, 1: ?float} [bottom, top]
+     */
+    public function alarmLimits(): array
+    {
+        if ($this->isDigital()) {
+            return [null, null];
+        }
+        if (! $this->limitsInherited()) {
+            return [$this->rule_min, $this->rule_max];
+        }
+        $type = $this->sensorType;
+
+        return [$type?->rule_min, $type?->rule_max];
+    }
+
+    /** True when this sensor has no own limits and follows its type. */
+    public function limitsInherited(): bool
+    {
+        return $this->rule_min === null && $this->rule_max === null;
     }
 
     /** Ready to send to the board (a probe without an address is not). */
@@ -150,8 +179,7 @@ class DeviceChannel extends Model
      */
     public function gaugeRange(): array
     {
-        $lo = $this->rule_min;
-        $hi = $this->rule_max;
+        [$lo, $hi] = $this->alarmLimits();
         if ($lo !== null && $hi !== null && $lo < $hi) {
             $pad = ($hi - $lo) * 0.2;
             $range = [$lo - $pad, $hi + $pad];
@@ -197,8 +225,9 @@ class DeviceChannel extends Model
             return ($when === 'on' && $active) || ($when === 'off' && ! $active) ? 'ALARM' : 'NORMAL';
         }
 
-        return ($this->rule_min !== null && $v < $this->rule_min) || ($this->rule_max !== null && $v > $this->rule_max)
-            ? 'ALARM' : 'NORMAL';
+        [$lo, $hi] = $this->alarmLimits();
+
+        return ($lo !== null && $v < $lo) || ($hi !== null && $v > $hi) ? 'ALARM' : 'NORMAL';
     }
 
     /** The alarm rule of this channel as text, for the device page. */
@@ -213,6 +242,9 @@ class DeviceChannel extends Model
         }
         $n = fn (?float $v) => $v === null ? '—' : (string) ($v + 0);
 
-        return "{$n($this->rule_min)} – {$n($this->rule_max)} {$this->unit}";
+        [$lo, $hi] = $this->alarmLimits();
+        $from = $this->limitsInherited() && ($lo !== null || $hi !== null) ? ' (ikut jenis)' : '';
+
+        return "{$n($lo)} – {$n($hi)} {$this->unit}{$from}";
     }
 }

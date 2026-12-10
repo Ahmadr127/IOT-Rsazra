@@ -23,7 +23,7 @@
      data-widget="{{ $display }}" data-device="{{ $device->identifier }}" data-key="{{ $channel->key }}"
      data-status="{{ $status }}"
      data-online="{{ $online ? 1 : 0 }}" data-digital="{{ $channel->isDigital() ? 1 : 0 }}"
-     data-rule-min="{{ $channel->rule_min }}" data-rule-max="{{ $channel->rule_max }}"
+     data-rule-min="{{ $channel->alarmLimits()[0] }}" data-rule-max="{{ $channel->alarmLimits()[1] }}"
      data-alarm-when="{{ $channel->settings['alarm_when'] ?? '' }}">
     @if ($wall)
         <div class="flex items-start justify-between gap-3">

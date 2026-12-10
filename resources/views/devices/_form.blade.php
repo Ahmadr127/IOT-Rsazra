@@ -101,9 +101,10 @@
                             <span class="ml-1 font-mono tabular-nums text-zinc-500" x-show="ch.reading" x-text="'sekarang ' + ch.reading"></span>
                         </div>
                         <template x-if="driverOf(ch) && driverOf(ch) !== 'digital'">
-                            <div class="flex gap-3">
-                                <label class="w-28 text-xs text-zinc-600">ALARM di bawah<input type="number" step="any" :name="`channels[${i}][rule_min]`" x-model="ch.rule_min" placeholder="—" class="{{ $field }}"></label>
-                                <label class="w-28 text-xs text-zinc-600">ALARM di atas<input type="number" step="any" :name="`channels[${i}][rule_max]`" x-model="ch.rule_max" placeholder="—" class="{{ $field }}"></label>
+                            <div class="flex max-w-xs flex-wrap gap-x-3 gap-y-1">
+                                <label class="w-28 text-xs text-zinc-600">ALARM di bawah<input type="number" step="any" :name="`channels[${i}][rule_min]`" x-model="ch.rule_min" :placeholder="limitHint(ch, 'rule_min')" class="{{ $field }}"></label>
+                                <label class="w-28 text-xs text-zinc-600">ALARM di atas<input type="number" step="any" :name="`channels[${i}][rule_max]`" x-model="ch.rule_max" :placeholder="limitHint(ch, 'rule_max')" class="{{ $field }}"></label>
+                                <p class="w-full text-[0.6875rem] text-zinc-500" x-show="(ch.rule_min ?? '') === '' && (ch.rule_max ?? '') === ''">Kosong = ikut batas jenis sensor<span x-show="typeOf(ch)?.rule_min != null || typeOf(ch)?.rule_max != null" x-text="' (' + limitHint(ch, 'rule_min') + ' – ' + limitHint(ch, 'rule_max') + ')'"></span>.</p>
                             </div>
                         </template>
                         <button type="button" class="pb-2 text-xs text-red-600 hover:underline" x-show="channels.length > 1" @click="channels.splice(i, 1)">Hapus</button>
@@ -341,6 +342,11 @@
                 ch.key = '';  // read from another sensor: its own history
                 if (ch.driver === 'dht') { ch.measure = 'temperature'; ch.pin = this.freePin(ch); }
                 ch.reading = null;
+            },
+            // The type's limit shown greyed in an empty field: that is the one in force.
+            limitHint(ch, k) {
+                const v = typeOf(ch)?.[k];
+                return v == null ? '—' : String(+v);
             },
             applyType(ch) {
                 const t = typeOf(ch);

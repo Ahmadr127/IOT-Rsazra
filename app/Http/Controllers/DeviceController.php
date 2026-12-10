@@ -106,7 +106,7 @@ class DeviceController extends Controller
 
         return [
             // Upper alarm limit per sensor, for the dashed limit lines.
-            'limits' => $charted->map(fn ($c) => ['key' => $c->key, 'label' => $c->label, 'max' => $c->rule_max === null ? null : (float) $c->rule_max])->all(),
+            'limits' => $charted->map(fn ($c) => ['key' => $c->key, 'label' => $c->label, 'max' => $c->alarmLimits()[1]])->all(),
             '24h' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDay()))->values(), 'Y-m-d H', 'H:00'),
             '30d' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDays(30)))->values(), 'Y-m-d', 'd/m'),
             '12m' => $series($rows, 'Y-m', 'M Y'),

@@ -114,7 +114,7 @@ class SensorDetectionTest extends TestCase
         $this->assertSame(self::ROM_A, $rows[0]['rom']);
         $this->assertSame([25, 'temperature'], [$rows[2]['pin'], $rows[2]['measure']]);
         $this->assertSame([25, 'humidity'], [$rows[3]['pin'], $rows[3]['measure']]);
-        $this->assertSame(70.0, $rows[3]['rule_max']);   // default ALARM of the type
+        $this->assertNull($rows[3]['rule_max']);   // empty: follows the type's ALARM limit live
         $this->assertSame('61.4 %RH', $rows[3]['reading']);
 
         // Name -> Daftarkan: the prefilled form is all it takes.
