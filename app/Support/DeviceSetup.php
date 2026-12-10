@@ -146,8 +146,15 @@ class DeviceSetup
             $add = function (string $field, string $message) use (&$errors, $i) {
                 $errors["channels.{$i}.{$field}"] ??= $message;
             };
-            if (! $type->isDigital() && is_numeric($c['rule_min'] ?? null) && is_numeric($c['rule_max'] ?? null) && (float) $c['rule_min'] >= (float) $c['rule_max']) {
-                $add('rule_max', 'Batas maksimum harus lebih besar dari batas minimum.');
+            // Limits apply per field (an empty one follows the type), so check the pair in force.
+            $ownMin = is_numeric($c['rule_min'] ?? null) ? (float) $c['rule_min'] : null;
+            $ownMax = is_numeric($c['rule_max'] ?? null) ? (float) $c['rule_max'] : null;
+            $lo = $ownMin ?? $type->rule_min;
+            $hi = $ownMax ?? $type->rule_max;
+            if (! $type->isDigital() && ($ownMin !== null || $ownMax !== null) && $lo !== null && $hi !== null && $lo >= $hi) {
+                $add($ownMax !== null ? 'rule_max' : 'rule_min', $ownMin !== null && $ownMax !== null
+                    ? 'Batas maksimum harus lebih besar dari batas minimum.'
+                    : 'Batas ini bertabrakan dengan batas jenis sensor ('.($lo + 0).' – '.($hi + 0).'). Isi juga batas satunya.');
             }
             if (in_array($driver, ['analog', 'digital'], true) && is_numeric($c['pin'] ?? null)) {
                 $pin = (int) $c['pin'];

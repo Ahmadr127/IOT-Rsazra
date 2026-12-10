@@ -62,9 +62,10 @@ class DeviceChannel extends Model
     }
 
     /**
-     * ALARM limits in force: the sensor's own bottom/top when either is set,
-     * else those of its sensor type, read live (changing the type applies to
-     * every sensor without own limits at once). Digital inputs have none.
+     * ALARM limits in force, per field: the sensor's own bottom (top) when
+     * set, else the bottom (top) of its sensor type, read live (changing the
+     * type applies at once to every field a sensor leaves empty). Setting
+     * only one own limit keeps inheriting the other. Digital inputs have none.
      *
      * @return array{0: ?float, 1: ?float} [bottom, top]
      */
@@ -73,15 +74,12 @@ class DeviceChannel extends Model
         if ($this->isDigital()) {
             return [null, null];
         }
-        if (! $this->limitsInherited()) {
-            return [$this->rule_min, $this->rule_max];
-        }
         $type = $this->sensorType;
 
-        return [$type?->rule_min, $type?->rule_max];
+        return [$this->rule_min ?? $type?->rule_min, $this->rule_max ?? $type?->rule_max];
     }
 
-    /** True when this sensor has no own limits and follows its type. */
+    /** True when this sensor has no own limits and follows its type for both. */
     public function limitsInherited(): bool
     {
         return $this->rule_min === null && $this->rule_max === null;
@@ -243,7 +241,14 @@ class DeviceChannel extends Model
         $n = fn (?float $v) => $v === null ? '—' : (string) ($v + 0);
 
         [$lo, $hi] = $this->alarmLimits();
-        $from = $this->limitsInherited() && ($lo !== null || $hi !== null) ? ' (ikut jenis)' : '';
+        $loInherited = $this->rule_min === null && $lo !== null;
+        $hiInherited = $this->rule_max === null && $hi !== null;
+        $from = match (true) {
+            $this->limitsInherited() && ($loInherited || $hiInherited) => ' (ikut jenis)',
+            $loInherited => ' (bawah ikut jenis)',
+            $hiInherited => ' (atas ikut jenis)',
+            default => '',
+        };
 
         return "{$n($lo)} – {$n($hi)} {$this->unit}{$from}";
     }

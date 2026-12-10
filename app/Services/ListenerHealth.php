@@ -29,8 +29,9 @@ class ListenerHealth
      * mqtt:listen" is shown instead of features silently not working.
      * 2 = "Pasang & daftarkan" auto-registration.
      * 3 = ALARM uses the sensor type's limits when a sensor has none.
+     * 4 = ALARM limits inherit per field (own bottom + type top, or the reverse).
      */
-    public const CODE_VERSION = 3;
+    public const CODE_VERSION = 4;
 
     /** The listener (re)connected; remember when it was last heard before. */
     public static function connected(): void

@@ -44,9 +44,9 @@ class InheritedLimitsTest extends TestCase
         $this->assertTrue($follows->limitsInherited());
         $this->assertSame('18 – 22 °C (ikut jenis)', $follows->ruleText());
         $this->assertSame([17.2, 22.8], $follows->gaugeRange());
-        // Own limits replace the type's as a pair: no bottom limit here.
-        $this->assertSame([null, 30.0], $own->alarmLimits());
-        $this->assertSame('— – 30 °C', $own->ruleText());
+        // Own limits apply per field: the empty bottom still follows the type.
+        $this->assertSame([18.0, 30.0], $own->alarmLimits());
+        $this->assertSame('18 – 30 °C (bawah ikut jenis)', $own->ruleText());
 
         $follows->forceFill(['live_value' => 25])->save();
         $this->assertSame('ALARM', $follows->status(true));
@@ -101,5 +101,97 @@ class InheritedLimitsTest extends TestCase
             ->get(route('devices.edit', $device))->assertOk()
             ->assertSee('Kosong = ikut batas jenis sensor')
             ->assertSee('limitHint(ch, \'rule_max\')', false);
+    }
+    private function editForm(Device $device, string $min, string $max): array
+    {
+        return [
+            'name' => 'Ruang server', 'is_enabled' => '1', 'onewire_pin' => '4',
+            'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '2', 'online_timeout_seconds' => '120',
+            'channels' => [
+                ['key' => 's1', 'sensor_type_id' => $this->suhu()->id, 'label' => 'Suhu 1', 'unit' => '°C', 'rom' => '', 'rule_min' => $min, 'rule_max' => $max],
+            ],
+        ];
+    }
+
+    public function test_setting_only_the_bottom_keeps_the_top_from_the_type(): void
+    {
+        $type = $this->suhu();
+        $type->update(['rule_min' => 18, 'rule_max' => 22]);
+        $device = $this->device();
+        $device->channels()->create(['key' => 's1', 'label' => 'Suhu 1', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => [], 'sensor_type_id' => $type->id]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->put(route('devices.update', $device), $this->editForm($device, '15', ''))
+            ->assertSessionHasNoErrors();
+        $channel = $device->channels()->sole();
+        $this->assertSame([15.0, null], [$channel->rule_min, $channel->rule_max]);
+        $this->assertSame([15.0, 22.0], $channel->alarmLimits());
+        $this->assertSame('15 – 22 °C (atas ikut jenis)', $channel->ruleText());
+        $this->assertSame([13.6, 23.4], $channel->gaugeRange());
+        $channel->forceFill(['live_value' => 23])->save();
+        $this->assertSame('ALARM', $channel->fresh()->status(true));   // top 22 still applies
+
+        $this->actingAs($admin)->get(route('devices.show', $device))->assertOk()
+            ->assertSee('data-rule-min="15" data-rule-max="22"', false);
+
+        // Device ALARM (mqtt:listen) also uses the inherited top.
+        $device = Device::query()->with('channels')->find($device->id);
+        $ingest = app(DeviceIngest::class);
+        $this->travelTo(now()->startOfMinute());
+        $ingest->recordReading($device, ['r' => [['k' => 's1', 'v' => 23.5]]]);
+        $this->travel(3)->seconds();
+        $ingest->recordReading($device, ['r' => [['k' => 's1', 'v' => 23.5]]]);
+        $this->assertSame('ALARM', $device->live_state);
+    }
+
+    public function test_setting_only_the_top_keeps_the_bottom_from_the_type(): void
+    {
+        $type = $this->suhu();
+        $type->update(['rule_min' => 18, 'rule_max' => 22]);
+        $device = $this->device();
+        $device->channels()->create(['key' => 's1', 'label' => 'Suhu 1', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => [], 'sensor_type_id' => $type->id]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->put(route('devices.update', $device), $this->editForm($device, '', '25'))->assertSessionHasNoErrors();
+        $channel = $device->channels()->sole();
+        $this->assertSame([18.0, 25.0], $channel->alarmLimits());
+        $this->assertSame('18 – 25 °C (bawah ikut jenis)', $channel->ruleText());
+        $channel->forceFill(['live_value' => 17])->save();
+        $this->assertSame('ALARM', $channel->fresh()->status(true));
+
+        // Each empty field keeps following later changes to the type.
+        $type->update(['rule_max' => 30]);
+        $this->assertSame([18.0, 25.0], $channel->fresh()->alarmLimits());
+        $type->update(['rule_min' => 10]);
+        $this->assertSame([10.0, 25.0], $channel->fresh()->alarmLimits());
+    }
+
+    public function test_one_own_limit_that_crosses_the_type_limit_is_rejected(): void
+    {
+        $type = $this->suhu();
+        $type->update(['rule_min' => 18, 'rule_max' => 22]);
+        $device = $this->device();
+        $device->channels()->create(['key' => 's1', 'label' => 'Suhu 1', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => [], 'sensor_type_id' => $type->id]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->put(route('devices.update', $device), $this->editForm($device, '25', ''))
+            ->assertSessionHasErrors('channels.0.rule_min');
+        $this->assertNull($device->channels()->sole()->rule_min);
+    }
+
+    public function test_editing_one_type_limit_keeps_the_other(): void
+    {
+        $type = $this->suhu();
+        $type->update(['rule_min' => 18, 'rule_max' => 22]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        // The edit form is prefilled with both limits, so an untouched one is sent back as is.
+        $this->actingAs($admin)->get(route('sensor-types.edit', $type))->assertOk()
+            ->assertSee('name="rule_min" value="18"', false)
+            ->assertSee('name="rule_max" value="22"', false);
+
+        $form = ['name' => $type->name, 'driver' => 'ds18b20', 'unit' => '°C', 'decimals' => '1', 'rule_min' => '16', 'rule_max' => '22'];
+        $this->actingAs($admin)->put(route('sensor-types.update', $type), $form)->assertSessionHasNoErrors();
+        $this->assertSame([16.0, 22.0], [$type->fresh()->rule_min, $type->fresh()->rule_max]);
     }
 }
