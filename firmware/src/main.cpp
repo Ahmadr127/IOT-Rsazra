@@ -2,13 +2,14 @@
 
 // RS Azra IoT | ESP32 sensor node (generic firmware)
 // Board : ESP32 DevKit
-// Lib   : OneWire, DallasTemperature, MQTT (256dpi), WiFiManager, ArduinoJson
+// Lib   : OneWire, DallasTemperature, DHTNEW, MQTT (256dpi), WiFiManager, ArduinoJson
 //
 // One firmware for every board. A new board has no device ID or token:
 //   1. It joins Wi-Fi (secrets.ini default, or the AZRA-SETUP portal).
 //   2. It logs into the broker with the shared "lobby" account, using a
 //      random claim ID as its MQTT client ID, and announces itself on
-//      rsazra/lobby/hello/<claim> (MAC, firmware, DS18B20 probes on the bus).
+//      rsazra/lobby/hello/<claim> (MAC, firmware, the sensors it found: DS18B20
+//      probes on the One-Wire bus and AM2301/DHT22 sensors on GPIO25/26/27).
 //   3. An admin adopts it on the website. The server answers on
 //      rsazra/lobby/reply/<claim> with the device ID and token; the board
 //      saves them and restarts as that device.
@@ -29,9 +30,26 @@
 // Both work at any time: in the setup portal, during the BOOT window and
 // while running. The generic build holds no Wi-Fi or lobby password; the
 // agent sends them with AZRA-SET after flashing.
+//
+// Sensor detection (2.4.0), so the website can fill in the sensors itself:
+//   - DS18B20 (One-Wire): every probe on the One-Wire pin (default GPIO4),
+//     found by its ROM address.
+//   - AM2301 / DHT21 / DHT22 (one data wire, temperature + humidity): looked
+//     for on GPIO25, GPIO26 and GPIO27 only (DHT_PROBE_PINS). Wiring of the
+//     AM2301: red = VCC 3.3 V, black = GND, yellow = DATA to one of those
+//     pins, with a 4.7 kOhm pull-up from DATA to 3.3 V (10 kOhm also works;
+//     the internal pull-up alone is only enough for a short cable).
+//     A pin that the website's setup uses for something else (digital or
+//     analog sensor, One-Wire) is not probed. Probing briefly pulls the pin
+//     low (about 1 ms), so leave GPIO25-27 free for DHT sensors.
+//     Detected at boot (a failed pin is tried once more 2 s later, the
+//     sensor needs about 2 s after power-up) and again with every
+//     announcement (30 s). Analog and digital sensors cannot be detected;
+//     they are added by hand on the website.
 
 #include <OneWire.h>
 #include <DallasTemperature.h>
+#include <dhtnew.h>
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <MQTT.h>
@@ -60,7 +78,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.3.2"
+#define FW_VERSION "2.4.0"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -73,6 +91,16 @@
 #define READ_ATTEMPTS       3      // DS18B20 request+read retries per interval
 #define ANALOG_SAMPLES      16
 #define ANNOUNCE_INTERVAL_MS 30000UL  // lobby hello / device info refresh
+
+// AM2301/DHT21/DHT22: pins searched for a sensor (never a boot strapping pin
+// 0/2/5/12/15, flash pin 6-11, input-only pin 34-39 or the One-Wire default 4).
+static const uint8_t DHT_PROBE_PINS[] = {25, 26, 27};
+#define MAX_DHT_PORTS     8
+#define DHT_STALE_MS      10000UL  // a DHT value older than this counts as unreadable
+#define DHT_FOUND_MS      70000UL  // found = read OK now, or at the previous scan
+#define DHT_BOOT_WAIT_MS  2000UL   // sensor start-up time after power-on
+#define DHT_RETRY_MS      2100UL   // the sensor needs >= 2 s between reads
+#define DHT_MODEL         "AM2301/DHT22"  // same wire format; cannot be told apart
 
 #define MQTT_RECONNECT_MS 5000UL
 #define MQTT_TIMEOUT_MS   4000
@@ -329,10 +357,13 @@ void runSetupPortal() {
 // {"v":3,"interval_ms":2000,"onewire_pin":4,"channels":[
 //   {"key":"in","type":"ds18b20","rom":"28B641DC0000009C"},
 //   {"key":"p1","type":"analog","pin":34,"divider":1.5,"v_min":0.5,"v_max":4.5,"min":0,"max":10},
-//   {"key":"s3","type":"digital","pin":27,"pull":"up","active_low":false}]}
+//   {"key":"s3","type":"digital","pin":27,"pull":"up","active_low":false},
+//   {"key":"s4","type":"dht","pin":25,"measure":"temperature"},
+//   {"key":"s5","type":"dht","pin":25,"measure":"humidity"}]}
 // Readings only carry the channel key; the server knows type and unit.
-// A digital channel reads 1 when active, 0 when not.
-enum ChannelType : uint8_t { CH_DS18B20, CH_ANALOG, CH_DIGITAL };
+// A digital channel reads 1 when active, 0 when not. One AM2301/DHT22 gives
+// two channels on the same pin: temperature (C) and humidity (%RH).
+enum ChannelType : uint8_t { CH_DS18B20, CH_ANALOG, CH_DIGITAL, CH_DHT };
 
 struct Channel {
   char key[13];
@@ -341,6 +372,7 @@ struct Channel {
   uint8_t pin;        // CH_ANALOG: GPIO32..39 (ADC1; ADC2 does not work with Wi-Fi); CH_DIGITAL: input pin
   uint8_t pullMode;   // CH_DIGITAL: INPUT, INPUT_PULLUP or INPUT_PULLDOWN
   bool activeLow;     // CH_DIGITAL: active when the pin reads LOW
+  bool humidity;      // CH_DHT: humidity (true) or temperature (false)
   float divider;      // sensor volts = pin volts * divider
   float vMin, vMax;   // sensor output range in volts
   float outMin, outMax;  // value at vMin / vMax
@@ -420,11 +452,31 @@ bool parseConfig(const char *json, SensorConfig &out, String &error) {
       if (inputOnly && ch.pullMode != INPUT) { error = String("GPIO34-39 tidak punya pull internal pada ") + key; return false; }
       // The OneWire pin is always driven (probe scan for the website), so it cannot be an input.
       if (ch.pin == next.oneWirePin) { error = String("pin digital sama dengan pin OneWire pada ") + key; return false; }
+    } else if (strcmp(type, "dht") == 0) {
+      ch.type = CH_DHT;
+      ch.pin = c["pin"] | 0;
+      const char *measure = c["measure"] | "";
+      if (strcmp(measure, "temperature") != 0 && strcmp(measure, "humidity") != 0) { error = String("measure DHT tidak valid pada ") + key; return false; }
+      ch.humidity = strcmp(measure, "humidity") == 0;
+      if (!validOneWirePin(ch.pin)) { error = String("pin DHT tidak didukung pada ") + key; return false; }
+      if (ch.pin == next.oneWirePin) { error = String("pin DHT sama dengan pin OneWire pada ") + key; return false; }
     } else {
       error = String("jenis sensor tidak dikenal: ") + type;
       return false;
     }
     next.count++;
+  }
+
+  // A DHT pin cannot also be an analog or digital input.
+  for (uint8_t i = 0; i < next.count; i++) {
+    if (next.channels[i].type != CH_DHT) continue;
+    for (uint8_t j = 0; j < next.count; j++) {
+      const Channel &o = next.channels[j];
+      if ((o.type == CH_ANALOG || o.type == CH_DIGITAL) && o.pin == next.channels[i].pin) {
+        error = String("pin DHT dipakai sensor lain pada ") + next.channels[i].key;
+        return false;
+      }
+    }
   }
 
   out = next;
@@ -437,6 +489,90 @@ DallasTemperature sensors(&oneWire);
 
 bool validTemp(float t) {
   return t != DEVICE_DISCONNECTED_C && t != 85.0f && t >= -20.0f && t <= 100.0f;
+}
+
+// ---- AM2301 / DHT21 / DHT22 ----
+// One port per pin, shared by the temperature and humidity channels of a
+// sensor and by the detection scan. The sensor may only be read every 2 s;
+// a read asked for sooner returns the last result.
+struct DhtPort {
+  uint8_t pin;
+  DHTNEW *sensor;
+  bool ok;        // the last read succeeded
+  bool okBefore;  // the read before it succeeded
+  float t, h;
+  uint32_t okAt;  // millis() of the last good read
+};
+
+DhtPort dhtPorts[MAX_DHT_PORTS];
+uint8_t dhtPortCount = 0;
+
+DhtPort *dhtPort(uint8_t pin) {
+  for (uint8_t i = 0; i < dhtPortCount; i++) if (dhtPorts[i].pin == pin) return &dhtPorts[i];
+  if (dhtPortCount >= MAX_DHT_PORTS) return nullptr;
+  DhtPort &p = dhtPorts[dhtPortCount++];
+  p = {};
+  p.pin = pin;
+  p.sensor = new DHTNEW(pin);
+  p.sensor->setType(22);  // AM2301/DHT21/DHT22 format; skips the slow DHT11 attempt
+  pinMode(pin, INPUT_PULLUP);
+  return &p;
+}
+
+// True when the port has a fresh, plausible reading.
+bool readDht(DhtPort &p) {
+  int rv = p.sensor->read();
+  if (rv == DHTLIB_WAITING_FOR_READ) return p.ok && millis() - p.okAt < DHT_STALE_MS;
+  pinMode(p.pin, INPUT_PULLUP);  // idle: released, held high by the pull-up
+  float t = p.sensor->getTemperature();
+  float h = p.sensor->getHumidity();
+  p.okBefore = p.ok;
+  p.ok = rv == DHTLIB_OK && t >= -40.0f && t <= 80.0f && h >= 0.0f && h <= 100.0f;
+  if (p.ok) {
+    p.t = t;
+    p.h = h;
+    p.okAt = millis();
+  }
+  return p.ok;
+}
+
+bool dhtFound(const DhtPort &p) {
+  return (p.ok || p.okBefore) && p.okAt != 0 && millis() - p.okAt < DHT_FOUND_MS;
+}
+
+// A candidate pin is probed unless the current setup uses it for another sensor.
+bool dhtProbeAllowed(uint8_t pin) {
+  if (pin == cfg.oneWirePin) return false;
+  for (uint8_t i = 0; i < cfg.count; i++) {
+    const Channel &ch = cfg.channels[i];
+    if ((ch.type == CH_ANALOG || ch.type == CH_DIGITAL) && ch.pin == pin) return false;
+  }
+  return true;
+}
+
+// At boot: try every candidate pin, and once more after 2 s for those that
+// did not answer (the sensor may still be starting up).
+void bootDhtProbe() {
+  while (millis() < DHT_BOOT_WAIT_MS) delay(10);
+  bool anyFailed = false;
+  for (uint8_t pin : DHT_PROBE_PINS) {
+    if (!dhtProbeAllowed(pin)) continue;
+    DhtPort *p = dhtPort(pin);
+    if (p && !readDht(*p)) anyFailed = true;
+  }
+  if (anyFailed) {
+    uint32_t start = millis();
+    while (millis() - start < DHT_RETRY_MS) { handleSerialInput(); delay(10); }
+    for (uint8_t pin : DHT_PROBE_PINS) {
+      if (!dhtProbeAllowed(pin)) continue;
+      DhtPort *p = dhtPort(pin);
+      if (p && !p->ok) readDht(*p);
+    }
+  }
+  for (uint8_t pin : DHT_PROBE_PINS) {
+    DhtPort *p = dhtProbeAllowed(pin) ? dhtPort(pin) : nullptr;
+    if (p && p->ok) Serial.printf("[SENSOR] %s terdeteksi di GPIO%u: %.1f C, %.1f %%RH\n", DHT_MODEL, pin, p->t, p->h);
+  }
 }
 
 void applyConfig() {
@@ -452,6 +588,9 @@ void applyConfig() {
     } else if (ch.type == CH_DIGITAL) {
       pinMode(ch.pin, ch.pullMode);
       Serial.printf("[SENSOR] %s: digital GPIO%u, aktif %s\n", ch.key, ch.pin, ch.activeLow ? "LOW" : "HIGH");
+    } else if (ch.type == CH_DHT) {
+      if (!dhtPort(ch.pin)) Serial.printf("[SENSOR] %s: terlalu banyak pin DHT\n", ch.key);
+      Serial.printf("[SENSOR] %s: %s GPIO%u, %s\n", ch.key, DHT_MODEL, ch.pin, ch.humidity ? "kelembapan" : "suhu");
     } else {
       analogSetPinAttenuation(ch.pin, ADC_11db);
       Serial.printf("[SENSOR] %s: analog GPIO%u, %.2f-%.2f V -> %.2f-%.2f\n",
@@ -518,8 +657,14 @@ void readChannels(float *values) {
   }
 
   for (uint8_t i = 0; i < cfg.count; i++) {
-    if (cfg.channels[i].type == CH_ANALOG) values[i] = readAnalog(cfg.channels[i]);
-    else if (cfg.channels[i].type == CH_DIGITAL) values[i] = readDigital(cfg.channels[i]);
+    const Channel &ch = cfg.channels[i];
+    if (ch.type == CH_ANALOG) values[i] = readAnalog(ch);
+    else if (ch.type == CH_DIGITAL) values[i] = readDigital(ch);
+    else if (ch.type == CH_DHT) {
+      // Temperature and humidity share one read (the second gets the cached result).
+      DhtPort *p = dhtPort(ch.pin);
+      if (p && readDht(*p)) values[i] = ch.humidity ? p->h : p->t;
+    }
   }
   if (simulateFault && cfg.count > 0) values[0] = NAN;
 }
@@ -542,10 +687,13 @@ const char* bootReasonText() {
 }
 
 // {"mac":..,"fw":..,"code":..,"cfg":v,"onewire_pin":4,"probes":[{"rom":..,"t":..}],
+//  "dht":[{"pin":25,"model":"AM2301/DHT22","t":..,"h":..}],"dht_scan":[25,26,27],
 //  "boot":"power_on","uptime":s,"rssi":dBm,"ssid":..}
 // Sent as the lobby hello and as the device /info (on every connect and every
-// 30 s), so the website can show which DS18B20 probes are on the bus (with
-// live temperature) for assignment, and why the board was last offline.
+// 30 s), so the website can fill in the sensors by itself: the DS18B20 probes
+// on the bus and the DHT sensors found (with live values), and why the board
+// was last offline. "dht_scan" lists the candidate pins that were searched
+// (2.4.0; older firmware sends no "dht" at all).
 String buildAnnouncement() {
   JsonDocument doc;
   doc["mac"] = macText;
@@ -579,6 +727,40 @@ String buildAnnouncement() {
   // sensors.begin() above resets resolutions; restore them.
   for (uint8_t i = 0; i < cfg.count; i++) {
     if (cfg.channels[i].type == CH_DS18B20) sensors.setResolution(cfg.channels[i].rom, 12);
+  }
+
+  // DHT: the candidate pins, plus pins the setup already reads as DHT.
+  JsonArray dht = doc["dht"].to<JsonArray>();
+  JsonArray scanned = doc["dht_scan"].to<JsonArray>();
+  uint8_t pins[MAX_DHT_PORTS];
+  uint8_t pinCount = 0;
+  for (uint8_t pin : DHT_PROBE_PINS) {
+    if (dhtProbeAllowed(pin)) {
+      pins[pinCount++] = pin;
+      scanned.add(pin);
+    }
+  }
+  for (uint8_t i = 0; i < cfg.count && pinCount < MAX_DHT_PORTS; i++) {
+    if (cfg.channels[i].type != CH_DHT) continue;
+    bool listed = false;
+    for (uint8_t j = 0; j < pinCount; j++) listed = listed || pins[j] == cfg.channels[i].pin;
+    if (!listed) pins[pinCount++] = cfg.channels[i].pin;
+  }
+  for (uint8_t i = 0; i < pinCount; i++) {
+    DhtPort *p = dhtPort(pins[i]);
+    if (!p) continue;
+    readDht(*p);
+    if (!dhtFound(*p)) continue;
+    JsonObject d = dht.add<JsonObject>();
+    d["pin"] = p->pin;
+    d["model"] = DHT_MODEL;
+    if (p->ok) {
+      d["t"] = serialized(String(p->t, 1));
+      d["h"] = serialized(String(p->h, 1));
+    } else {
+      d["t"] = nullptr;
+      d["h"] = nullptr;
+    }
   }
 
   String out;
@@ -944,6 +1126,7 @@ void setup() {
                   macText, claimCode());
   }
   applyConfig();
+  bootDhtProbe();
 
   xTaskCreatePinnedToCore(networkWorker, "iot-network", NETWORK_TASK_STACK,
                           nullptr, NETWORK_TASK_PRIORITY, nullptr, 0);
