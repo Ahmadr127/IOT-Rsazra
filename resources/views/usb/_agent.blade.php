@@ -92,12 +92,13 @@
                                         @break
                                     @case('adopted')
                                         <span class="text-zinc-700">Sudah terdaftar:
-                                            @if ($info['device'])<a href="{{ route('devices.show', $info['device']) }}" class="text-azra-500 hover:underline">{{ $info['device']->name }}</a>
-                                            @else<span class="font-mono">{{ $hello['device_id'] ?? '' }}</span>@endif
+                                            <a href="{{ route('devices.show', $info['device']) }}" class="text-azra-500 hover:underline">{{ $info['device']->name }}</a>
                                         </span>
-                                        @if ($info['device_deleted'])
-                                            <span class="block text-xs text-amber-700">Perangkat ini sudah dihapus di website. Klik Pasang ulang untuk memasang dari awal.</span>
-                                        @endif
+                                        @break
+                                    @case('orphaned')
+                                        <span class="text-amber-700">Belum terdaftar · papan masih menyimpan login lama
+                                            <span class="font-mono">{{ $hello['device_id'] ?? '' }}</span> yang sudah dihapus di website</span>
+                                        <span class="block text-xs text-zinc-600">Klik Pasang ulang agar papan muncul sebagai papan baru di "Perangkat baru menunggu". Firmware 2.4.1 ke atas juga kembali sendiri beberapa menit setelah tersambung ke server.</span>
                                         @break
                                 @endswitch
                                 @if ($info['command'])
@@ -137,8 +138,8 @@
                                         <input type="hidden" name="port" value="{{ $port['port'] }}">
                                         <input type="hidden" name="kind" value="install">
                                         <input type="hidden" name="erase" value="0">
-                                        <input type="hidden" name="force" value="{{ $info['needs_confirm'] ? 1 : 0 }}">
-                                        <button type="submit" class="{{ $info['kind'] === 'unknown' ? 'btn-primary' : 'btn-secondary' }} ml-2">{{ $info['kind'] === 'unknown' ? 'Pasang' : 'Pasang ulang' }}</button>
+                                        <input type="hidden" name="force" value="{{ $info['force'] ? 1 : 0 }}">
+                                        <button type="submit" class="{{ in_array($info['kind'], ['unknown', 'orphaned'], true) ? 'btn-primary' : 'btn-secondary' }} ml-2">{{ $info['kind'] === 'unknown' ? 'Pasang' : 'Pasang ulang' }}</button>
                                     </form>
                                 @endif
                                 @if ($canSend && $port['state'] === 'azra')

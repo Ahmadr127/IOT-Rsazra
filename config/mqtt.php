@@ -43,4 +43,8 @@ return [
     // starting value: the Settings page can change it.
     'public_host' => env('MQTT_PUBLIC_HOST', ''),
 
+    // "Hapus" on an online device: time (ms) the board gets to act on the
+    // reset before its broker login is deleted (which disconnects it).
+    'delete_grace_ms' => (int) env('MQTT_DELETE_GRACE_MS', 1500),
+
 ];

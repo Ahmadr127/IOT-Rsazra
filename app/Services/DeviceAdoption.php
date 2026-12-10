@@ -25,6 +25,9 @@ use Throwable;
 // the version it applied in /info, and a mismatch is sent again.
 class DeviceAdoption
 {
+    // Device topics the broker keeps a retained message on.
+    public const RETAINED_TOPICS = ['cmd', 'config', 'status', 'info'];
+
     public function __construct(private BrokerAccounts $broker) {}
 
     /** @return array<string, array<int, mixed>> */
@@ -111,6 +114,15 @@ class DeviceAdoption
             return null;
         }
 
+        // A registered board whose login the broker refuses asks whether its
+        // device still exists (firmware 2.4.1). It is not a new board.
+        $checkedId = json_decode($message, true)['device_id'] ?? null;
+        if (is_string($checkedId) && $checkedId !== '') {
+            $this->answerLoginCheck($claim, $hello['mac'], $checkedId);
+
+            return null;
+        }
+
         // A board that was released ("Lepas perangkat") is back in the lobby:
         // its old login and the retained reset command can go now.
         $released = Device::query()->where('mac_address', $hello['mac'])->where('release_pending', true)->first();
@@ -141,6 +153,34 @@ class DeviceAdoption
         DeviceUpdated::notifyLobby($isNew ? 'event' : 'status');
 
         return $pending;
+    }
+
+    /**
+     * Tells a board to forget its login when that login belongs to no device
+     * any more: the device was deleted ("Hapus"), released, or moved to
+     * another board ("Gantikan papan"). The board then comes back as a new
+     * board. Otherwise there is no answer and the board keeps its login: a
+     * disabled device, or a broker that refuses logins for a while, must
+     * never make a board lose it.
+     */
+    public function answerLoginCheck(string $claim, string $mac, string $deviceId): bool
+    {
+        if (mb_strlen($deviceId) > 40 || ! $this->broker->isConfigured()) {
+            return false;
+        }
+        $device = Device::query()->where('identifier', $deviceId)->first();
+        $gone = ! $device
+            || $device->release_pending
+            || ($device->mac_address !== null && strcasecmp($device->mac_address, $mac) !== 0);
+        if (! $gone) {
+            return false;
+        }
+        Log::info("Board {$mac} still holds the login of {$deviceId}, which it no longer owns; told it to forget it.");
+        // Not retained: the board is listening right now, and a later board
+        // with this claim must not get it.
+        $this->broker->publish($this->replyTopic($claim), json_encode(['forget' => $deviceId]));
+
+        return true;
     }
 
     // An adopted device reported its hardware (/info, retained).
@@ -260,18 +300,33 @@ class DeviceAdoption
         DeviceUpdated::notify($device, 'event');
     }
 
-    // "Hapus": removes the device with all its history (readings, events and
-    // summaries go with it through the foreign keys). Broker first: if the
-    // broker cannot be reached nothing is deleted, so no login is left behind.
-    // An online board gets a reset and returns to the lobby; an offline one
-    // can no longer log in and needs a factory reset (BOOT held 10 s).
+    // "Hapus": removes the device for good, as if the board had never been
+    // registered: the record with all its history (readings, events and
+    // summaries go with it through the foreign keys), its broker login and
+    // role, every retained message the broker keeps for it, and waiting
+    // lobby entries of the same board. Broker first: if the broker cannot be
+    // reached nothing is deleted, so no login is left behind.
+    //
+    // An online board gets a "reset" first and a moment to act on it: it
+    // forgets its login and comes back as a new board in "Perangkat baru
+    // menunggu". An offline board (firmware 2.4.1) does the same by itself
+    // once the broker keeps refusing its deleted login; older firmware needs
+    // "Pasang ulang" on the USB page or BOOT held 10 s.
     public function delete(Device $device): void
     {
         if ($this->broker->isConfigured()) {
             $prefix = config('mqtt.topic_prefix');
             $this->broker->publish("{$prefix}/{$device->identifier}/cmd", json_encode(['cmd' => 'reset']));
+            // Deleting the login kicks the board off at once, which could
+            // drop the reset on its way out.
+            $grace = (int) config('mqtt.delete_grace_ms', 0);
+            if ($grace > 0 && $device->connection_status === 'online') {
+                usleep($grace * 1000);
+            }
             $this->broker->deleteDevice($device);
-            foreach (['cmd', 'config', 'status', 'info'] as $topic) {
+            // After the login is gone, so an "offline" the board or its Last
+            // Will published on the way out is cleared too.
+            foreach (self::RETAINED_TOPICS as $topic) {
                 $this->broker->publish("{$prefix}/{$device->identifier}/{$topic}", '', retain: true);
             }
             if ($device->adoption_claim !== null) {
@@ -279,7 +334,17 @@ class DeviceAdoption
             }
         }
 
-        $device->delete();
+        DB::transaction(function () use ($device) {
+            if ($device->adoption_claim !== null) {
+                PendingDevice::query()->where('claim', $device->adoption_claim)->delete();
+            }
+            // Old lobby entries of this board would otherwise be offered for
+            // registration again; the board announces itself anew anyway.
+            if ($device->mac_address !== null) {
+                PendingDevice::query()->where('mac_address', $device->mac_address)->delete();
+            }
+            $device->delete();
+        });
         DeviceUpdated::notifyLobby('event');
     }
 
@@ -289,7 +354,7 @@ class DeviceAdoption
             $prefix = config('mqtt.topic_prefix');
             // Clear everything the broker still keeps for this device, so a
             // restarted listener does not read an old "online" back in.
-            foreach (['cmd', 'config', 'status', 'info'] as $topic) {
+            foreach (self::RETAINED_TOPICS as $topic) {
                 $this->broker->publish("{$prefix}/{$device->identifier}/{$topic}", '', retain: true);
             }
             $this->broker->deleteDevice($device);

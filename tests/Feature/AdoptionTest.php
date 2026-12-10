@@ -399,6 +399,106 @@ class AdoptionTest extends TestCase
         }
     }
 
+    public function test_delete_leaves_nothing_that_would_keep_the_board_registered(): void
+    {
+        $device = Device::query()->create(['identifier' => 'dev-b4e5', 'name' => 'esp pake sensor ds18b20', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->forceFill(['adopted_at' => now(), 'mac_address' => 'AA:BB:CC:DD:EE:01', 'adoption_claim' => self::CLAIM, 'connection_status' => 'online'])->save();
+        // A stale lobby entry of the same board, and an unrelated waiting board.
+        $this->hello('ffffffffffffffffffffffffffffffff', 'AA:BB:CC:DD:EE:01');
+        $this->hello('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'AA:BB:CC:DD:EE:02');
+        $this->calls->exchangeArray([]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->delete(route('devices.destroy', $device))->assertRedirect(route('devices.index'));
+
+        $this->assertModelMissing($device);
+        $this->assertSame(['AA:BB:CC:DD:EE:02'], PendingDevice::query()->pluck('mac_address')->all());
+
+        $calls = $this->calls->getArrayCopy();
+        // The reset reaches the board before its login is deleted ...
+        $reset = array_search(['publish', 'rsazra/devices/dev-b4e5/cmd', json_encode(['cmd' => 'reset']), false], $calls, true);
+        $deleted = array_search(['deleteDevice', 'dev-b4e5'], $calls, true);
+        $this->assertIsInt($reset);
+        $this->assertIsInt($deleted);
+        $this->assertLessThan($deleted, $reset);
+        // ... and every retained message is cleared after it, so an
+        // "offline" Last Will sent while being kicked is gone too.
+        foreach (DeviceAdoption::RETAINED_TOPICS as $topic) {
+            $cleared = array_search(['publish', "rsazra/devices/dev-b4e5/{$topic}", '', true], $calls, true);
+            $this->assertIsInt($cleared, $topic);
+            $this->assertGreaterThan($deleted, $cleared);
+        }
+        $this->assertContains(['publish', 'rsazra/lobby/reply/'.self::CLAIM, '', true], $calls);
+    }
+
+    public function test_delete_changes_nothing_when_the_broker_fails(): void
+    {
+        $device = Device::query()->create(['identifier' => 'dev-b4e5', 'name' => 'esp', 'device_type' => 'x', 'is_enabled' => true]);
+        $this->app->instance(BrokerAccounts::class, new class extends BrokerAccounts
+        {
+            public function __construct() {}
+
+            public function isConfigured(): bool
+            {
+                return true;
+            }
+
+            public function publish(string $topic, string $payload, bool $retain = false): void
+            {
+                throw new \RuntimeException('broker down');
+            }
+        });
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->delete(route('devices.destroy', $device))->assertSessionHas('mqttWarning');
+
+        $this->assertModelExists($device);
+    }
+
+    private function loginCheck(string $deviceId, string $mac = 'AA:BB:CC:DD:EE:01'): ?PendingDevice
+    {
+        return app(DeviceAdoption::class)->recordHello(self::CLAIM, json_encode([
+            'mac' => $mac, 'fw' => '2.4.1', 'code' => 'CDEF', 'device_id' => $deviceId,
+        ]));
+    }
+
+    public function test_board_of_a_deleted_device_is_told_to_forget_its_login(): void
+    {
+        $this->assertNull($this->loginCheck('dev-b4e5'));
+
+        $reply = $this->published('rsazra/lobby/reply/'.self::CLAIM);
+        $this->assertCount(1, $reply);
+        $this->assertSame(['forget' => 'dev-b4e5'], json_decode($reply[0][2], true));
+        $this->assertFalse($reply[0][3]);  // not retained
+        // It is not listed as a new board until it comes back with a new claim.
+        $this->assertSame(0, PendingDevice::query()->count());
+    }
+
+    public function test_board_whose_device_moved_to_another_board_is_told_to_forget_its_login(): void
+    {
+        $device = Device::query()->create(['identifier' => 'dev-1111', 'name' => 'Ruang server', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->forceFill(['adopted_at' => now(), 'mac_address' => 'AA:BB:CC:DD:EE:09'])->save();
+
+        $this->loginCheck('dev-1111', 'aa:bb:cc:dd:ee:01');
+
+        $this->assertSame(['forget' => 'dev-1111'], json_decode($this->published('rsazra/lobby/reply/'.self::CLAIM)[0][2], true));
+    }
+
+    public function test_board_of_an_existing_or_disabled_device_keeps_its_login(): void
+    {
+        $device = Device::query()->create(['identifier' => 'dev-1111', 'name' => 'Ruang server', 'device_type' => 'x', 'is_enabled' => false]);
+        $device->forceFill(['adopted_at' => now(), 'mac_address' => 'AA:BB:CC:DD:EE:01'])->save();
+        $unknownMac = Device::query()->create(['identifier' => 'dev-2222', 'name' => 'Lama', 'device_type' => 'x', 'is_enabled' => true]);
+
+        $this->loginCheck('dev-1111', 'aa:bb:cc:dd:ee:01');
+        $this->loginCheck('dev-2222');
+
+        $this->assertSame([], $this->published('rsazra/lobby/reply/'.self::CLAIM));
+        $this->assertSame(0, PendingDevice::query()->count());
+        $this->assertModelExists($device);
+        $this->assertModelExists($unknownMac);
+    }
+
     public function test_viewer_cannot_delete_a_device(): void
     {
         $device = Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'AC', 'device_type' => 'x', 'is_enabled' => true]);

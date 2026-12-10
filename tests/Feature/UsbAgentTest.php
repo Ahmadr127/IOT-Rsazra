@@ -358,7 +358,28 @@ class UsbAgentTest extends TestCase
         ]);
 
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
-            ->assertSee('AC-SERVER-01')->assertSee('sudah dihapus di website')->assertSee('Pasang ulang');
+            ->assertSee('AC-SERVER-01')->assertSee('sudah dihapus di website')->assertSee('Pasang ulang')
+            // Not registered: no "already registered" label and no warning dialog.
+            ->assertSee('Belum terdaftar')->assertDontSee('Sudah terdaftar')->assertDontSee('MENGHAPUS ID')
+            ->assertSee('name="force" value="1"', false);
+
+        $info = app(UsbAgents::class)->describe(['port' => 'COM5', 'state' => 'azra', 'hello' => ['adopted' => true, 'device_id' => 'AC-SERVER-01']]);
+        $this->assertSame('orphaned', $info['kind']);
+        $this->assertFalse($info['needs_confirm']);
+        $this->assertTrue($info['force']);
+    }
+
+    public function test_reinstalling_the_board_of_a_deleted_device_needs_no_confirmation(): void
+    {
+        $this->configureSettings();
+        app(FirmwareStore::class)->publish($this->fakeImage(), '2.4.1');
+        $agent = $this->agentWithPorts([
+            ['port' => 'COM5', 'state' => 'azra', 'hello' => ['mac' => 'AA:BB:CC:DD:EE:05', 'fw' => '2.4.0', 'adopted' => true, 'configured' => true, 'device_id' => 'dev-b4e5']],
+        ]);
+
+        $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM5', 'kind' => 'install', 'force' => '1']);
+
+        $this->assertTrue($this->commands()[0]['force']);
     }
 
     public function test_bad_port_reports_are_ignored(): void

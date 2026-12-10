@@ -20,7 +20,7 @@
         @elseif (session('status') === 'pending-gone')
             <div class="notice-warn">Perangkat sudah tidak ada di daftar menunggu. Daftar di bawah sudah diperbarui.</div>
         @elseif (session('status') === 'device-deleted')
-            <div class="notice-ok">Perangkat {{ session('deletedName') }} dihapus beserta riwayatnya.</div>
+            <div class="notice-ok">Perangkat {{ session('deletedName') }} dihapus beserta riwayatnya. Papannya akan muncul lagi di "Perangkat baru menunggu" sebagai papan baru.</div>
         @endif
         @if (session('mqttWarning'))
             <div class="notice-err">{{ session('mqttWarning') }}</div>
@@ -100,7 +100,7 @@
                                     @php
                                         $deleteConfirm = "Hapus perangkat \"{$device->name}\" ({$device->identifier})?\n\n"
                                             ."Semua riwayat (pembacaan, event, grafik) ikut terhapus permanen dan tidak bisa dikembalikan. Login papan di broker juga dihapus.\n\n"
-                                            ."Papan yang sedang online kembali ke \"Perangkat baru menunggu\". Papan yang offline perlu direset: tahan tombol BOOT 10 detik.";
+                                            ."Papan yang sedang online kembali ke \"Perangkat baru menunggu\" sebagai papan baru. Papan yang offline (firmware 2.4.1 ke atas) kembali sendiri beberapa menit setelah tersambung lagi; firmware lama: Pasang ulang lewat USB atau tahan tombol BOOT 10 detik.";
                                     @endphp
                                     <td class="whitespace-nowrap text-right">
                                         <div class="inline-flex items-center justify-end gap-2 text-xs leading-5">

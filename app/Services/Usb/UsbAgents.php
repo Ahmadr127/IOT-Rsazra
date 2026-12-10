@@ -255,7 +255,7 @@ class UsbAgents
      * stalled: a running job without news for STALL_SECONDS.
      *
      * @param  array<string, mixed>  $port
-     * @return array{kind: string, device: ?Device, pending: ?PendingDevice, can_install: bool, needs_confirm: bool, command: ?array, stalled: bool, device_deleted: bool}
+     * @return array{kind: string, device: ?Device, pending: ?PendingDevice, can_install: bool, needs_confirm: bool, force: bool, command: ?array, stalled: bool, device_deleted: bool}
      */
     public function describe(array $port, ?UsbAgent $agent = null): array
     {
@@ -265,8 +265,12 @@ class UsbAgents
         $kind = $port['state'];
         if ($hello) {
             if ($hello['adopted'] ?? false) {
-                $kind = 'adopted';
+                // The board says it is registered; only the website knows
+                // whether that device still exists. A board that still holds
+                // the login of a deleted device is not registered: it only
+                // needs a fresh install to come back as a new board.
                 $device = Device::query()->where('identifier', $hello['device_id'] ?? '')->first();
+                $kind = $device ? 'adopted' : 'orphaned';
             } elseif ($hello['configured'] ?? false) {
                 $kind = 'lobby';
                 $pending = PendingDevice::query()
@@ -297,11 +301,15 @@ class UsbAgents
             // A late or stuck command may be sent again.
             'can_install' => ! $working && ! ($command && ! $command['late'])
                 && in_array($port['state'], ['azra', 'unknown', 'working'], true),
+            // Overwriting a registered board ends its device: ask first.
             'needs_confirm' => $kind === 'adopted',
+            // The agent refuses to flash a board that reports a login
+            // unless told to; nothing is lost on an orphaned one.
+            'force' => in_array($kind, ['adopted', 'orphaned'], true),
             'command' => $command,
             'stalled' => $stalled,
             // The board still holds the login of a device deleted on the website.
-            'device_deleted' => $kind === 'adopted' && ! $device,
+            'device_deleted' => $kind === 'orphaned',
         ];
     }
 
