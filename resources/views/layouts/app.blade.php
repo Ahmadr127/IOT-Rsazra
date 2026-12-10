@@ -43,6 +43,9 @@
                 </header>
 
                 <main class="flex-1 p-4 lg:p-5">
+                    @if (\App\Services\ListenerHealth::isOutdated())
+                        <div class="notice-warn mb-4"><b>Server penerima data perlu di-restart.</b> <code class="font-mono">php artisan mqtt:listen</code> masih menjalankan kode lama dari sebelum website diperbarui, jadi fitur baru (mis. pendaftaran otomatis dari Pasang &amp; daftarkan) belum berjalan. Hentikan dengan Ctrl+C di terminalnya, lalu jalankan lagi.</div>
+                    @endif
                     @if (\App\Services\ListenerHealth::isDown())
                         <div class="notice-warn mb-4"><b>Server penerima data mati</b> sejak {{ \App\Services\ListenerHealth::aliveAt()->inDisplayTz()->format('d/m/Y H:i') }}. Website tidak menerima data dari perangkat, jadi status perangkat belum bisa diketahui (bukan berarti perangkatnya mati). Cek terminal <code class="font-mono">php artisan mqtt:listen</code> dan broker Mosquitto.</div>
                     @endif

@@ -20,6 +20,17 @@ class ListenerHealth
 
     private const STOPPED_KEY = 'mqtt-listener.stopped-at';
 
+    private const VERSION_KEY = 'mqtt-listener.code-version';
+
+    /**
+     * Raise when the listener's work changes (new topics, new background
+     * checks). The listener is long-running and keeps the code it started
+     * with; pages compare this number with the one it reports, so "restart
+     * mqtt:listen" is shown instead of features silently not working.
+     * 2 = "Pasang & daftarkan" auto-registration.
+     */
+    public const CODE_VERSION = 2;
+
     /** The listener (re)connected; remember when it was last heard before. */
     public static function connected(): void
     {
@@ -49,6 +60,18 @@ class ListenerHealth
     public static function beat(): void
     {
         Cache::forever(self::ALIVE_KEY, now()->getTimestamp());
+        Cache::forever(self::VERSION_KEY, self::CODE_VERSION);
+    }
+
+    /**
+     * True when the listener is running but started from older code than
+     * the website has now (it was not restarted after an update). A listener
+     * from before CODE_VERSION existed reports nothing, which counts as old.
+     */
+    public static function isOutdated(): bool
+    {
+        return once(fn () => self::aliveAt() !== null && ! self::isDown()
+            && (int) Cache::get(self::VERSION_KEY, 0) < self::CODE_VERSION);
     }
 
     public static function aliveAt(): ?Carbon

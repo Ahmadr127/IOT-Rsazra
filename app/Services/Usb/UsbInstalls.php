@@ -200,6 +200,12 @@ class UsbInstalls
 
             return;
         }
+        // Registered by hand ("Daftarkan") before this check saw the lobby entry.
+        if ($device = $this->registeredSinceClick($intent)) {
+            $this->finish($intent, $device, 'Sudah didaftarkan manual.');
+
+            return;
+        }
         if ($intent->flashed_at->lt(now()->subSeconds(self::LOBBY_SECONDS))) {
             $this->fail($intent, 'wifi', 'failed', $this->notInLobbyMessage());
         }
@@ -231,7 +237,7 @@ class UsbInstalls
         $pending = PendingDevice::query()->where('claim', $intent->claim)->first();
         if (! $pending) {
             // Registered by hand meanwhile ("Daftarkan"), or the board was reset.
-            $device = Device::query()->where('mac_address', $intent->mac_address)->where('adopted_at', '>=', $intent->created_at)->first();
+            $device = $this->registeredSinceClick($intent);
             $device
                 ? $this->finish($intent, $device, 'Sudah didaftarkan manual.')
                 : $this->fail($intent, 'register', 'failed', 'Papan hilang dari Perangkat baru menunggu sebelum didaftarkan.');
@@ -270,6 +276,12 @@ class UsbInstalls
         $this->finish($intent, $device, $device->channels->isEmpty()
             ? 'Terdaftar tanpa sensor — tambah lewat Ubah.'
             : 'Sensor: '.$detection->summary().'.');
+    }
+
+    private function registeredSinceClick(UsbInstallIntent $intent): ?Device
+    {
+        return $intent->mac_address === null ? null
+            : Device::query()->where('mac_address', $intent->mac_address)->where('adopted_at', '>=', $intent->created_at)->first();
     }
 
     /**
@@ -392,8 +404,14 @@ class UsbInstalls
             if ($reached === 'detect') {
                 $notes['detect'] = 'Menunggu laporan sensor dari papan (paling lama '.self::SETTLE_SECONDS.' detik)...';
             }
+            // Only mqtt:listen moves a click past the agent's report and
+            // registers the board: an old listener process never will.
+            if (ListenerHealth::isOutdated()) {
+                $states[$reached] = 'failed';
+                $notes[$reached] = 'mqtt:listen masih menjalankan kode lama, jadi papan tidak akan didaftarkan otomatis. Hentikan dengan Ctrl+C lalu jalankan lagi php artisan mqtt:listen; langkah ini lanjut sendiri.';
+            }
             // Nothing moves while mqtt:listen is down; say so instead of waiting forever.
-            if ($listenerDown && $reached !== 'flash') {
+            elseif ($listenerDown && $reached !== 'flash') {
                 $failed = $reached === 'wifi' ? 'server' : $reached;
                 $states[$failed] = 'failed';
                 $notes[$failed] = 'Server/listener tidak berjalan (php artisan mqtt:listen). Jalankan lagi; langkah ini lanjut sendiri.';

@@ -330,4 +330,46 @@ class UsbInstallRegisterTest extends TestCase
         $this->assertSame('failed', $this->intent()->status);
         $this->assertSame(0, Device::query()->count());
     }
+
+    // Live test 2026-12-10: mqtt:listen had been running since before the
+    // feature, so the click never moved; Ryan registered the board by hand.
+    public function test_old_listener_process_is_named_instead_of_waiting_forever(): void
+    {
+        \Illuminate\Support\Facades\Cache::forever('mqtt-listener.alive-at', now()->getTimestamp());   // beats, but reports no code version
+        $this->click();
+        $this->flashDone();
+
+        $this->assertTrue(\App\Services\ListenerHealth::isOutdated());
+        $steps = app(UsbInstalls::class)->steps($this->intent());
+        $this->assertSame('failed', $steps[0]['state']);
+        $this->assertStringContainsString('kode lama', $steps[0]['note']);
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('Server penerima data perlu di-restart');
+    }
+
+    public function test_current_listener_is_not_reported_as_old(): void
+    {
+        \App\Services\ListenerHealth::beat();
+
+        $this->assertFalse(\App\Services\ListenerHealth::isOutdated());
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()->assertDontSee('perlu di-restart');
+    }
+
+    public function test_board_registered_by_hand_before_the_listener_caught_up_finishes_the_click(): void
+    {
+        $this->click();
+        $this->flashDone();
+        $this->hello();
+        // "Daftarkan" by hand, while the click was still waiting.
+        app(DeviceAdoption::class)->adoptNew(PendingDevice::query()->sole(), [
+            'name' => 'Manual', 'interval_seconds' => 2, 'confirm_seconds' => 5, 'clear_seconds' => 5, 'online_timeout_seconds' => 120,
+            'onewire_pin' => 4, 'channels' => [],
+        ]);
+
+        app(UsbInstalls::class)->advance();
+
+        $intent = $this->intent();
+        $this->assertSame(['registered', 'Sudah didaftarkan manual.'], [$intent->status, $intent->message]);
+        $this->assertSame(1, Device::query()->count());
+    }
 }
