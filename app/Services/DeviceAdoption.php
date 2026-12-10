@@ -4,11 +4,13 @@ namespace App\Services;
 
 use App\Events\DeviceUpdated;
 use App\Models\Device;
+use App\Models\DeviceChannel;
 use App\Models\PendingDevice;
 use App\Services\Mqtt\BrokerAccounts;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use RuntimeException;
 use Throwable;
 
@@ -39,7 +41,41 @@ class DeviceAdoption
         ];
     }
 
-    /** @return array{mac: string, fw: ?string, code: ?string, cfg: ?int, probes: list<array{rom: string, t: ?float}>}|null */
+    /**
+     * DHT sensors the board found (firmware 2.4.0). Checked apart from the
+     * rest, so a bad entry is skipped instead of dropping the whole report.
+     * Null when the board does not search for DHT sensors (older firmware).
+     *
+     * @return array{dht: list<array{pin: int, model: string, t: ?float, h: ?float}>, dht_scan: list<int>}|null
+     */
+    private static function parseDht(mixed $data): ?array
+    {
+        if (! is_array($data) || ! is_array($data['dht'] ?? null)) {
+            return null;
+        }
+        $dht = [];
+        foreach (array_slice($data['dht'], 0, 8) as $d) {
+            $valid = is_array($d) && Validator::make($d, [
+                'pin' => ['required', 'integer', Rule::in(DeviceChannel::DHT_PINS)],
+                'model' => ['nullable', 'string', 'max:20'],
+                't' => ['nullable', 'numeric', 'between:-40,80'],
+                'h' => ['nullable', 'numeric', 'between:0,100'],
+            ])->passes();
+            if ($valid && ! in_array((int) $d['pin'], array_column($dht, 'pin'), true)) {
+                $dht[] = [
+                    'pin' => (int) $d['pin'],
+                    'model' => is_string($d['model'] ?? null) && $d['model'] !== '' ? $d['model'] : 'DHT',
+                    't' => isset($d['t']) ? round((float) $d['t'], 1) : null,
+                    'h' => isset($d['h']) ? round((float) $d['h'], 1) : null,
+                ];
+            }
+        }
+        $scan = array_values(array_filter(is_array($data['dht_scan'] ?? null) ? $data['dht_scan'] : [], fn ($p) => is_int($p) && in_array($p, DeviceChannel::DHT_PINS, true)));
+
+        return ['dht' => $dht, 'dht_scan' => $scan];
+    }
+
+    /** @return array{mac: string, fw: ?string, code: ?string, cfg: ?int, probes: list<array{rom: string, t: ?float}>, dht: ?array}|null */
     private function parseAnnouncement(string $message): ?array
     {
         $data = json_decode($message, true);
@@ -47,9 +83,11 @@ class DeviceAdoption
         if ($validator->fails()) {
             return null;
         }
+        $dht = self::parseDht(json_decode($message, true));
         $data = $validator->validated();
 
         return [
+            'dht' => $dht,
             'mac' => strtoupper($data['mac']),
             'fw' => $data['fw'] ?? null,
             'code' => isset($data['code']) ? strtoupper($data['code']) : null,
@@ -58,6 +96,12 @@ class DeviceAdoption
                 ->map(fn ($p) => ['rom' => strtoupper($p['rom']), 't' => isset($p['t']) ? round((float) $p['t'], 2) : null])
                 ->values()->all(),
         ];
+    }
+
+    /** What the board found, as stored in the hardware column (see App\Support\SensorDetection). */
+    private static function hardware(array $announcement): array
+    {
+        return ['probes' => $announcement['probes']] + ($announcement['dht'] ?? []);
     }
 
     // A board in the lobby announced itself (every 30 s while waiting).
@@ -90,7 +134,7 @@ class DeviceAdoption
             'mac_address' => $hello['mac'],
             'code' => $hello['code'] ?? strtoupper(substr($claim, -4)),
             'firmware_version' => $hello['fw'],
-            'hardware' => ['probes' => $hello['probes']],
+            'hardware' => self::hardware($hello),
             'last_seen_at' => now(),
         ])->save();
 
@@ -126,7 +170,7 @@ class DeviceAdoption
         $device->forceFill(array_filter([
             'mac_address' => $macTaken ? null : $info['mac'],
             'firmware_version' => $info['fw'],
-            'hardware' => ['probes' => $info['probes']],
+            'hardware' => self::hardware($info),
             'hardware_at' => now(),
             'applied_config_version' => $info['cfg'],
         ], fn ($v) => $v !== null))->save();

@@ -8,6 +8,7 @@ use App\Models\PendingDevice;
 use App\Services\DeviceAdoption;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Support\DeviceSetup;
+use App\Support\SensorDetection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -177,13 +178,39 @@ class DeviceController extends Controller
     public function edit(Device $device): View
     {
         $device->load('channels');
+        $detection = SensorDetection::fromHardware($device->hardware);
 
         return view('devices.edit', [
             'device' => $device,
-            'form' => DeviceSetup::formValues($device),
+            'form' => DeviceSetup::detectedFormValues($device, $detection),
             'probes' => $device->probes(),
             'types' => DeviceSetup::types(),
             'firmware' => $device->firmware_version,
+            'detection' => $detection,
+            'detectionUrl' => route('devices.detection', $device),
+            'reportedAt' => $device->hardware_at,
+        ]);
+    }
+
+    /** Latest sensor report of a device, for "Deteksi ulang" (the board reports every 30 s). */
+    public function detection(Device $device): JsonResponse
+    {
+        return $this->detectionJson(SensorDetection::fromHardware($device->hardware), $device->hardware_at);
+    }
+
+    /** Latest sensor report of a waiting board, for "Deteksi ulang". */
+    public function pendingDetection(PendingDevice $pending): JsonResponse
+    {
+        return $this->detectionJson(SensorDetection::fromHardware($pending->hardware), $pending->last_seen_at, $pending->isActive());
+    }
+
+    private function detectionJson(SensorDetection $detection, ?Carbon $seenAt, bool $active = true): JsonResponse
+    {
+        return response()->json([
+            'seen_at' => $seenAt?->toIso8601String(),
+            'signature' => $detection->signature(),
+            'summary' => $detection->summary(),
+            'active' => $active,
         ]);
     }
 
@@ -207,22 +234,28 @@ class DeviceController extends Controller
     }
 
     /** Sends a waiting board the adoption form. */
-    public function adoptForm(PendingDevice $pending): View|RedirectResponse
+    public function adoptForm(Request $request, PendingDevice $pending): View|RedirectResponse
     {
         if (! $pending->isActive()) {
             return $this->inactiveBoard($pending);
         }
         $previous = $pending->previousDevice();
+        $detection = SensorDetection::fromHardware($pending->hardware);
+        // "Deteksi ulang" reloads the page; the name typed so far comes along.
+        $device = new Device(['name' => mb_substr((string) $request->query('name', ''), 0, 150)]);
 
         return view('devices.adopt', [
             'pending' => $pending,
             'previous' => $previous,
             'existing' => Device::query()->orderBy('name')->get(['id', 'identifier', 'name']),
-            'device' => new Device,
-            'form' => DeviceSetup::formValues(new Device),
+            'device' => $device,
+            'form' => DeviceSetup::detectedFormValues(new Device, $detection),
             'probes' => $pending->probes(),
             'types' => DeviceSetup::types(),
             'firmware' => $pending->firmware_version,
+            'detection' => $detection,
+            'detectionUrl' => route('devices.pending.detection', $pending),
+            'reportedAt' => $pending->last_seen_at,
         ]);
     }
 
@@ -252,7 +285,11 @@ class DeviceController extends Controller
             return back()->withInput()->with('mqttWarning', 'Pendaftaran gagal, tidak ada yang disimpan: '.$e->getMessage());
         }
 
-        $needsProbes = $device->channels->contains(fn (DeviceChannel $c) => ! $c->isComplete());
+        // A replaced board may carry other sensors: its edit page shows which
+        // configured ones it does not have and which new ones it found.
+        $prefill = SensorDetection::fromHardware($device->hardware)->prefill(DeviceSetup::formValues($device)['channels']);
+        $needsProbes = $device->channels->contains(fn (DeviceChannel $c) => ! $c->isComplete())
+            || ($target !== 'new' && ($prefill['dropped'] !== [] || $prefill['added'] !== []));
 
         return redirect()->route($needsProbes ? 'devices.edit' : 'devices.show', $device)
             ->with('status', $needsProbes ? 'device-adopted-needs-setup' : 'device-adopted');

@@ -83,7 +83,7 @@ class SensorDisplayTest extends TestCase
 
         $this->assertSame('lamp', SensorType::query()->where('name', 'Saklar lama')->value('display'));
         $this->assertSame(['gauge'], SensorType::query()->where('driver', '!=', 'digital')->distinct()->pluck('display')->all());
-        $this->assertSame(2, SensorType::query()->where('driver', '!=', 'digital')->count());
+        $this->assertSame(3, SensorType::query()->where('driver', '!=', 'digital')->count());  // Suhu, Tekanan, Kelembapan (DHT)
         $this->assertNull(SensorType::query()->where('driver', 'ds18b20')->value('range_min'));
     }
 
@@ -113,9 +113,9 @@ class SensorDisplayTest extends TestCase
     {
         $admin = $this->admin();
         $gaugeType = SensorType::query()->where('driver', 'ds18b20')->sole();
-        $numberType = SensorType::query()->create(['name' => 'Kelembapan', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => 1,
+        $numberType = SensorType::query()->create(['name' => 'Kelembapan analog', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => 1,
             'settings' => ['min' => 0, 'max' => 100, 'v_min' => 0, 'v_max' => 3, 'divider' => 1], 'display' => 'number']);
-        $chartType = SensorType::query()->where('driver', 'analog')->where('name', '!=', 'Kelembapan')->sole();
+        $chartType = SensorType::query()->where('driver', 'analog')->where('name', '!=', 'Kelembapan analog')->sole();
         $chartType->update(['display' => 'chart']);
         $door = SensorType::query()->create(['name' => 'Pintu', 'driver' => 'digital', 'decimals' => 0,
             'settings' => ['pull' => 'up', 'active_low' => false, 'on_label' => 'Terbuka', 'off_label' => 'Tertutup', 'alarm_when' => 'on']]);

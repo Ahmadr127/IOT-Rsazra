@@ -76,6 +76,16 @@
                     </div>
                 </template>
 
+                <template x-if="driver === 'dht'">
+                    <div class="space-y-1">
+                        <label class="text-xs text-zinc-600">Nilai yang dibaca<select name="measure" class="field mt-1">
+                            @foreach (\App\Models\SensorType::MEASURES as $value => $label)<option value="{{ $value }}" @selected($v('measure') === $value)>{{ $label }}</option>@endforeach
+                        </select></label>
+                        <p class="hint">Satu sensor AM2301/DHT22 memberi suhu dan kelembapan. Suhu dari DHT juga bisa memakai jenis suhu One-Wire (misalnya "Suhu"), jadi jenis ini biasanya untuk kelembapan.</p>
+                        @if ($err('measure'))<p class="text-xs text-red-600">{{ $err('measure') }}</p>@endif
+                    </div>
+                </template>
+
                 <template x-if="driver === 'analog'">
                     <div class="space-y-3">
                         <p class="hint">Kalibrasi linear: tegangan keluaran sensor pada nilai minimum dan maksimum (lihat datasheet). Bila keluaran sensor di atas ±3.1 V, pakai pembagi tegangan; faktor pembagi = tegangan sensor ÷ tegangan di pin (10 kΩ / 20 kΩ = 1.5).</p>

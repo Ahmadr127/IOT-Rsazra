@@ -16,18 +16,25 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 //   digital: an on/off contact (door, leak, float switch). Value 1 = active.
 //            settings: pull (up|down|none), active_low, on_label,
 //            off_label, alarm_when (on|off|null).
+//   dht:     AM2301 / DHT21 / DHT22 on one data pin (firmware 2.4.0); one
+//            sensor gives temperature and humidity. settings: measure
+//            (temperature|humidity). The board finds it by itself. A
+//            temperature sensor of a One-Wire type (e.g. "Suhu") may also be
+//            read from a DHT: the device channel's own type is then "dht".
 class SensorType extends Model
 {
     public const DRIVERS = [
         'ds18b20' => 'One-Wire (suhu digital)',
         'analog' => 'Analog (0–5V)',
         'digital' => 'Digital (on/off)',
+        'dht' => 'DHT (suhu+kelembapan)',
     ];
 
     public const DRIVER_HINTS = [
         'ds18b20' => 'Probe suhu digital One-Wire, misalnya DS18B20. Dipilih dari probe yang dilaporkan papan; beberapa probe berbagi satu pin data.',
         'analog' => 'Sensor apa pun yang keluarannya tegangan dan berubah lurus (linear) terhadap nilai ukur: tekanan, kelembapan, arus, gas, level. Dibaca di GPIO32–39.',
         'digital' => 'Kontak on/off: saklar pintu (reed), sensor bocor air, float switch, relay alarm. Nilai 1 = aktif, 0 = tidak aktif.',
+        'dht' => 'Sensor AM2301 / DHT21 / DHT22: satu kabel data memberi suhu dan kelembapan. Papan mendeteksinya sendiri di GPIO25, 26 atau 27.',
     ];
 
     /** Lowest firmware version that knows each driver. */
@@ -35,6 +42,13 @@ class SensorType extends Model
         'ds18b20' => '2.0.0',
         'analog' => '2.0.0',
         'digital' => '2.1.0',
+        'dht' => '2.4.0',
+    ];
+
+    /** What a DHT sensor channel reports. */
+    public const MEASURES = [
+        'temperature' => 'Suhu',
+        'humidity' => 'Kelembapan',
     ];
 
     public const PULLS = [
@@ -53,6 +67,7 @@ class SensorType extends Model
         'ds18b20' => ['unit' => '°C', 'decimals' => 2, 'settings' => []],
         'analog' => ['unit' => '', 'decimals' => 2, 'settings' => ['min' => 0, 'max' => 100, 'v_min' => 0, 'v_max' => 3.3, 'divider' => 1]],
         'digital' => ['unit' => null, 'decimals' => 0, 'settings' => ['pull' => 'up', 'active_low' => false, 'on_label' => 'Aktif', 'off_label' => 'Normal', 'alarm_when' => 'on']],
+        'dht' => ['unit' => '%RH', 'decimals' => 1, 'settings' => ['measure' => 'humidity']],
     ];
 
     /**
@@ -83,6 +98,7 @@ class SensorType extends Model
         'ds18b20' => ['gauge', 'number', 'chart'],
         'analog' => ['gauge', 'number', 'chart'],
         'digital' => ['lamp', 'number'],
+        'dht' => ['gauge', 'number', 'chart'],
     ];
 
     protected $fillable = ['name', 'driver', 'unit', 'decimals', 'settings', 'rule_min', 'rule_max', 'description', 'display', 'range_min', 'range_max'];
@@ -128,6 +144,13 @@ class SensorType extends Model
     public static function defaultTemperature(): ?self
     {
         return self::query()->where('driver', 'ds18b20')->orderBy('id')->first();
+    }
+
+    /** The first DHT humidity type ("Kelembapan"), used for detected DHT sensors. */
+    public static function defaultHumidity(): ?self
+    {
+        return self::query()->where('driver', 'dht')->orderBy('id')->get()
+            ->first(fn (self $t) => ($t->settings['measure'] ?? 'humidity') === 'humidity');
     }
 
     /**

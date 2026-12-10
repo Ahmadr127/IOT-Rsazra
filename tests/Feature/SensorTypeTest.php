@@ -80,7 +80,7 @@ class SensorTypeTest extends TestCase
 
     public function test_existing_types_are_seeded_and_the_page_lists_them(): void
     {
-        $this->assertEqualsCanonicalizing(['ds18b20', 'analog'], SensorType::query()->pluck('driver')->all());
+        $this->assertEqualsCanonicalizing(['ds18b20', 'analog', 'dht'], SensorType::query()->pluck('driver')->all());
 
         $this->actingAs($this->admin())->get(route('sensor-types.index'))
             ->assertOk()->assertSee('Suhu')->assertDontSee('Suhu DS18B20')->assertSee('Tekanan analog (0.5–4.5 V)');
@@ -93,21 +93,21 @@ class SensorTypeTest extends TestCase
         $this->actingAs($admin)->get(route('sensor-types.create'))->assertOk();
 
         $this->actingAs($admin)->post(route('sensor-types.store'), [
-            'name' => 'Kelembapan', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => '1',
+            'name' => 'Kelembapan analog', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => '1',
             'v_min' => '1', 'v_max' => '0.5', 'divider' => '1', 'min' => '0', 'max' => '100', 'rule_min' => '60', 'rule_max' => '40',
         ])->assertSessionHasErrors('v_max');
 
         $this->actingAs($admin)->post(route('sensor-types.store'), [
-            'name' => 'Kelembapan', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => '1',
+            'name' => 'Kelembapan analog', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => '1',
             'v_min' => '0', 'v_max' => '3', 'divider' => '1', 'min' => '0', 'max' => '100', 'rule_min' => '60', 'rule_max' => '40',
         ])->assertSessionHasErrors('rule_max');
 
         $this->actingAs($admin)->post(route('sensor-types.store'), [
-            'name' => 'Kelembapan', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => '1',
+            'name' => 'Kelembapan analog', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => '1',
             'v_min' => '0', 'v_max' => '3', 'divider' => '1', 'min' => '0', 'max' => '100', 'rule_min' => '20', 'rule_max' => '70',
         ])->assertRedirect(route('sensor-types.index'));
 
-        $type = SensorType::query()->where('name', 'Kelembapan')->sole();
+        $type = SensorType::query()->where('name', 'Kelembapan analog')->sole();
         $this->assertEquals(['min' => 0.0, 'max' => 100.0, 'v_min' => 0.0, 'v_max' => 3.0, 'divider' => 1.0], $type->settings);
         $this->assertSame(70.0, $type->rule_max);
     }

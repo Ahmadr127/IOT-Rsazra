@@ -7,7 +7,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 // One sensor input of a device, of a sensor type (see SensorType). The
 // column "type" holds the firmware driver: a DS18B20 probe (by ROM address),
-// an analog sensor (by ADC pin) or a digital on/off input (by GPIO). The
+// an analog sensor (by ADC pin), a digital on/off input (by GPIO) or one
+// value (temperature or humidity) of a DHT sensor (by GPIO). The
 // device reports a value per channel key; type and unit are known here, not
 // sent by the device.
 class DeviceChannel extends Model
@@ -17,6 +18,12 @@ class DeviceChannel extends Model
 
     /** Pins usable as a digital input (no boot strapping or flash pins). */
     public const DIGITAL_PINS = [4, 13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39];
+
+    /** Pins a DHT sensor (AM2301/DHT22) can use: any bidirectional pin, no strapping or flash pins. */
+    public const DHT_PINS = [4, 13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
+
+    /** Pins the firmware (2.4.0) searches for a DHT sensor by itself. */
+    public const DHT_PROBE_PINS = [25, 26, 27];
 
     /** GPIO34–39 are input-only and have no internal pull resistors. */
     public const NO_PULL_PINS = [34, 35, 36, 39];
@@ -58,6 +65,8 @@ class DeviceChannel extends Model
             'ds18b20' => is_string($this->settings['rom'] ?? null) && preg_match('/\A[0-9A-F]{16}\z/', $this->settings['rom']) === 1,
             'analog' => in_array((int) ($this->settings['pin'] ?? 0), self::ANALOG_PINS, true),
             'digital' => in_array((int) ($this->settings['pin'] ?? 0), self::DIGITAL_PINS, true),
+            'dht' => in_array((int) ($this->settings['pin'] ?? 0), self::DHT_PINS, true)
+                && isset(SensorType::MEASURES[$this->settings['measure'] ?? '']),
             default => false,
         };
     }
@@ -78,6 +87,7 @@ class DeviceChannel extends Model
                 'key' => $this->key, 'type' => 'digital', 'pin' => (int) $s['pin'],
                 'pull' => $s['pull'] ?? 'none', 'active_low' => (bool) ($s['active_low'] ?? false),
             ],
+            'dht' => ['key' => $this->key, 'type' => 'dht', 'pin' => (int) $s['pin'], 'measure' => $s['measure']],
         };
     }
 

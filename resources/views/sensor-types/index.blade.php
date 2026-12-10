@@ -38,6 +38,8 @@
                                 <td class="font-mono text-xs text-zinc-600">
                                     @if ($type->driver === 'analog')
                                         {{ $s['v_min'] + 0 }}–{{ $s['v_max'] + 0 }} V → {{ $s['min'] + 0 }}–{{ $s['max'] + 0 }} {{ $type->unit }} · pembagi {{ $s['divider'] + 0 }}
+                                    @elseif ($type->driver === 'dht')
+                                        {{ \App\Models\SensorType::MEASURES[$s['measure'] ?? 'humidity'] ?? '—' }}
                                     @elseif ($type->driver === 'digital')
                                         {{ $s['on_label'] }} / {{ $s['off_label'] }} · aktif {{ $s['active_low'] ? 'LOW' : 'HIGH' }} · {{ \App\Models\SensorType::PULLS[$s['pull']] ?? $s['pull'] }}
                                     @else

@@ -113,9 +113,8 @@ class AdoptionTest extends TestCase
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk()
-            ->assertSee('Sensor terdeteksi di papan')->assertSee('One-Wire · 28B641DC0000009C · 24.50 °C')
-            // Sensor-neutral: no sensor model named, no type preselected, no special AC mode.
-            ->assertDontSee('DS18B20')->assertSee('— pilih jenis sensor —')
+            // The sensors the board found are filled in by themselves (see SensorDetectionTest).
+            ->assertSee('Ditemukan:')->assertSee('2× DS18B20')
             ->assertDontSee('Mode AC')->assertDontSee('name="profile"', false);
 
         $response = $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm());

@@ -46,13 +46,7 @@
                                         <td class="font-mono text-xs">{{ $p->mac_address }}@if ($previous)<span class="block text-[0.625rem] text-amber-700">sebelumnya {{ $previous->name }}</span>@endif</td>
                                         <td class="font-mono text-xs font-semibold">{{ $p->code }}</td>
                                         <td class="font-mono text-xs">{{ $p->firmware_version ?: '—' }}</td>
-                                        <td class="font-mono text-xs text-zinc-600">
-                                            @forelse ($p->probes() as $probe)
-                                                <span class="block">One-Wire · {{ $probe['rom'] }} · {{ $probe['t'] === null ? 'tidak terbaca' : number_format($probe['t'], 2).' °C' }}</span>
-                                            @empty
-                                                —
-                                            @endforelse
-                                        </td>
+                                        <td class="text-xs text-zinc-600">{{ \App\Support\SensorDetection::fromHardware($p->hardware)->summary() ?: '—' }}</td>
                                         <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $p->first_seen_at->inDisplayTz()->format('d/m H:i:s') }}</td>
                                         <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $p->last_seen_at->inDisplayTz()->format('d/m H:i:s') }}@unless ($active)<span class="block font-sans text-[0.625rem] text-amber-700">tidak aktif</span>@endunless</td>
                                         <td class="whitespace-nowrap text-right">

@@ -27,7 +27,21 @@ class DeviceSetup
         'ds18b20' => ['rom'],
         'analog' => ['pin', 'min', 'max', 'v_min', 'v_max', 'divider'],
         'digital' => ['pin', 'pull', 'active_low', 'on_label', 'off_label', 'alarm_when'],
+        'dht' => ['pin', 'measure'],
     ];
+
+    /**
+     * Firmware driver of a sensor row: its type's, except that a One-Wire
+     * temperature type (e.g. "Suhu") may be read from a DHT sensor instead
+     * (row field driver = "dht"), so a DHT's temperature is a "Suhu" like
+     * any other.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    public static function rowDriver(SensorType $type, array $row): string
+    {
+        return $type->driver === 'ds18b20' && ($row['driver'] ?? null) === 'dht' ? 'dht' : $type->driver;
+    }
 
     /**
      * @param  ?string  $firmware  firmware version of the board, when known
@@ -48,6 +62,7 @@ class DeviceSetup
             'channels.*.sensor_type_id' => ['required', 'integer', Rule::exists('sensor_types', 'id')],
             'channels.*.label' => ['required', 'string', 'max:60'],
             'channels.*.key' => ['nullable', 'string', 'max:12'],
+            'channels.*.driver' => ['nullable', Rule::in(array_keys(SensorType::DRIVERS))],
         ], [
             'channels.required' => 'Tambahkan minimal satu sensor.',
             'channels.*.sensor_type_id.required' => 'Pilih jenis sensor.',
@@ -63,10 +78,15 @@ class DeviceSetup
         $types = SensorType::query()->whereIn('id', array_column($input, 'sensor_type_id'))->get()->keyBy('id');
 
         $rules = [];
+        $drivers = [];
         foreach ($input as $i => $c) {
             $type = $types[(int) $c['sensor_type_id']];
+            $drivers[$i] = self::rowDriver($type, $c);
+            if ($drivers[$i] === 'dht' && $type->driver !== 'dht') {
+                $input[$i]['measure'] = 'temperature';  // a temperature type read from a DHT
+            }
             $p = "channels.{$i}.";
-            $rules += match ($type->driver) {
+            $rules += match ($drivers[$i]) {
                 'ds18b20' => [
                     $p.'rom' => ['nullable', 'string', 'regex:/\A[0-9A-Fa-f]{16}\z/'],
                 ],
@@ -85,6 +105,10 @@ class DeviceSetup
                     $p.'on_label' => ['required', 'string', 'max:30'],
                     $p.'off_label' => ['required', 'string', 'max:30'],
                     $p.'alarm_when' => ['nullable', Rule::in(array_keys(SensorType::ALARM_WHEN))],
+                ],
+                'dht' => [
+                    $p.'pin' => ['required', 'integer', Rule::in(DeviceChannel::DHT_PINS)],
+                    $p.'measure' => ['required', Rule::in(array_keys(SensorType::MEASURES))],
                 ],
             };
             if (! $type->isDigital()) {
@@ -106,36 +130,52 @@ class DeviceSetup
         $onewirePin = (int) ($validated['onewire_pin'] ?? 0);
 
         // Checks across sensors; a field that is already wrong is not checked again.
-        $pins = [];
+        $pins = [];   // pin => 'io' (analog/digital) or 'dht'
+        $dhtUsed = [];
         $roms = [];
         foreach ($input as $i => $c) {
             $type = $types[(int) $c['sensor_type_id']];
+            $driver = $drivers[$i];
             $add = function (string $field, string $message) use (&$errors, $i) {
                 $errors["channels.{$i}.{$field}"] ??= $message;
             };
             if (! $type->isDigital() && is_numeric($c['rule_min'] ?? null) && is_numeric($c['rule_max'] ?? null) && (float) $c['rule_min'] >= (float) $c['rule_max']) {
                 $add('rule_max', 'Batas maksimum harus lebih besar dari batas minimum.');
             }
-            if (in_array($type->driver, ['analog', 'digital'], true) && is_numeric($c['pin'] ?? null)) {
+            if (in_array($driver, ['analog', 'digital'], true) && is_numeric($c['pin'] ?? null)) {
                 $pin = (int) $c['pin'];
                 if (isset($pins[$pin])) {
                     $add('pin', "GPIO{$pin} sudah dipakai sensor lain.");
                 } elseif ($pin === $onewirePin) {
                     $add('pin', "GPIO{$pin} dipakai sebagai pin data One-Wire.");
                 }
-                $pins[$pin] = true;
+                $pins[$pin] = 'io';
+            }
+            // Temperature and humidity of one DHT share its pin; nothing else may use it.
+            if ($driver === 'dht' && is_numeric($c['pin'] ?? null)) {
+                $pin = (int) $c['pin'];
+                $measure = (string) ($input[$i]['measure'] ?? '');
+                if (($pins[$pin] ?? 'dht') !== 'dht') {
+                    $add('pin', "GPIO{$pin} sudah dipakai sensor lain.");
+                } elseif ($pin === $onewirePin) {
+                    $add('pin', "GPIO{$pin} dipakai sebagai pin data One-Wire.");
+                } elseif (isset($dhtUsed[$pin][$measure])) {
+                    $add('pin', "Sensor DHT di GPIO{$pin} (".strtolower(SensorType::MEASURES[$measure] ?? $measure).') sudah dipakai di baris lain.');
+                }
+                $pins[$pin] = 'dht';
+                $dhtUsed[$pin][$measure] = true;
             }
             if ($type->isDigital() && ($c['pull'] ?? 'none') !== 'none' && in_array((int) ($c['pin'] ?? 0), DeviceChannel::NO_PULL_PINS, true)) {
                 $add('pull', 'GPIO34–39 tidak punya pull-up/pull-down internal. Pasang resistor luar dan pilih "Tanpa".');
             }
-            if ($type->driver === 'ds18b20' && is_string($c['rom'] ?? null) && $c['rom'] !== '') {
+            if ($driver === 'ds18b20' && is_string($c['rom'] ?? null) && $c['rom'] !== '') {
                 $rom = strtoupper($c['rom']);
                 if (isset($roms[$rom])) {
                     $add('rom', 'Sensor One-Wire ini sudah dipakai di baris lain.');
                 }
                 $roms[$rom] = true;
             }
-            $needs = SensorType::DRIVER_FIRMWARE[$type->driver];
+            $needs = SensorType::DRIVER_FIRMWARE[$driver];
             if ($firmware !== null && preg_match('/\A\d+\.\d+\.\d+/', $firmware) && version_compare($firmware, $needs, '<')) {
                 $add('sensor_type_id', "Jenis sensor ini butuh firmware {$needs} atau lebih baru (papan ini {$firmware}). Perbarui firmware papan dulu.");
             }
@@ -148,7 +188,7 @@ class DeviceSetup
         foreach ($input as $i => $c) {
             $type = $types[(int) $c['sensor_type_id']];
             $v = $validated['channels'][$i] ?? [];
-            $channels[] = ['type' => $type, 'label' => (string) $c['label'], 'key' => $c['key'] ?? null] + $v;
+            $channels[] = ['type' => $type, 'driver' => $drivers[$i], 'label' => (string) $c['label'], 'key' => $c['key'] ?? null] + $v;
         }
 
         return ['channels' => $channels, 'onewire_pin' => $onewirePin];
@@ -198,19 +238,21 @@ class DeviceSetup
         $channels = collect($data['channels'])->values()->map(function (array $c) use ($keyFor) {
             /** @var SensorType $type */
             $type = $c['type'];
+            $driver = $c['driver'] ?? $type->driver;
             $settings = ['decimals' => $type->decimals];
-            foreach (self::DRIVER_SETTINGS[$type->driver] as $key) {
+            foreach (self::DRIVER_SETTINGS[$driver] as $key) {
                 $settings[$key] = $c[$key] ?? null;
             }
-            $settings = match ($type->driver) {
+            $settings = match ($driver) {
                 'ds18b20' => ['rom' => $settings['rom'] ? strtoupper($settings['rom']) : null] + $settings,
                 'analog' => array_merge($settings, ['pin' => (int) $settings['pin']] + array_map('floatval', array_intersect_key($settings, array_flip(['min', 'max', 'v_min', 'v_max', 'divider'])))),
                 'digital' => array_merge($settings, ['pin' => (int) $settings['pin'], 'active_low' => (bool) $settings['active_low'], 'alarm_when' => $settings['alarm_when'] ?: null]),
+                'dht' => array_merge($settings, ['pin' => (int) $settings['pin']]),
             };
 
             return [
                 'key' => $keyFor($c['key'] ?? null),
-                'label' => $c['label'], 'type' => $type->driver,
+                'label' => $c['label'], 'type' => $driver,
                 'sensor_type_id' => $type->id, 'unit' => $type->isDigital() ? '' : $c['unit'],
                 'settings' => $settings,
                 'rule_min' => $type->isDigital() ? null : ($c['rule_min'] ?? null),
@@ -244,14 +286,34 @@ class DeviceSetup
         $rules = $device->exists ? $device->rules() : Device::STARTING_RULES;
         $channels = $device->exists ? $device->channels : collect();
         $sensors = $channels->values()->map(fn (DeviceChannel $c) => [
-            'key' => $c->key, 'sensor_type_id' => $c->sensor_type_id, 'label' => $c->label, 'unit' => $c->unit,
+            'key' => $c->key, 'sensor_type_id' => $c->sensor_type_id, 'driver' => $c->type, 'label' => $c->label, 'unit' => $c->unit,
             'rule_min' => $c->rule_min, 'rule_max' => $c->rule_max,
         ] + array_diff_key($c->settings ?? [], ['decimals' => true]))->all();
 
         return [
             'interval_seconds' => intdiv($device->reading_interval_ms ?: 2000, 1000),
             'onewire_pin' => $device->onewire_pin ?: 4,
-            'channels' => $sensors ?: [['sensor_type_id' => null, 'label' => '']],
+            'channels' => $sensors,
         ] + $rules;
+    }
+
+    /**
+     * Starting values for the form, with the sensors filled in from what the
+     * board found (see SensorDetection): a new device gets every sensor
+     * found; an existing one keeps its sensors that are still found, loses
+     * those that are not, and gets new ones added.
+     *
+     * @return array<string, mixed> formValues() plus dropped / added / notes (lists of text)
+     */
+    public static function detectedFormValues(Device $device, SensorDetection $detection): array
+    {
+        $form = self::formValues($device);
+        if (! $device->exists) {
+            $rows = $detection->newDeviceRows();
+
+            return array_merge($form, ['channels' => $rows['channels'], 'dropped' => [], 'added' => [], 'notes' => $rows['notes']]);
+        }
+
+        return array_merge($form, $detection->prefill($form['channels']));
     }
 }

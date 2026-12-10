@@ -108,9 +108,23 @@ php artisan usb:watch
 2. Buka halaman **Pasang via USB**. Papan muncul di daftar port.
 3. Klik **Pasang**: firmware dipasang dan papan diberi Wi-Fi + alamat server sesuai **Pengaturan sistem**.
 4. Papan menyala dan muncul di halaman **Perangkat** bagian "Perangkat baru menunggu".
-5. Klik **Daftarkan**, isi nama perangkat dan sensornya, simpan.
+5. Klik **Daftarkan**, isi nama perangkat, lalu **Daftarkan**. Sensor DS18B20 dan AM2301/DHT22 sudah terisi otomatis dari laporan papan (lihat di bawah); detail teknis ada di bagian **Lanjutan**.
 
 **Lewat portal Wi-Fi:** kalau papan belum punya Wi-Fi, ia membuka hotspot `AZRA-SETUP` (alamat `192.168.4.1`). Isi Wi-Fi dan alamat server, lalu daftarkan dari halaman Perangkat seperti di atas.
+
+### Deteksi sensor otomatis (firmware 2.4.0)
+
+Papan melaporkan sendiri sensor yang terpasang (saat menyala dan tiap 30 detik), dan formulir mengisinya otomatis:
+
+| Sensor | Pin | Kabel | Hasil di formulir |
+| --- | --- | --- | --- |
+| DS18B20 (One-Wire) | GPIO4 (pin One-Wire bawaan; bisa diubah di Lanjutan) | merah 3.3 V, hitam GND, kuning DATA, pull-up 4.7 kΩ DATA–3.3 V | "Suhu N" per sensor |
+| AM2301 / DHT21 / DHT22 | dicari di **GPIO25, GPIO26, GPIO27** | merah 3.3 V, hitam GND, kuning DATA ke salah satu pin itu, pull-up 4.7 kΩ (10 kΩ juga bisa) DATA–3.3 V | "Suhu N" + "Kelembapan N" |
+
+- Pin pencarian DHT sengaja sedikit dan aman: bukan pin strapping (0/2/5/12/15), bukan pin flash (6–11), bukan pin input-saja (34–39), bukan pin One-Wire. Pin yang sedang dipakai sensor analog/digital tidak diperiksa. Pencarian sebentar menarik pin ke LOW (±1 ms), jadi biarkan GPIO25–27 untuk sensor DHT.
+- Sensor analog dan digital (on/off) tidak bisa dideteksi; tambahkan manual di **Lanjutan**.
+- **Deteksi ulang** menunggu laporan berikutnya dari papan (paling lama ±30 detik). Sensor yang sudah diatur tetapi tidak dilaporkan lagi dihapus dari formulir (dengan catatan), sensor baru ditambahkan.
+- Papan dengan firmware lebih lama dari 2.4.0 hanya melaporkan DS18B20.
 
 ## Build dan publish firmware
 

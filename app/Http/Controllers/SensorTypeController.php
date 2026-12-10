@@ -97,7 +97,8 @@ class SensorTypeController extends Controller
                 'v_min' => ['required', 'numeric', 'between:0,5'],
                 'v_max' => ['required', 'numeric', 'between:0,5', 'gt:v_min'],
                 'divider' => ['required', 'numeric', 'between:1,10'],
-            ] : []),
+            ] : [])
+              + ($driver === 'dht' ? ['measure' => ['required', Rule::in(array_keys(SensorType::MEASURES))]] : []),
         }, [
             'v_max.gt' => 'Tegangan maksimum harus lebih besar dari tegangan minimum.',
             'max.different' => 'Nilai maksimum harus berbeda dari nilai minimum.',
@@ -121,6 +122,7 @@ class SensorTypeController extends Controller
                 'pull' => $data['pull'], 'active_low' => (bool) $data['active_low'],
                 'on_label' => $data['on_label'], 'off_label' => $data['off_label'], 'alarm_when' => $data['alarm_when'] ?? null,
             ],
+            'dht' => ['measure' => $data['measure']],
             default => [],
         };
 
