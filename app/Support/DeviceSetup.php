@@ -20,6 +20,9 @@ class DeviceSetup
 {
     public const MAX_CHANNELS = 8;
 
+    /** "Nama perangkat": the same rule on the form and on "Pasang & daftarkan". */
+    public const NAME_RULES = ['required', 'string', 'max:150'];
+
     public const ONEWIRE_PINS = [4, 13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
 
     /** Settings keys each driver keeps per channel. */
@@ -45,12 +48,14 @@ class DeviceSetup
 
     /**
      * @param  ?string  $firmware  firmware version of the board, when known
+     * @param  bool  $allowNoSensors  automatic registration ("Pasang & daftarkan") of a board
+     *                                that found no sensor: they are added later via "Ubah"
      * @return array<string, mixed> validated form data; channels carry their "driver"
      */
-    public static function validate(Request $request, ?string $firmware = null): array
+    public static function validate(Request $request, ?string $firmware = null, bool $allowNoSensors = false): array
     {
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:150'],
+            'name' => self::NAME_RULES,
             'location' => ['nullable', 'string', 'max:150'],
             'description' => ['nullable', 'string', 'max:2000'],
             'is_enabled' => ['nullable', 'boolean'],
@@ -58,7 +63,9 @@ class DeviceSetup
             'confirm_seconds' => ['required', 'integer', 'between:1,3600'],
             'clear_seconds' => ['required', 'integer', 'between:1,3600'],
             'online_timeout_seconds' => ['required', 'integer', 'between:30,3600'],
-            'channels' => ['required', 'array', 'min:1', 'max:'.self::MAX_CHANNELS],
+            'channels' => $allowNoSensors
+                ? ['present', 'array', 'max:'.self::MAX_CHANNELS]
+                : ['required', 'array', 'min:1', 'max:'.self::MAX_CHANNELS],
             'channels.*.sensor_type_id' => ['required', 'integer', Rule::exists('sensor_types', 'id')],
             'channels.*.label' => ['required', 'string', 'max:60'],
             'channels.*.key' => ['nullable', 'string', 'max:12'],

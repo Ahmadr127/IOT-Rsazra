@@ -7,6 +7,7 @@ use App\Models\Device;
 use App\Models\DeviceChannel;
 use App\Models\PendingDevice;
 use App\Services\Mqtt\BrokerAccounts;
+use App\Support\DeviceSetup;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -283,6 +284,20 @@ class DeviceAdoption
         DeviceUpdated::notifyLobby('event');
 
         return $device;
+    }
+
+    /**
+     * Registers a waiting board as a new device with the device form's data
+     * (DeviceSetup::validate): "Daftarkan" and "Pasang & daftarkan" both
+     * come through here. The technical ID is made here; admins only name it.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function adoptNew(PendingDevice $pending, array $data, bool $enabled = true): Device
+    {
+        $device = new Device(['identifier' => Device::newIdentifier()]);
+
+        return $this->adopt($pending, $device, fn (Device $d) => DeviceSetup::apply($d, $data, $enabled));
     }
 
     // "Lepas perangkat": the board forgets its login and returns to the lobby.

@@ -21,6 +21,7 @@
             Colok papan ESP32 ke port USB mana saja di PC server ini (yang menjalankan website, dengan <code class="font-mono">php artisan usb:watch</code>). Papan muncul di bawah dalam beberapa detik.
             <b>Pasang</b> menulis firmware{{ $firmware ? ' '.$firmware['version'] : '' }} lalu mengirim Wi-Fi dan alamat server lewat kabel; setelah restart papan muncul di
             <a href="{{ route('devices.index') }}#pending-devices" class="text-azra-500 hover:underline">Perangkat baru menunggu</a> untuk didaftarkan.
+            <b>Pasang &amp; daftarkan</b> melakukan semuanya sekaligus: isi nama perangkat, klik, dan papan langsung didaftarkan dengan sensor yang terdeteksi.
             Tidak ada yang dipasang sebelum tombol diklik.
         </p>
 
@@ -69,7 +70,22 @@
                     if (!response.ok || response.redirected) return;
                     const next = new DOMParser().parseFromString(await response.text(), 'text/html').getElementById('usb-agents');
                     const current = document.getElementById('usb-agents');
-                    if (next && current) current.replaceWith(document.importNode(next, true));
+                    if (!next || !current) return;
+                    // Names typed into "Pasang & daftarkan" survive the swap, focus and caret included.
+                    const focused = document.activeElement;
+                    current.querySelectorAll('input[data-keep]').forEach((field) => {
+                        const twin = next.querySelector('#' + CSS.escape(field.id));
+                        if (twin && field.value !== '') twin.value = field.value;
+                    });
+                    const fresh = document.importNode(next, true);
+                    current.replaceWith(fresh);
+                    if (focused && focused.matches('input[data-keep]') && current.contains(focused)) {
+                        const twin = document.getElementById(focused.id);
+                        if (twin) {
+                            twin.focus();
+                            try { twin.setSelectionRange(focused.selectionStart, focused.selectionEnd); } catch (error) { /* not a text field */ }
+                        }
+                    }
                 } catch (error) {
                     // Server briefly unreachable; try again on the next tick.
                 } finally {

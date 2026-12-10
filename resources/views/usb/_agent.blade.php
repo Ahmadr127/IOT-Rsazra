@@ -3,6 +3,8 @@
     $ports = $agent->portList();
     $blank = collect($ports)->where('state', 'unknown')->count();
     $canSend = $agent->online && ! $settingsError;
+    // "Pasang & daftarkan" clicks per port (open, or finished within the hour).
+    $intents = $installs->forAgent($agent);
 @endphp
 <section class="panel overflow-hidden">
     <div class="panel-head flex flex-wrap items-center gap-3">
@@ -52,6 +54,15 @@
                             $info = $usb->describe($port, $agent);
                             $hello = $port['hello'] ?? null;
                             $job = $port['job'] ?? null;
+                            $intent = $intents[$port['port']] ?? null;
+                            $fieldId = 'install-name-'.$agent->id.'-'.\Illuminate\Support\Str::slug($port['port']);
+                            // The agent's USB snapshot is from right after flashing and still says
+                            // "waiting"; a board just registered by Pasang & daftarkan is registered.
+                            if ($intent?->status === 'registered' && $intent->device && $hello
+                                && strcasecmp($hello['mac'] ?? '', (string) $intent->mac_address) === 0) {
+                                $info = array_merge($info, ['kind' => 'adopted', 'device' => $intent->device, 'pending' => null, 'needs_confirm' => true, 'force' => true]);
+                            }
+                            $oneClick = $canSend && $info['can_install'] && $firmware && ! $intent?->isOpen() && $info['kind'] !== 'adopted';
                         @endphp
                         <tr>
                             <td class="whitespace-nowrap font-mono text-sm font-semibold">{{ $port['port'] }}<span class="block text-[0.625rem] font-normal text-zinc-500">{{ $port['chip'] ?? '' }}</span></td>
@@ -78,7 +89,9 @@
                                                 $late = $since === null || now()->timestamp - (int) $since >= 60;
                                                 $ssid = $hello['wifi_ssid'] ?? '';
                                             @endphp
-                                            @if ($late)
+                                            @if ($intent)
+                                                {{-- The Pasang & daftarkan steps below say where it stands. --}}
+                                            @elseif ($late)
                                                 <span class="block text-xs text-amber-700">
                                                     Belum muncul di server: papan tidak bisa menjangkau server.
                                                     Pastikan Wi-Fi <b>{{ $ssid !== '' ? $ssid : '(kosong)' }}</b> menyala dan server
@@ -126,8 +139,25 @@
                                         @endif
                                     </div>
                                 @endif
+                                @if ($intent)
+                                    @include('usb._install_steps', ['intent' => $intent, 'steps' => $installs->steps($intent, $port)])
+                                @endif
                             </td>
                             <td class="col-actions">
+                                @if ($oneClick)
+                                    {{-- One click: flash, then register under this name when the board shows up. --}}
+                                    {{-- Not offered for a registered board: Pasang ulang first (it asks), then register. --}}
+                                    <form method="POST" action="{{ route('usb.install-register', $agent) }}" class="mb-2 flex items-center justify-end gap-2">
+                                        @csrf
+                                        <input type="hidden" name="port" value="{{ $port['port'] }}">
+                                        <input type="hidden" name="erase" value="0">
+                                        <label for="{{ $fieldId }}" class="sr-only">Nama perangkat untuk {{ $port['port'] }}</label>
+                                        <input id="{{ $fieldId }}" name="name" type="text" data-keep maxlength="150" required
+                                               value="{{ old('port') === $port['port'] ? old('name') : '' }}"
+                                               class="field w-48 py-1 text-sm" placeholder="Nama perangkat">
+                                        <button type="submit" class="btn-primary whitespace-nowrap">Pasang &amp; daftarkan</button>
+                                    </form>
+                                @endif
                                 {{-- One row: buttons and text links share a centre line, like the Perangkat Aksi column. --}}
                                 <div class="inline-flex items-center justify-end gap-3 text-xs leading-5">
                                     @if ($info['pending']?->isActive())
@@ -142,7 +172,7 @@
                                             <input type="hidden" name="kind" value="install">
                                             <input type="hidden" name="erase" value="0">
                                             <input type="hidden" name="force" value="{{ $info['force'] ? 1 : 0 }}">
-                                            <button type="submit" class="{{ in_array($info['kind'], ['unknown', 'orphaned'], true) ? 'btn-primary' : 'btn-secondary' }}">{{ $info['kind'] === 'adopted' ? 'Pasang ulang' : 'Pasang' }}</button>
+                                            <button type="submit" class="{{ ! $oneClick && in_array($info['kind'], ['unknown', 'orphaned'], true) ? 'btn-primary' : 'btn-secondary' }}">{{ $info['kind'] === 'adopted' ? 'Pasang ulang' : 'Pasang' }}</button>
                                         </form>
                                     @endif
                                     @if ($canSend && $port['state'] === 'azra')

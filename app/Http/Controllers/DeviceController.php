@@ -267,18 +267,16 @@ class DeviceController extends Controller
         $target = $request->input('target', 'new');
         if ($target === 'new') {
             $data = DeviceSetup::validate($request, $pending->firmware_version);
-            // The admin only names the device; its technical ID is made here.
-            $device = new Device(['identifier' => Device::newIdentifier()]);
-            $configure = fn (Device $d) => DeviceSetup::apply($d, $data, $request->boolean('is_enabled', true));
         } else {
             // Another board takes over an existing record: its history,
             // settings and rules stay; only the probes may need choosing again.
-            $device = Device::query()->findOrFail((int) $target);
-            $configure = fn (Device $d) => null;
+            $existing = Device::query()->findOrFail((int) $target);
         }
 
         try {
-            $device = $adoption->adopt($pending, $device, $configure);
+            $device = $target === 'new'
+                ? $adoption->adoptNew($pending, $data, $request->boolean('is_enabled', true))
+                : $adoption->adopt($pending, $existing, fn (Device $d) => null);
         } catch (Throwable $e) {
             report($e);
 

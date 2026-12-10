@@ -43,6 +43,7 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
         Route::post('/agents/{agent}/token', [UsbController::class, 'regenerate'])->name('agents.token');
         Route::delete('/agents/{agent}', [UsbController::class, 'destroy'])->name('agents.destroy');
         Route::post('/agents/{agent}/install', [UsbController::class, 'install'])->name('install');
+        Route::post('/agents/{agent}/install-register', [UsbController::class, 'installAndRegister'])->name('install-register');
         Route::post('/agents/{agent}/install-all', [UsbController::class, 'installAll'])->name('install-all');
         Route::post('/agents/{agent}/probe', [UsbController::class, 'probe'])->name('probe');
     });

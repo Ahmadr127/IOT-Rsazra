@@ -1,0 +1,407 @@
+<?php
+
+namespace App\Services\Usb;
+
+use App\Models\Device;
+use App\Models\PendingDevice;
+use App\Models\UsbAgent;
+use App\Models\UsbInstallIntent;
+use App\Models\User;
+use App\Services\DeviceAdoption;
+use App\Services\HostWifi;
+use App\Services\ListenerHealth;
+use App\Services\Settings;
+use App\Support\DeviceSetup;
+use App\Support\SensorDetection;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Throwable;
+
+// "Pasang & daftarkan": one click on a USB port flashes the board and, once
+// that very board shows up in the lobby, registers it under the typed name.
+//
+//   click ──▶ intent (agent + port + name), install command to the agent
+//   agent job done ──▶ intent bound to the MAC + lobby code the board told
+//                      the agent over USB right after flashing   [flashing → waiting]
+//   lobby hello with that MAC + code, first seen after the click  [→ detecting]
+//   first hello that reports sensors, or SETTLE_SECONDS later ──▶ registered
+//   through DeviceAdoption::adoptNew, with the sensor rows the Pendaftaran
+//   form would start with                                         [→ registered]
+//
+// advance() runs inside mqtt:listen (on every agent report, every lobby hello
+// and every few seconds), so it does not depend on a browser tab. A lobby
+// entry that does not match an open intent is never registered here.
+class UsbInstalls
+{
+    /** Whole click, from flashing to registered. */
+    public const EXPIRE_MINUTES = 15;
+
+    /** Download (60 s) + esptool (300 s at most) + settings over USB. */
+    public const FLASH_SECONDS = 420;
+
+    /** After flashing: time for the board to join Wi-Fi and reach the broker. */
+    public const LOBBY_SECONDS = 90;
+
+    /** After the board shows up: the longest wait for its first sensor report (one every 30 s). */
+    public const SETTLE_SECONDS = 35;
+
+    /** Finished clicks stay visible in their row this long. */
+    public const SHOW_MINUTES = 60;
+
+    public const STEPS = [
+        'flash' => 'Menulis firmware',
+        'wifi' => 'Tersambung Wi-Fi',
+        'server' => 'Tersambung server',
+        'detect' => 'Mendeteksi sensor',
+        'register' => 'Terdaftar',
+    ];
+
+    public function __construct(
+        private UsbAgents $agents,
+        private DeviceAdoption $adoption,
+        private Settings $settings,
+    ) {}
+
+    /**
+     * The admin's click: remember it, then send the install command. Any
+     * earlier click on the same port is dropped, so one board never has two.
+     */
+    public function start(UsbAgent $agent, string $port, string $name, ?User $user, bool $erase): UsbInstallIntent
+    {
+        $state = $agent->port($port);
+        if (! $state) {
+            throw new RuntimeException("Port {$port} tidak ada di agent ini.");
+        }
+        $info = $this->agents->describe($state, $agent);
+        if ($info['kind'] === 'adopted') {
+            // Overwriting a registered board ends its device: that needs Pasang ulang and its question.
+            throw new RuntimeException("Papan di {$port} sudah terdaftar sebagai {$info['device']->name}. Pakai Pasang ulang bila memang ingin menggantinya.");
+        }
+        $hello = $state['hello'] ?? null;
+
+        $this->cancel($agent, $port);
+        $intent = UsbInstallIntent::query()->create([
+            'usb_agent_id' => $agent->id,
+            'port' => $port,
+            'name' => $name,
+            'user_id' => $user?->id,
+            'status' => 'flashing',
+            // A chip's MAC never changes: known now if the board answered
+            // before. The lobby code is new after flashing (NVS is wiped).
+            'mac_address' => $hello['mac'] ?? null,
+            'expires_at' => now()->addMinutes(self::EXPIRE_MINUTES),
+        ]);
+        try {
+            $this->agents->send($agent, $port, 'install', $erase, $info['force']);
+        } catch (Throwable $e) {
+            $intent->delete();
+            throw $e;
+        }
+
+        return $intent;
+    }
+
+    /** A new click on the port (Pasang, Kirim setting, Pasang & daftarkan) replaces an open one. */
+    public function cancel(UsbAgent $agent, string $port): void
+    {
+        UsbInstallIntent::query()->open()->where('usb_agent_id', $agent->id)->where('port', $port)->delete();
+    }
+
+    /** Moves every open click forward. Safe to call any time, as often as wanted. */
+    public function advance(): void
+    {
+        $intents = UsbInstallIntent::query()->open()->with('agent')->orderBy('id')->get();
+        foreach ($intents as $intent) {
+            try {
+                match ($intent->status) {
+                    'flashing' => $this->advanceFlashing($intent),
+                    'waiting' => $this->advanceWaiting($intent),
+                    'detecting' => $this->advanceDetecting($intent),
+                };
+                if ($intent->isOpen() && now()->gte($intent->expires_at)) {
+                    $this->fail($intent, $this->currentStep($intent), 'expired',
+                        'Waktu habis ('.self::EXPIRE_MINUTES.' menit). Papan tidak didaftarkan otomatis; klik Pasang & daftarkan lagi atau daftarkan manual.');
+                }
+            } catch (Throwable $e) {
+                Log::error("Pasang & daftarkan #{$intent->id} ({$intent->port}): ".$e->getMessage());
+            }
+        }
+        UsbInstallIntent::query()->where('created_at', '<', now()->subDay())->delete();
+    }
+
+    private function advanceFlashing(UsbInstallIntent $intent): void
+    {
+        $agent = $intent->agent;
+        $port = $agent?->port($intent->port);
+        if (! $agent || ! $agent->online) {
+            $this->fail($intent, 'flash', 'failed', 'Agent USB offline (php artisan usb:watch berhenti?).');
+
+            return;
+        }
+        if (! $port) {
+            $this->fail($intent, 'flash', 'failed', "Papan dicabut dari {$intent->port}.");
+
+            return;
+        }
+        $job = $port['job'] ?? null;
+        // Only a job the agent reported after the click belongs to it.
+        $ours = $job && ($job['kind'] ?? null) === 'install'
+            && (int) ($job['seen_at'] ?? 0) >= $intent->created_at->getTimestamp();
+        $age = now()->getTimestamp() - $intent->created_at->getTimestamp();
+
+        if (! $ours) {
+            if ($age >= UsbAgents::ACK_SECONDS) {
+                $this->fail($intent, 'flash', 'failed', 'Agent tidak menanggapi perintah pasang ('.$age.' detik). Pastikan php artisan usb:watch berjalan, lalu klik lagi.');
+            }
+
+            return;
+        }
+        if (($job['ok'] ?? null) === false) {
+            $this->fail($intent, 'flash', 'failed', 'Gagal memasang firmware: '.($job['message'] ?? 'tanpa keterangan dari agent'));
+
+            return;
+        }
+        if (($job['ok'] ?? null) !== true) {
+            $silent = now()->getTimestamp() - (int) $job['seen_at'];
+            if ($silent >= UsbAgents::STALL_SECONDS || $age >= self::FLASH_SECONDS) {
+                $this->fail($intent, 'flash', 'failed', 'Macet: tidak ada kabar dari agent ('.($job['message'] ?? '').').');
+            }
+
+            return;
+        }
+
+        // Done: the board restarted with the new settings and told the agent
+        // who it is now.
+        $hello = $port['hello'] ?? null;
+        $mac = $hello['mac'] ?? $intent->mac_address;
+        if (! $mac) {
+            $this->fail($intent, 'flash', 'failed', 'Firmware terpasang, tapi papan tidak menjawab lewat USB setelah restart, jadi papan ini tidak bisa dikenali. Daftarkan manual dari Perangkat baru menunggu.');
+
+            return;
+        }
+        $intent->forceFill([
+            'status' => 'waiting',
+            'mac_address' => strtoupper($mac),
+            'code' => isset($hello['code']) && ($hello['mac'] ?? null) ? strtoupper($hello['code']) : null,
+            'flashed_at' => now(),
+        ])->save();
+        $this->advanceWaiting($intent);
+    }
+
+    private function advanceWaiting(UsbInstallIntent $intent): void
+    {
+        $pending = $this->matchingLobbyEntry($intent);
+        if ($pending) {
+            $intent->forceFill(['status' => 'detecting', 'claim' => $pending->claim, 'code' => $pending->code, 'lobby_seen_at' => now()])->save();
+            $this->advanceDetecting($intent);
+
+            return;
+        }
+        if ($intent->flashed_at->lt(now()->subSeconds(self::LOBBY_SECONDS))) {
+            $this->fail($intent, 'wifi', 'failed', $this->notInLobbyMessage());
+        }
+    }
+
+    /**
+     * The lobby entry of exactly this board: same MAC, the lobby code it told
+     * the agent after flashing (when it did), and first seen after the click
+     * (flashing wipes the old claim, so an older entry is another life of the
+     * board). Entries the admin chose to ignore are left alone.
+     */
+    public function matchingLobbyEntry(UsbInstallIntent $intent): ?PendingDevice
+    {
+        if (! $intent->mac_address) {
+            return null;
+        }
+
+        return PendingDevice::query()
+            ->where('mac_address', $intent->mac_address)
+            ->when($intent->code, fn ($q) => $q->where('code', $intent->code))
+            ->where('ignored', false)
+            ->where('first_seen_at', '>=', $intent->created_at)
+            ->orderByDesc('last_seen_at')
+            ->first();
+    }
+
+    private function advanceDetecting(UsbInstallIntent $intent): void
+    {
+        $pending = PendingDevice::query()->where('claim', $intent->claim)->first();
+        if (! $pending) {
+            // Registered by hand meanwhile ("Daftarkan"), or the board was reset.
+            $device = Device::query()->where('mac_address', $intent->mac_address)->where('adopted_at', '>=', $intent->created_at)->first();
+            $device
+                ? $this->finish($intent, $device, 'Sudah didaftarkan manual.')
+                : $this->fail($intent, 'register', 'failed', 'Papan hilang dari Perangkat baru menunggu sebelum didaftarkan.');
+
+            return;
+        }
+        if ($pending->ignored) {
+            $this->fail($intent, 'register', 'failed', 'Papan diabaikan di Perangkat baru menunggu; tidak didaftarkan.');
+
+            return;
+        }
+        $detection = SensorDetection::fromHardware($pending->hardware);
+        $settled = ! $detection->isEmpty() || $intent->lobby_seen_at->lte(now()->subSeconds(self::SETTLE_SECONDS));
+        if (! $settled) {
+            return;
+        }
+        // Taken once: a second advance() running at the same time skips it.
+        $claimed = UsbInstallIntent::query()->whereKey($intent->id)->where('status', 'detecting')->update(['status' => 'registering']);
+        if ($claimed !== 1) {
+            return;
+        }
+        $intent->status = 'registering';
+
+        try {
+            $device = $this->register($pending, $intent->name);
+        } catch (ValidationException $e) {
+            $this->fail($intent, 'register', 'failed', 'Pendaftaran gagal: '.collect($e->errors())->flatten()->first());
+
+            return;
+        } catch (Throwable $e) {
+            report($e);
+            $this->fail($intent, 'register', 'failed', 'Pendaftaran gagal, tidak ada yang disimpan: '.$e->getMessage());
+
+            return;
+        }
+        $this->finish($intent, $device, $device->channels->isEmpty()
+            ? 'Terdaftar tanpa sensor — tambah lewat Ubah.'
+            : 'Sensor: '.$detection->summary().'.');
+    }
+
+    /**
+     * The Pendaftaran form as an admin would send it without changing
+     * anything: the typed name, the sensor rows detection fills in, starting
+     * timers and the types' default alarm limits. Same validation, same path.
+     */
+    public function register(PendingDevice $pending, string $name): Device
+    {
+        $form = DeviceSetup::detectedFormValues(new Device, SensorDetection::fromHardware($pending->hardware));
+        $request = Request::create('/', 'POST', [
+            'name' => $name,
+            'is_enabled' => '1',
+            'interval_seconds' => $form['interval_seconds'],
+            'onewire_pin' => $form['onewire_pin'],
+            'confirm_seconds' => $form['confirm_seconds'],
+            'clear_seconds' => $form['clear_seconds'],
+            'online_timeout_seconds' => $form['online_timeout_seconds'],
+            'channels' => array_map(fn (array $row) => array_diff_key($row, ['reading' => true]), $form['channels']),
+        ]);
+        $data = DeviceSetup::validate($request, $pending->firmware_version, allowNoSensors: true);
+
+        return $this->adoption->adoptNew($pending, $data);
+    }
+
+    private function finish(UsbInstallIntent $intent, Device $device, string $message): void
+    {
+        $intent->forceFill([
+            'status' => 'registered', 'device_id' => $device->id, 'message' => $message, 'finished_at' => now(),
+        ])->save();
+    }
+
+    private function fail(UsbInstallIntent $intent, string $step, string $status, string $message): void
+    {
+        $intent->forceFill(['status' => $status, 'failed_step' => $step, 'message' => $message, 'finished_at' => now()])->save();
+    }
+
+    private function currentStep(UsbInstallIntent $intent): string
+    {
+        return match ($intent->status) {
+            'flashing' => 'flash',
+            'waiting' => 'wifi',
+            default => 'detect',
+        };
+    }
+
+    /** Why a freshly flashed board did not show up: Wi-Fi and server cannot be told apart from here. */
+    public function notInLobbyMessage(): string
+    {
+        $ssid = (string) $this->settings->get('new_device_wifi_ssid');
+        $host = trim($this->settings->get('broker_host').':'.$this->settings->get('broker_port'), ':');
+        $message = 'Papan tidak muncul di server dalam '.self::LOBBY_SECONDS.' detik: papan tidak bisa masuk Wi-Fi "'.$ssid
+            .'" atau tidak menjangkau server '.$host.'. Pastikan Wi-Fi/hotspot itu menyala dan laptop server tersambung ke jaringan yang sama';
+        $hostSsid = app(HostWifi::class)->currentSsid();
+        if ($hostSsid !== null && $hostSsid !== $ssid) {
+            $message .= ' (laptop server sekarang di Wi-Fi "'.$hostSsid.'")';
+        }
+
+        return $message.'.';
+    }
+
+    /** Latest click per port of an agent, open or recently finished. @return array<string, UsbInstallIntent> */
+    public function forAgent(UsbAgent $agent): array
+    {
+        return UsbInstallIntent::query()
+            ->where('usb_agent_id', $agent->id)
+            ->where('created_at', '>=', now()->subMinutes(self::SHOW_MINUTES))
+            ->with('device')
+            ->orderBy('id')
+            ->get()
+            ->keyBy('port')
+            ->all();
+    }
+
+    /**
+     * The five steps as the row shows them.
+     *
+     * @return list<array{key: string, label: string, state: string, note: ?string}> state: done|active|failed|pending
+     */
+    public function steps(UsbInstallIntent $intent, ?array $port = null): array
+    {
+        $order = array_keys(self::STEPS);
+        $listenerDown = ListenerHealth::isDown();
+        $states = array_fill_keys($order, 'pending');
+        $notes = array_fill_keys($order, null);
+
+        $reached = match ($intent->status) {
+            'flashing' => 'flash',
+            'waiting' => 'wifi',
+            'detecting', 'registering' => 'detect',
+            'registered' => null,
+            default => $intent->failed_step ?? 'flash',
+        };
+        foreach ($order as $key) {
+            if ($key === $reached) {
+                break;
+            }
+            $states[$key] = 'done';
+        }
+
+        if ($intent->status === 'registered') {
+            $notes['register'] = $intent->message;
+        } elseif (in_array($intent->status, ['failed', 'expired'], true)) {
+            $states[$reached] = 'failed';
+            $notes[$reached] = $intent->message;
+        } else {
+            $states[$reached] = 'active';
+            if ($reached === 'flash') {
+                $job = $port['job'] ?? null;
+                $notes['flash'] = $job && (int) ($job['seen_at'] ?? 0) >= $intent->created_at->getTimestamp()
+                    ? trim(($job['message'] ?? '').(($job['step'] ?? '') === 'flash' ? ' '.number_format((float) ($job['progress'] ?? 0), 0).'%' : ''))
+                    : 'Menunggu agent...';
+            }
+            if ($reached === 'wifi') {
+                // Wi-Fi and server can only be seen together: the board shows
+                // up in the lobby once it has both.
+                $states['server'] = 'active';
+                $notes['wifi'] = 'Menunggu papan masuk Wi-Fi "'.$this->settings->get('new_device_wifi_ssid').'" dan muncul di server...';
+            }
+            if ($reached === 'detect') {
+                $notes['detect'] = 'Menunggu laporan sensor dari papan (paling lama '.self::SETTLE_SECONDS.' detik)...';
+            }
+            // Nothing moves while mqtt:listen is down; say so instead of waiting forever.
+            if ($listenerDown && $reached !== 'flash') {
+                $failed = $reached === 'wifi' ? 'server' : $reached;
+                $states[$failed] = 'failed';
+                $notes[$failed] = 'Server/listener tidak berjalan (php artisan mqtt:listen). Jalankan lagi; langkah ini lanjut sendiri.';
+            }
+        }
+
+        return array_map(fn (string $key) => [
+            'key' => $key, 'label' => self::STEPS[$key], 'state' => $states[$key], 'note' => $notes[$key],
+        ], $order);
+    }
+}

@@ -5,6 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\UsbAgent;
 use App\Services\Usb\FirmwareStore;
 use App\Services\Usb\UsbAgents;
+use App\Services\Usb\UsbInstalls;
+use App\Support\DeviceSetup;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -28,6 +31,7 @@ class UsbController extends Controller
             'firmware' => $firmware->current(),
             'settingsError' => is_string($error = $this->agents->boardSettings()) ? $error : null,
             'usb' => $this->agents,
+            'installs' => app(UsbInstalls::class),
         ];
 
         // Background refresh only swaps the port list.
@@ -96,6 +100,9 @@ class UsbController extends Controller
         ]);
         try {
             $this->agents->send($agent, $data['port'], $data['kind'], $request->boolean('erase'), $request->boolean('force'));
+            // The board is being set up by hand now: an earlier "Pasang &
+            // daftarkan" on this port must not register it.
+            app(UsbInstalls::class)->cancel($agent, $data['port']);
         } catch (RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -103,6 +110,29 @@ class UsbController extends Controller
         return back()->with('status', $data['kind'] === 'install'
             ? "Pemasangan di {$data['port']} dimulai."
             : "Pengaturan dikirim ke {$data['port']}.");
+    }
+
+    // "Pasang & daftarkan": flash the board on this port, then register it
+    // under the typed name once it shows up (done by mqtt:listen).
+    public function installAndRegister(Request $request, UsbAgent $agent, UsbInstalls $installs): RedirectResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'port' => ['required', 'string', 'max:32'],
+            'name' => DeviceSetup::NAME_RULES,
+            'erase' => ['sometimes', 'boolean'],
+        ], [], ['name' => 'nama perangkat']);
+        if ($validator->fails()) {
+            // The list refreshes every 2 s, so the message goes to the top of the page.
+            return back()->withInput()->with('error', $validator->errors()->first());
+        }
+        $data = $validator->validated();
+        try {
+            $installs->start($agent, $data['port'], trim($data['name']), $request->user(), $request->boolean('erase'));
+        } catch (RuntimeException $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        }
+
+        return back()->with('status', "Pemasangan di {$data['port']} dimulai; papan didaftarkan sebagai \"".trim($data['name'])."\" setelah tersambung.");
     }
 
     // "Pasang semua": every board without the Azra firmware on this agent.

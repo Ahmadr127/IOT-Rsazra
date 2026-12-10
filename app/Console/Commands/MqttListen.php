@@ -8,6 +8,7 @@ use App\Services\DeviceIngest;
 use App\Services\ListenerHealth;
 use App\Services\ReadingSummaries;
 use App\Services\Usb\UsbAgents;
+use App\Services\Usb\UsbInstalls;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use PhpMqtt\Client\ConnectionSettings;
@@ -23,7 +24,10 @@ class MqttListen extends Command
 
     private const SUMMARY_EVERY_SECONDS = 600;
 
-    public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries, UsbAgents $agents): int
+    /** "Pasang & daftarkan" timeouts are checked this often (and on every related message). */
+    private const INSTALLS_EVERY_SECONDS = 3;
+
+    public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries, UsbAgents $agents, UsbInstalls $installs): int
     {
         $prefix = config('mqtt.topic_prefix');
         $lobby = config('mqtt.lobby_prefix');
@@ -47,10 +51,10 @@ class MqttListen extends Command
                 $client->subscribe("{$prefix}/+/reading", $handle, 0);
                 $client->subscribe("{$prefix}/+/status", $handle, 1);
                 $client->subscribe("{$prefix}/+/info", $handle, 1);
-                $client->subscribe("{$lobby}/hello/+", fn ($topic, $message) => $this->handleHello($adoption, $topic, $message), 1);
+                $client->subscribe("{$lobby}/hello/+", fn ($topic, $message) => $this->handleHello($adoption, $installs, $topic, $message), 1);
                 // USB agents: the boards plugged into their PC ("Pasang via USB").
-                $client->subscribe("{$agentsPrefix}/+/ports", fn ($topic, $message) => $this->handleAgent($agents, $topic, $message), 1);
-                $client->subscribe("{$agentsPrefix}/+/status", fn ($topic, $message) => $this->handleAgent($agents, $topic, $message), 1);
+                $client->subscribe("{$agentsPrefix}/+/ports", fn ($topic, $message) => $this->handleAgent($agents, $installs, $topic, $message), 1);
+                $client->subscribe("{$agentsPrefix}/+/status", fn ($topic, $message) => $this->handleAgent($agents, $installs, $topic, $message), 1);
 
                 // Pages show "server" instead of blaming devices once this
                 // heartbeat stops (listener stopped or broker unreachable).
@@ -60,7 +64,12 @@ class MqttListen extends Command
                 // Hourly summaries and clean-up run inside this process, so no
                 // extra scheduler terminal is needed.
                 $lastSummary = 0;
-                $client->registerLoopEventHandler(function () use (&$lastSummary, &$lastBeat, $summaries, $adoption) {
+                $lastInstalls = 0;
+                $client->registerLoopEventHandler(function () use (&$lastSummary, &$lastBeat, &$lastInstalls, $summaries, $adoption, $installs) {
+                    if (time() - $lastInstalls >= self::INSTALLS_EVERY_SECONDS) {
+                        $lastInstalls = time();
+                        $this->advanceInstalls($installs);
+                    }
                     if (time() - $lastBeat >= ListenerHealth::BEAT_SECONDS) {
                         $lastBeat = time();
                         try {
@@ -88,7 +97,7 @@ class MqttListen extends Command
         }
     }
 
-    private function handleAgent(UsbAgents $agents, string $topic, string $message): void
+    private function handleAgent(UsbAgents $agents, UsbInstalls $installs, string $topic, string $message): void
     {
         $parts = explode('/', $topic);
         $kind = array_pop($parts);
@@ -98,9 +107,10 @@ class MqttListen extends Command
         } catch (Throwable $e) {
             Log::error("USB agent {$kind} from {$identifier} failed: ".$e->getMessage());
         }
+        $this->advanceInstalls($installs);
     }
 
-    private function handleHello(DeviceAdoption $adoption, string $topic, string $message): void
+    private function handleHello(DeviceAdoption $adoption, UsbInstalls $installs, string $topic, string $message): void
     {
         $claim = substr($topic, strrpos($topic, '/') + 1);
         try {
@@ -111,6 +121,17 @@ class MqttListen extends Command
         } catch (Throwable $e) {
             Log::error('Lobby hello failed: '.$e->getMessage());
             $this->error('Failed to store lobby hello: '.$e->getMessage());
+        }
+        $this->advanceInstalls($installs);
+    }
+
+    // "Pasang & daftarkan": registers boards flashed with that button once they show up.
+    private function advanceInstalls(UsbInstalls $installs): void
+    {
+        try {
+            $installs->advance();
+        } catch (Throwable $e) {
+            Log::error('Pasang & daftarkan check failed: '.$e->getMessage());
         }
     }
 
