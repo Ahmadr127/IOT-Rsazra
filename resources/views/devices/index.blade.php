@@ -38,7 +38,7 @@
                 @else
                     <div class="overflow-x-auto">
                         <table class="table-ops">
-                            <thead><tr><th>MAC</th><th>Kode</th><th>Firmware</th><th>Sensor terdeteksi</th><th>Pertama terlihat ({{ $tz }})</th><th>Terakhir terlihat</th><th class="text-right">Aksi</th></tr></thead>
+                            <thead><tr><th>MAC</th><th>Kode</th><th>Firmware</th><th>Sensor terdeteksi</th><th>Pertama terlihat ({{ $tz }})</th><th>Terakhir terlihat</th><th class="col-actions">Aksi</th></tr></thead>
                             <tbody>
                                 @foreach ($waiting as $p)
                                     @php $previous = $p->previousDevice(); $active = $p->isActive(); @endphp
@@ -49,7 +49,7 @@
                                         <td class="text-xs text-zinc-600">{{ \App\Support\SensorDetection::fromHardware($p->hardware)->summary() ?: '—' }}</td>
                                         <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $p->first_seen_at->inDisplayTz()->format('d/m H:i:s') }}</td>
                                         <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $p->last_seen_at->inDisplayTz()->format('d/m H:i:s') }}@unless ($active)<span class="block font-sans text-[0.625rem] text-amber-700">tidak aktif</span>@endunless</td>
-                                        <td class="whitespace-nowrap text-right">
+                                        <td class="col-actions">
                                             <form method="POST" action="{{ route('devices.pending.ignore', $p) }}" class="inline">@csrf @method('PATCH')<input type="hidden" name="ignored" value="1"><button type="submit" class="text-xs text-zinc-500 hover:text-zinc-900">Abaikan</button></form>
                                             @if ($active)
                                                 <a href="{{ route('devices.adopt.create', $p) }}" class="btn-primary ml-2">Daftarkan</a>
@@ -84,7 +84,7 @@
             <div class="overflow-x-auto">
                 <table class="table-ops">
                     <thead>
-                        <tr><th>Nama</th><th>Jenis sensor</th><th>Lokasi</th><th>Koneksi</th><th><x-device.condition-heading /></th><th>Terakhir terlihat ({{ $tz }})</th><th>Terdaftar</th>@if ($canManage)<th class="text-right">Aksi</th>@endif</tr>
+                        <tr><th>Nama</th><th>Jenis sensor</th><th>Lokasi</th><th>Koneksi</th><th><x-device.condition-heading /></th><th>Terakhir terlihat ({{ $tz }})</th><th>Terdaftar</th>@if ($canManage)<th class="col-actions">Aksi</th>@endif</tr>
                     </thead>
                     <tbody>
                         @forelse ($devices as $device)
@@ -102,7 +102,7 @@
                                             ."Semua riwayat (pembacaan, event, grafik) ikut terhapus permanen dan tidak bisa dikembalikan. Login papan di broker juga dihapus.\n\n"
                                             ."Papan yang sedang online kembali ke \"Perangkat baru menunggu\" sebagai papan baru. Papan yang offline (firmware 2.4.1 ke atas) kembali sendiri beberapa menit setelah tersambung lagi; firmware lama: Pasang lewat USB atau tahan tombol BOOT 10 detik.";
                                     @endphp
-                                    <td class="whitespace-nowrap text-right">
+                                    <td class="col-actions">
                                         <div class="inline-flex items-center justify-end gap-2 text-xs leading-5">
                                             <a href="{{ route('devices.show', $device) }}" class="leading-5 text-zinc-600 hover:text-zinc-900">Detail</a>
                                             <span class="leading-5 text-zinc-300" aria-hidden="true">·</span>

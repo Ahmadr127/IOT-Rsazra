@@ -27,7 +27,7 @@
             </p>
             <div class="overflow-x-auto">
                 <table class="table-ops">
-                    <thead><tr><th>Nama</th><th>Driver</th><th>Satuan</th><th>Nilai awal</th><th>Alarm awal</th><th>Tampilan</th><th class="text-right">Dipakai</th><th class="text-right">Aksi</th></tr></thead>
+                    <thead><tr><th>Nama</th><th>Driver</th><th>Satuan</th><th>Nilai awal</th><th>Alarm awal</th><th>Tampilan</th><th class="text-right">Dipakai</th><th class="col-actions">Aksi</th></tr></thead>
                     <tbody>
                         @forelse ($types as $type)
                             @php $s = $type->settings ?? []; @endphp
@@ -62,7 +62,7 @@
                                         <span class="text-zinc-400">Belum dipakai</span>
                                     @endif
                                 </td>
-                                <td class="whitespace-nowrap text-right text-xs">
+                                <td class="col-actions text-xs">
                                     <a href="{{ route('sensor-types.edit', $type) }}" class="text-azra-500 hover:underline">Ubah</a>
                                     <span class="mx-1 text-zinc-300">·</span>
                                     @if ($type->channels_count === 0)

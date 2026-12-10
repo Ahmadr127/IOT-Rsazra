@@ -45,7 +45,7 @@
     @else
         <div class="overflow-x-auto">
             <table class="table-ops">
-                <thead><tr><th>Port</th><th>Papan</th><th>Status</th><th class="text-right">Aksi</th></tr></thead>
+                <thead><tr><th>Port</th><th>Papan</th><th>Status</th><th class="col-actions">Aksi</th></tr></thead>
                 <tbody>
                     @foreach ($ports as $port)
                         @php
@@ -127,7 +127,7 @@
                                     </div>
                                 @endif
                             </td>
-                            <td class="whitespace-nowrap text-right">
+                            <td class="col-actions">
                                 {{-- One row: buttons and text links share a centre line, like the Perangkat Aksi column. --}}
                                 <div class="inline-flex items-center justify-end gap-3 text-xs leading-5">
                                     @if ($info['pending']?->isActive())

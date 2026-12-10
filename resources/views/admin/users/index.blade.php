@@ -18,14 +18,14 @@
             <div class="panel-head"><h2 class="panel-title">Akun</h2></div>
             <div class="overflow-x-auto">
                 <table class="table-ops">
-                    <thead><tr><th>Nama</th><th>Nama pengguna</th><th>Peran</th><th class="text-right">Ubah peran</th></tr></thead>
+                    <thead><tr><th>Nama</th><th>Nama pengguna</th><th>Peran</th><th class="col-actions">Ubah peran</th></tr></thead>
                     <tbody>
                         @forelse ($users as $user)
                             <tr>
                                 <td class="font-medium text-zinc-900">{{ $user->name }}</td>
                                 <td class="font-mono text-xs text-zinc-700">{{ '@'.$user->username }}</td>
                                 <td><span class="tag">{{ $user->role }}</span></td>
-                                <td class="text-right">
+                                <td class="col-actions">
                                     <form method="POST" action="{{ route('admin.users.role.update', $user) }}" class="inline-flex items-center gap-2">
                                         @csrf
                                         @method('PATCH')

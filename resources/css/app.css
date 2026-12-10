@@ -52,9 +52,12 @@
 
     /* Tables */
     .table-ops { @apply min-w-full text-sm; }
-    .table-ops thead th { @apply border-b border-zinc-200 bg-zinc-50 whitespace-nowrap px-4 py-2 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-zinc-500; }
+    /* :where() keeps header specificity at one class, so a utility on a <th> (text-right) still wins. */
+    .table-ops :where(thead th) { @apply border-b border-zinc-200 bg-zinc-50 whitespace-nowrap px-4 py-2 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-zinc-500; }
     .table-ops tbody td { @apply border-b border-zinc-100 px-4 py-2 align-middle; }
     .table-ops tbody tr:hover { @apply bg-zinc-50; }
+    /* Aksi column: header and buttons both right-aligned, column only as wide as its buttons. */
+    .table-ops .col-actions { @apply w-px whitespace-nowrap text-right; }
 
     /* Status: a dot plus an uppercase word, never colour alone */
     .status { @apply inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[0.6875rem] font-semibold uppercase tracking-wide; }
