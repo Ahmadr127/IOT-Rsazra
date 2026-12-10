@@ -102,7 +102,7 @@ class SensorDetectionTest extends TestCase
 
         $response = $this->actingAs($this->admin())->get(route('devices.adopt.create', $pending))->assertOk()
             ->assertSee('Ditemukan:')->assertSee('2× DS18B20, 1× AM2301/DHT22')
-            ->assertSee('Lanjutan')->assertSee('Deteksi ulang')
+            ->assertSee('Pengaturan tambahan (opsional)')->assertSee('Deteksi ulang')
             // The old manual check against the serial monitor is gone.
             ->assertDontSee('serial monitor');
 
@@ -136,7 +136,7 @@ class SensorDetectionTest extends TestCase
         $pending = $this->hello(['probes' => [], 'dht' => []]);
 
         $response = $this->actingAs($this->admin())->get(route('devices.adopt.create', $pending))->assertOk()
-            ->assertSee('Tidak ada sensor terdeteksi')->assertSee('tambahkan manual di Lanjutan');
+            ->assertSee('Tidak ada sensor terdeteksi')->assertSee('tambahkan manual di Pengaturan tambahan');
         $this->assertSame([], $response->viewData('form')['channels']);
 
         $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->formData([]))

@@ -7,7 +7,7 @@
         <div class="notice-err mb-4">{{ session('mqttWarning') }}</div>
     @endif
     @if ($previous)
-        <p class="notice-warn mb-4 text-sm">Papan ini sebelumnya terhubung sebagai <b>{{ $previous->name }}</b>. Untuk menyambungkannya kembali (riwayat tetap), buka Lanjutan dan pilih "Gantikan papan {{ $previous->name }}".</p>
+        <p class="notice-warn mb-4 text-sm">Papan ini sebelumnya terhubung sebagai <b>{{ $previous->name }}</b>. Untuk menyambungkannya kembali (riwayat tetap), buka Pengaturan tambahan dan pilih "Gantikan papan {{ $previous->name }}".</p>
     @endif
 
     <form method="POST" action="{{ route('devices.adopt.store', $pending) }}" class="panel"
@@ -16,7 +16,7 @@
         <div class="panel-head"><h2 class="panel-title">Papan baru · kode <span class="font-mono">{{ $pending->code }}</span></h2>
             <span class="text-xs text-zinc-500">Beri nama, periksa sensornya, lalu Daftarkan.</span></div>
         <div class="panel-body">
-            <p class="notice-warn mb-4 text-sm" x-show="target !== 'new'" x-cloak>Papan ini akan menggantikan papan perangkat yang dipilih di Lanjutan. Nama dan sensor perangkat itu tidak diubah di sini.</p>
+            <p class="notice-warn mb-4 text-sm" x-show="target !== 'new'" x-cloak>Papan ini akan menggantikan papan perangkat yang dipilih di Pengaturan tambahan. Nama dan sensor perangkat itu tidak diubah di sini.</p>
             @include('devices._form', ['adopting' => true])
         </div>
         <div class="flex justify-end gap-2 border-t border-zinc-200 px-4 py-3">

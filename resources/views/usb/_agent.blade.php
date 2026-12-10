@@ -96,9 +96,9 @@
                                         </span>
                                         @break
                                     @case('orphaned')
-                                        <span class="text-amber-700">Belum terdaftar · papan masih menyimpan login lama
-                                            <span class="font-mono">{{ $hello['device_id'] ?? '' }}</span> yang sudah dihapus di website</span>
-                                        <span class="block text-xs text-zinc-600">Klik Pasang ulang agar papan muncul sebagai papan baru di "Perangkat baru menunggu". Firmware 2.4.1 ke atas juga kembali sendiri beberapa menit setelah tersambung ke server.</span>
+                                        {{-- Login of a device deleted on the website: Pasang wipes it, so this is just a new board. --}}
+                                        <span class="text-zinc-700">Papan baru · belum terdaftar</span>
+                                        <span class="block text-xs text-zinc-500">Klik Pasang agar papan muncul di "Perangkat baru menunggu".</span>
                                         @break
                                 @endswitch
                                 @if ($info['command'])
@@ -114,7 +114,7 @@
                                 @if ($job && $info['stalled'])
                                     <div class="mt-1 text-xs text-red-700">
                                         Macet: tidak ada kabar dari agent sejak {{ \Illuminate\Support\Carbon::createFromTimestamp($job['seen_at'])->inDisplayTz()->format('H:i:s') }}
-                                        ({{ $job['message'] ?? '' }}). Jangan cabut papan bila sedang menulis firmware; tunggu sebentar, lalu klik Pasang ulang.
+                                        ({{ $job['message'] ?? '' }}). Jangan cabut papan bila sedang menulis firmware; tunggu sebentar, lalu klik {{ ($info['kind'] ?? '') === 'adopted' ? 'Pasang ulang' : 'Pasang' }} lagi.
                                     </div>
                                 @elseif ($job)
                                     @php $failed = ($job['ok'] ?? null) === false; $done = ($job['ok'] ?? null) === true; @endphp
@@ -128,34 +128,38 @@
                                 @endif
                             </td>
                             <td class="whitespace-nowrap text-right">
-                                @if ($info['pending']?->isActive())
-                                    <a href="{{ route('devices.adopt.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
-                                @endif
-                                @if ($canSend && $info['can_install'] && $firmware)
-                                    <form method="POST" action="{{ route('usb.install', $agent) }}" class="inline"
-                                          @if ($info['needs_confirm']) onsubmit="return confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')" @endif>
-                                        @csrf
-                                        <input type="hidden" name="port" value="{{ $port['port'] }}">
-                                        <input type="hidden" name="kind" value="install">
-                                        <input type="hidden" name="erase" value="0">
-                                        <input type="hidden" name="force" value="{{ $info['force'] ? 1 : 0 }}">
-                                        <button type="submit" class="{{ in_array($info['kind'], ['unknown', 'orphaned'], true) ? 'btn-primary' : 'btn-secondary' }} ml-2">{{ $info['kind'] === 'unknown' ? 'Pasang' : 'Pasang ulang' }}</button>
-                                    </form>
-                                @endif
-                                @if ($canSend && $port['state'] === 'azra')
-                                    <form method="POST" action="{{ route('usb.install', $agent) }}" class="inline">
-                                        @csrf
-                                        <input type="hidden" name="port" value="{{ $port['port'] }}">
-                                        <input type="hidden" name="kind" value="provision">
-                                        <button type="submit" class="ml-2 text-xs text-zinc-600 hover:text-zinc-900" title="Kirim Wi-Fi, alamat server dan kata sandi lobby saja, tanpa flash">Kirim setting saja</button>
-                                    </form>
-                                @endif
-                                @if ($agent->online && in_array($port['state'], ['unknown', 'busy'], true))
-                                    <form method="POST" action="{{ route('usb.probe', $agent) }}" class="inline">
-                                        @csrf<input type="hidden" name="port" value="{{ $port['port'] }}">
-                                        <button type="submit" class="ml-2 text-xs text-zinc-500 hover:text-zinc-900">Periksa lagi</button>
-                                    </form>
-                                @endif
+                                {{-- One row: buttons and text links share a centre line, like the Perangkat Aksi column. --}}
+                                <div class="inline-flex items-center justify-end gap-3 text-xs leading-5">
+                                    @if ($info['pending']?->isActive())
+                                        <a href="{{ route('devices.adopt.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
+                                    @endif
+                                    @if ($canSend && $info['can_install'] && $firmware)
+                                        {{-- "Pasang ulang" only for a board that is really registered; anything else is a fresh install. --}}
+                                        <form method="POST" action="{{ route('usb.install', $agent) }}" class="m-0 inline-flex"
+                                              @if ($info['needs_confirm']) onsubmit="return confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')" @endif>
+                                            @csrf
+                                            <input type="hidden" name="port" value="{{ $port['port'] }}">
+                                            <input type="hidden" name="kind" value="install">
+                                            <input type="hidden" name="erase" value="0">
+                                            <input type="hidden" name="force" value="{{ $info['force'] ? 1 : 0 }}">
+                                            <button type="submit" class="{{ in_array($info['kind'], ['unknown', 'orphaned'], true) ? 'btn-primary' : 'btn-secondary' }}">{{ $info['kind'] === 'adopted' ? 'Pasang ulang' : 'Pasang' }}</button>
+                                        </form>
+                                    @endif
+                                    @if ($canSend && $port['state'] === 'azra')
+                                        <form method="POST" action="{{ route('usb.install', $agent) }}" class="m-0 inline-flex">
+                                            @csrf
+                                            <input type="hidden" name="port" value="{{ $port['port'] }}">
+                                            <input type="hidden" name="kind" value="provision">
+                                            <button type="submit" class="m-0 border-0 bg-transparent p-0 text-xs leading-5 text-zinc-600 hover:text-zinc-900" title="Kirim Wi-Fi, alamat server dan kata sandi lobby saja, tanpa flash">Kirim setting saja</button>
+                                        </form>
+                                    @endif
+                                    @if ($agent->online && in_array($port['state'], ['unknown', 'busy'], true))
+                                        <form method="POST" action="{{ route('usb.probe', $agent) }}" class="m-0 inline-flex">
+                                            @csrf<input type="hidden" name="port" value="{{ $port['port'] }}">
+                                            <button type="submit" class="m-0 border-0 bg-transparent p-0 text-xs leading-5 text-zinc-500 hover:text-zinc-900">Periksa lagi</button>
+                                        </form>
+                                    @endif
+                                </div>
                             </td>
                         </tr>
                     @endforeach

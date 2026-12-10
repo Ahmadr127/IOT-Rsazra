@@ -9,7 +9,7 @@
 
      Kept simple on purpose: a board with DS18B20 / AM2301 sensors only
      needs a name. Everything technical (sensor type, ROM, GPIO, timers,
-     location, manual sensors) is under "Lanjutan". --}}
+     location, manual sensors) is under "Pengaturan tambahan". --}}
 @php
     $adopting = $adopting ?? false;
     $old = fn (string $key) => old($key, $form[$key] ?? null);
@@ -35,7 +35,7 @@
             $rowErrors[(int) $m[1]][] = $messages[0];
         }
     }
-    // "Lanjutan" opens by itself when one of its fields has an error.
+    // "Pengaturan tambahan" opens by itself when one of its fields has an error.
     $openAdvanced = collect($errors->keys())->contains(fn ($k) => ! preg_match('/\A(name|channels|channels\.\d+\.(label|rule_min|rule_max))\z/', $k))
         || ($adopting && old('target', 'new') !== 'new');
     $disabledWhenReplacing = $adopting ? ':disabled="target !== \'new\'"' : '';
@@ -109,7 +109,7 @@
                         <button type="button" class="pb-2 text-xs text-red-600 hover:underline" x-show="channels.length > 1" @click="channels.splice(i, 1)">Hapus</button>
                     </div>
 
-                    {{-- Technical details, shown when "Lanjutan" is open (always sent) --}}
+                    {{-- Technical details, shown when "Pengaturan tambahan" is open (always sent) --}}
                     <div class="mt-3 grid grid-cols-2 gap-3 border-t border-dashed border-zinc-200 pt-3 2xl:grid-cols-4" x-show="advanced" x-cloak>
                         <label class="col-span-2 text-xs text-zinc-600">Jenis sensor
                             <select :name="`channels[${i}][sensor_type_id]`" x-model.number="ch.sensor_type_id" @change="applyType(ch)" required class="field mt-1">
@@ -188,10 +188,17 @@
         </section>
     </fieldset>
 
-    <details class="rounded border border-zinc-200" @if ($openAdvanced) open @endif @toggle="advanced = $el.open">
-        <summary class="cursor-pointer select-none px-4 py-2.5 text-sm font-medium text-zinc-700">Lanjutan
-            <span class="font-normal text-zinc-500">· detail teknis sensor, sensor manual (analog / digital), lokasi, aturan waktu{{ $adopting ? ', gantikan papan lama' : '' }}</span></summary>
-        <div class="space-y-6 border-t border-zinc-200 px-4 py-4">
+    {{-- Same form, just folded: no box of its own, section headings and grid
+         as above, so opening it reads as the rest of the form. --}}
+    <details class="group border-t border-zinc-200 pt-5" @if ($openAdvanced) open @endif @toggle="advanced = $el.open">
+        <summary class="flex cursor-pointer select-none list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
+            <svg class="mt-px h-3.5 w-3.5 shrink-0 text-azra-700 transition-transform group-open:rotate-90" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd"/></svg>
+            <span>
+                <span class="block text-xs font-semibold uppercase tracking-wider text-azra-700">Pengaturan tambahan (opsional)</span>
+                <span class="hint block">Detail teknis sensor, sensor manual (analog / digital), lokasi, aturan waktu{{ $adopting ? ', gantikan papan lama' : '' }}.</span>
+            </span>
+        </summary>
+        <div class="mt-6 space-y-6">
             @if ($adopting)
                 <div class="max-w-md space-y-2">
                     <x-input-label for="target" value="Daftarkan sebagai" />

@@ -243,7 +243,7 @@ class UsbAgentTest extends TestCase
         ]);
 
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
-            ->assertSee('Pemantau Ruang Server')->assertSee('MENGHAPUS ID');
+            ->assertSee('Pemantau Ruang Server')->assertSee('MENGHAPUS ID')->assertSee('>Pasang ulang</button>', false);
 
         $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM5', 'kind' => 'install', 'force' => '1']);
         $this->assertTrue($this->commands()[0]['force']);
@@ -341,7 +341,7 @@ class UsbAgentTest extends TestCase
         $this->travel(11)->seconds();
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
             ->assertSee('Macet')->assertSee('Mengunduh firmware 2.3.0')
-            ->assertSee('Pasang ulang');
+            ->assertSee('klik Pasang lagi')->assertDontSee('Pasang ulang');
 
         // A finished job is never stuck.
         app(UsbAgents::class)->recordPorts($agent->identifier, json_encode(['ports' => [['port' => 'COM7', 'state' => 'unknown', 'job' => ['ok' => false, 'message' => 'Flash gagal'] + $job]]]));
@@ -358,9 +358,11 @@ class UsbAgentTest extends TestCase
         ]);
 
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
-            ->assertSee('AC-SERVER-01')->assertSee('sudah dihapus di website')->assertSee('Pasang ulang')
+            // Treated as a brand-new board: plain "Pasang", no trace of the old login.
+            ->assertSee('Papan baru · belum terdaftar')->assertSee('>Pasang</button>', false)
+            ->assertDontSee('Pasang ulang')->assertDontSee('login lama')->assertDontSee('AC-SERVER-01')
             // Not registered: no "already registered" label and no warning dialog.
-            ->assertSee('Belum terdaftar')->assertDontSee('Sudah terdaftar')->assertDontSee('MENGHAPUS ID')
+            ->assertDontSee('Sudah terdaftar')->assertDontSee('MENGHAPUS ID')
             ->assertSee('name="force" value="1"', false);
 
         $info = app(UsbAgents::class)->describe(['port' => 'COM5', 'state' => 'azra', 'hello' => ['adopted' => true, 'device_id' => 'AC-SERVER-01']]);

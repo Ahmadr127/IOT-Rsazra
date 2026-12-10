@@ -20,7 +20,7 @@
                     <p class="font-medium text-zinc-700">Belum ada laporan sensor dari papan.</p>
                 @elseif ($detection->isEmpty())
                     <p class="font-medium text-amber-800">Tidak ada sensor terdeteksi.</p>
-                    <p class="hint">Periksa kabel sensor: DS18B20 ke GPIO{{ $onewirePin }} (pin One-Wire){{ $detection->dhtSupported ? ', AM2301/DHT22 ke '.$dhtPins : '' }}, lalu klik Deteksi ulang. Sensor analog dan digital (on/off) tidak bisa dideteksi; tambahkan manual di Lanjutan.</p>
+                    <p class="hint">Periksa kabel sensor: DS18B20 ke GPIO{{ $onewirePin }} (pin One-Wire){{ $detection->dhtSupported ? ', AM2301/DHT22 ke '.$dhtPins : '' }}, lalu klik Deteksi ulang. Sensor analog dan digital (on/off) tidak bisa dideteksi; tambahkan manual di Pengaturan tambahan.</p>
                 @else
                     <p><span class="font-medium text-zinc-900">Ditemukan:</span> <span data-detected-summary>{{ $detection->summary() }}</span></p>
                 @endif
