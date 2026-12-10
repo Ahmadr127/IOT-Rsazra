@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Device;
 use App\Models\DeviceEvent;
+use App\Support\SensorWidget;
 use App\Support\TrendChart;
 use Illuminate\View\View;
 
@@ -32,7 +33,12 @@ class DashboardController extends Controller
         $chartDevice = $devices->first(fn (Device $d) => $d->channels->reject->isDigital()->isNotEmpty());
         $chart = $chartDevice ? TrendChart::for($chartDevice) : ['points' => 0, 'series' => [], 'device' => null];
 
+        // Sensor widgets: devices with sensors, and their last 24 hours.
+        $sensorDevices = $allDevices->filter(fn (Device $d) => $d->channels->isNotEmpty())->values();
+
         return view('dashboard', [
+            'sensorDevices' => $sensorDevices,
+            'sensorHistory' => SensorWidget::history($sensorDevices),
             'telemetryDevices' => $devices,
             'allDevices' => $allDevices,
             'conditions' => $conditions,

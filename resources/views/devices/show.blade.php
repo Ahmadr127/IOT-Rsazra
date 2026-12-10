@@ -37,23 +37,26 @@
         @endif
 
         {{-- Live status strip --}}
-        <section id="device-monitoring" class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-3 lg:grid-cols-6">
+        <section id="device-monitoring" class="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-3">
             <div class="bg-white px-4 py-3"><p class="metric-label">Koneksi</p><p class="mt-1.5"><x-device.connection-badge :device="$device" live /></p>@if ($hint = $device->offlineHint())<p class="mt-1 text-[0.6875rem] leading-snug text-zinc-500">{{ $hint['text'] }}</p>@endif</div>
             <div class="bg-white px-4 py-3"><p class="metric-label"><x-device.condition-heading /></p><p class="mt-1.5"><x-device.condition :device="$device" :condition="$current" live /></p></div>
-            @foreach ($device->channels->take(3) as $channel)
-                <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
-            @endforeach
-            @for ($i = $device->channels->count(); $i < 3; $i++)<div class="bg-white px-4 py-3"></div>@endfor
             <div class="bg-white px-4 py-3"><p class="metric-label">Terakhir terlihat</p><p class="mt-1 font-mono text-sm tabular-nums text-zinc-700"><span data-live="{{ $device->identifier }}" data-field="at" data-format="datetime">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></p><p class="font-mono text-[0.625rem] text-zinc-400">{{ $tz }}</p></div>
         </section>
 
-        @if ($device->channels->count() > 3)
-            <section class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 sm:grid-cols-4">
-                @foreach ($device->channels->slice(3) as $channel)
-                    <div class="bg-white px-4 py-3"><p class="metric-label">{{ $channel->label }}</p><p class="metric-value"><span data-live="{{ $device->identifier }}" data-field="ch_{{ $channel->key }}" {!! $channel->liveFormatAttributes() !!}>{{ $channel->formatValue($channel->live_value) }}</span><span class="metric-unit">{{ $channel->displayUnit() }}</span></p></div>
-                @endforeach
-            </section>
-        @endif
+        {{-- Sensor widgets, drawn by each sensor type's "Tampilan" --}}
+        <section id="device-sensors" class="panel">
+            <div class="panel-head"><h2 class="panel-title">Sensor</h2><span class="text-[0.6875rem] text-zinc-500">Tampilan diatur per jenis sensor</span></div>
+            @if ($device->channels->isEmpty())
+                <p class="panel-body text-sm text-zinc-500">Belum ada sensor.@if ($canManage) <a href="{{ route('devices.edit', $device) }}" class="text-azra-500 hover:underline">Atur sensor</a>.@endif</p>
+            @else
+                @php $online = $device->isOnline(); @endphp
+                <div class="panel-body grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    @foreach ($device->channels as $channel)
+                        <x-sensor.widget :device="$device" :channel="$channel" :online="$online" :history="$sensorHistory" />
+                    @endforeach
+                </div>
+            @endif
+        </section>
 
         {{-- Long-term history from hourly summaries --}}
         <section class="panel" x-data="{ range: '24h' }">
@@ -239,7 +242,7 @@
             window.showHistory('24h');
         })();
     </script>
-    @include('partials.live-refresh', ['ids' => ['device-monitoring', 'device-events'], 'only' => [$device->identifier]])
+    @include('partials.live-refresh', ['ids' => ['device-monitoring', 'device-sensors', 'device-events'], 'only' => [$device->identifier]])
     @if ($canManageCharts)
         @include('partials.chart-settings-modal')
     @endif

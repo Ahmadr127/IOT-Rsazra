@@ -1,0 +1,107 @@
+{{-- One sensor drawn by its type's "Tampilan" (gauge | number | lamp | chart),
+     coloured by the sensor's own status. Live readings update it in the
+     browser (resources/js/sensor-widgets.js); a status or online change
+     re-renders it from the server. $history is SensorWidget::history() of
+     the device: min / avg / max, lamp timeline and chart points (24 hours). --}}
+@props(['device', 'channel', 'online', 'history' => []])
+@php
+    use App\Support\SensorWidget;
+    $display = $channel->display();
+    $status = $channel->status($online);
+    $color = SensorWidget::COLORS[$status];
+    $value = $channel->live_value;
+    $stats = $history['stats'][$channel->key] ?? null;
+    $unit = $channel->displayUnit();
+    $liveValue = '<span data-live="'.e($device->identifier).'" data-field="ch_'.e($channel->key).'" '.$channel->liveFormatAttributes().'>'.e($channel->formatValue($value)).'</span>';
+    $trim = fn (float $v) => rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+@endphp
+<div {{ $attributes->class('sensor-widget flex flex-col rounded-md border border-zinc-200 bg-white p-3') }}
+     data-widget="{{ $display }}" data-device="{{ $device->identifier }}" data-key="{{ $channel->key }}"
+     data-online="{{ $online ? 1 : 0 }}" data-digital="{{ $channel->isDigital() ? 1 : 0 }}"
+     data-rule-min="{{ $channel->rule_min }}" data-rule-max="{{ $channel->rule_max }}"
+     data-alarm-when="{{ $channel->settings['alarm_when'] ?? '' }}">
+    <div class="flex items-start justify-between gap-2">
+        <p class="metric-label truncate" title="{{ $channel->label }}">{{ $channel->label }}</p>
+        <span class="status status-{{ strtolower($status) }}" data-widget-status>{{ $status }}</span>
+    </div>
+
+    @switch ($display)
+        @case ('gauge')
+            @php
+                $range = $channel->gaugeRange();
+                $f = SensorWidget::fraction($value, $range);
+            @endphp
+            <svg viewBox="0 0 200 116" class="mx-auto mt-2 w-full max-w-[13rem]" role="img" aria-label="Gauge {{ $channel->label }}"
+                 data-range-min="{{ $range[0] }}" data-range-max="{{ $range[1] }}">
+                <path d="{{ SensorWidget::arc(0, 1) }}" fill="none" stroke="#e4e4e7" stroke-width="14" />
+                @foreach (SensorWidget::zones($channel) as $zone)
+                    <path d="{{ SensorWidget::arc(SensorWidget::fraction($zone['from'], $range), SensorWidget::fraction($zone['to'], $range)) }}" fill="none" stroke="{{ $zone['color'] }}" stroke-width="14" opacity="0.8" />
+                @endforeach
+                <g data-needle transform="rotate({{ round($f * 180, 2) }} 100 100)" @if ($value === null) style="display:none" @endif>
+                    <line x1="100" y1="100" x2="32" y2="100" stroke="#27272a" stroke-width="3" stroke-linecap="round" />
+                </g>
+                <circle cx="100" cy="100" r="6" fill="#27272a" />
+                <text x="20" y="114" text-anchor="middle" font-size="10" fill="#71717a" font-family="IBM Plex Mono, monospace">{{ $trim($range[0]) }}</text>
+                <text x="180" y="114" text-anchor="middle" font-size="10" fill="#71717a" font-family="IBM Plex Mono, monospace">{{ $trim($range[1]) }}</text>
+            </svg>
+            <p class="text-center font-mono text-2xl font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="metric-unit">{{ $unit }}</span></p>
+            @break
+
+        @case ('lamp')
+            @php
+                $on = $value !== null && $value >= 0.5;
+                $timeline = $history['timeline'][$channel->key] ?? null;
+                $onLabel = $channel->settings['on_label'] ?? 'Aktif';
+                $offLabel = $channel->settings['off_label'] ?? 'Normal';
+            @endphp
+            <div class="mt-3 flex items-center gap-3">
+                <span data-lamp class="h-9 w-9 shrink-0 rounded-full border-2"
+                      style="background-color: {{ $on ? $color : '#f4f4f5' }}; border-color: {{ $on ? $color : '#d4d4d8' }}; box-shadow: {{ $on ? '0 0 0 4px '.$color.'33' : 'none' }}"></span>
+                <p class="font-mono text-2xl font-semibold" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}</p>
+            </div>
+            @if ($timeline)
+                <div class="mt-3">
+                    <div class="relative h-2.5 overflow-hidden rounded bg-zinc-100" title="Nyala ({{ $onLabel }}) / mati ({{ $offLabel }}), 24 jam terakhir">
+                        @foreach ($timeline['segments'] as $s)
+                            <span class="absolute inset-y-0" style="left: {{ round($s['left'], 3) }}%; width: {{ round($s['width'], 3) }}%; background-color: {{ $s['on'] ? '#007774' : '#d4d4d8' }}"></span>
+                        @endforeach
+                    </div>
+                    <div class="mt-0.5 flex justify-between font-mono text-[0.625rem] text-zinc-400"><span>24 jam lalu</span><span>sekarang</span></div>
+                    @if ($timeline['count'] === 0)
+                        <p class="mt-1 text-[0.6875rem] text-zinc-500">Tidak ada perubahan dalam 24 jam.</p>
+                    @else
+                        <ul class="mt-1 space-y-0.5 text-[0.6875rem] text-zinc-600">
+                            @foreach ($timeline['changes'] as $change)
+                                @php $at = $change['at']->inDisplayTz(); @endphp
+                                <li class="flex justify-between gap-2"><span class="font-mono tabular-nums text-zinc-500">{{ $at->format('H:i') }}@unless ($at->isToday()) <span class="text-zinc-400">{{ $at->format('d/m') }}</span>@endunless</span><span>{{ $change['on'] ? $onLabel : $offLabel }}</span></li>
+                            @endforeach
+                        </ul>
+                        <p class="mt-1 text-[0.625rem] text-zinc-400">{{ $timeline['count'] }} perubahan dalam 24 jam</p>
+                    @endif
+                </div>
+            @endif
+            @break
+
+        @case ('chart')
+            @php $chartColor = $device->chartSettings()['colors'][$channel->key] ?? '#007774'; @endphp
+            <p class="mt-1 font-mono text-2xl font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="metric-unit">{{ $unit }}</span></p>
+            @if (empty($history['spark'][$channel->key]))
+                <p class="mt-2 flex h-24 items-center justify-center rounded bg-zinc-50 text-xs text-zinc-400">Belum ada data 24 jam</p>
+            @else
+            <div class="mt-2 h-24"><canvas data-spark="{{ json_encode($history['spark'][$channel->key] ?? []) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $chartColor }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas></div>
+            @endif
+            @break
+
+        @default
+            <p class="mt-3 font-mono text-4xl font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="metric-unit text-sm">{{ $unit }}</span></p>
+    @endswitch
+
+    @unless ($channel->isDigital())
+        <dl class="mt-auto grid grid-cols-3 gap-1 border-t border-zinc-100 pt-2 text-center font-mono text-[0.6875rem] tabular-nums" title="24 jam terakhir">
+            @foreach (['min' => 'Min', 'avg' => 'Rata-rata', 'max' => 'Maks'] as $k => $label)
+                <div><dt class="text-[0.625rem] text-zinc-400">{{ $label }}</dt><dd class="text-zinc-700">{{ $stats ? $channel->formatValue($stats[$k]) : '—' }}</dd></div>
+            @endforeach
+        </dl>
+        <p class="mt-0.5 text-center text-[0.625rem] text-zinc-400">24 jam terakhir</p>
+    @endunless
+</div>

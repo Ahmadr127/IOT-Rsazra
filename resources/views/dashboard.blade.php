@@ -54,6 +54,26 @@
             @endif
         </section>
 
+        {{-- Sensor widgets, drawn by each sensor type's "Tampilan" --}}
+        @if ($sensorDevices->isNotEmpty())
+            <section id="ops-sensors" class="panel">
+                <div class="panel-head"><h2 class="panel-title">Sensor</h2><span class="text-[0.6875rem] text-zinc-500">Tampilan diatur per jenis sensor</span></div>
+                <div class="panel-body space-y-4">
+                    @foreach ($sensorDevices as $d)
+                        @php $online = $d->isOnline(); @endphp
+                        <div>
+                            <p class="mb-2 text-xs"><a href="{{ route('devices.show', $d) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $d->name }}</a>@if ($d->location)<span class="ml-2 text-zinc-500">{{ $d->location }}</span>@endif</p>
+                            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                @foreach ($d->channels as $ch)
+                                    <x-sensor.widget :device="$d" :channel="$ch" :online="$online" :history="$sensorHistory[$d->id] ?? []" />
+                                @endforeach
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </section>
+        @endif
+
         <div class="grid gap-4 xl:grid-cols-3">
             {{-- Trend --}}
             <section id="ops-chart" class="panel xl:col-span-2">
@@ -267,7 +287,7 @@
             document.addEventListener('live-refresh:swapped', renderChart);
         })();
     </script>
-    @include('partials.live-refresh', ['ids' => ['ops-summary', 'ops-devices', 'ops-chart', 'ops-events']])
+    @include('partials.live-refresh', ['ids' => ['ops-summary', 'ops-devices', 'ops-sensors', 'ops-chart', 'ops-events']])
     @if ($canManageCharts)
         @include('partials.chart-settings-modal')
     @endif

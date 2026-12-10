@@ -55,7 +55,37 @@ class SensorType extends Model
         'digital' => ['unit' => null, 'decimals' => 0, 'settings' => ['pull' => 'up', 'active_low' => false, 'on_label' => 'Aktif', 'off_label' => 'Normal', 'alarm_when' => 'on']],
     ];
 
-    protected $fillable = ['name', 'driver', 'unit', 'decimals', 'settings', 'rule_min', 'rule_max', 'description'];
+    /**
+     * "Tampilan": how sensors of a type are drawn on the Dashboard and the
+     * device page.
+     *   gauge:  half-circle gauge with a needle; green / yellow / red zones
+     *           from the ALARM limits (see App\Support\SensorWidget).
+     *   number: big number with unit, coloured by status.
+     *   lamp:   on/off lamp and a 24-hour timeline of its changes.
+     *   chart:  small line chart of the last 24 hours.
+     */
+    public const DISPLAYS = [
+        'gauge' => 'Gauge',
+        'number' => 'Angka',
+        'lamp' => 'Lampu status',
+        'chart' => 'Grafik',
+    ];
+
+    public const DISPLAY_HINTS = [
+        'gauge' => 'Jarum setengah lingkaran dengan zona hijau / kuning / merah dari batas ALARM.',
+        'number' => 'Angka besar dengan satuan, warna mengikuti status.',
+        'lamp' => 'Lampu nyala / mati dan garis waktu perubahannya dalam 24 jam.',
+        'chart' => 'Grafik garis kecil 24 jam terakhir.',
+    ];
+
+    /** Displays that make sense for each driver; the first is the default. */
+    public const DRIVER_DISPLAYS = [
+        'ds18b20' => ['gauge', 'number', 'chart'],
+        'analog' => ['gauge', 'number', 'chart'],
+        'digital' => ['lamp', 'number'],
+    ];
+
+    protected $fillable = ['name', 'driver', 'unit', 'decimals', 'settings', 'rule_min', 'rule_max', 'description', 'display', 'range_min', 'range_max'];
 
     protected function casts(): array
     {
@@ -64,7 +94,24 @@ class SensorType extends Model
             'decimals' => 'integer',
             'rule_min' => 'float',
             'rule_max' => 'float',
+            'range_min' => 'float',
+            'range_max' => 'float',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // A type made without a display (seeders, older code) gets its driver's default.
+        static::saving(function (self $type) {
+            if (! in_array($type->display, self::DRIVER_DISPLAYS[$type->driver] ?? [], true)) {
+                $type->display = self::defaultDisplay((string) $type->driver);
+            }
+        });
+    }
+
+    public static function defaultDisplay(string $driver): string
+    {
+        return (self::DRIVER_DISPLAYS[$driver] ?? self::DRIVER_DISPLAYS['analog'])[0];
     }
 
     public function channels(): HasMany

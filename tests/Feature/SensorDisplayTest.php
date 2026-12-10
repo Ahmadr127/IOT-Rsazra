@@ -1,0 +1,184 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Device;
+use App\Models\SensorType;
+use App\Models\User;
+use App\Support\SensorWidget;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+// "Tampilan" of a sensor type: gauge, number, status lamp or chart, drawn
+// per sensor on the Dashboard and the device page.
+class SensorDisplayTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function admin(): User
+    {
+        return User::factory()->create(['role' => User::ROLE_ADMIN]);
+    }
+
+    private function analog(array $overrides = []): array
+    {
+        return array_merge([
+            'name' => 'Tekanan', 'driver' => 'analog', 'unit' => 'bar', 'decimals' => '2',
+            'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5', 'min' => '0', 'max' => '10',
+        ], $overrides);
+    }
+
+    private function digital(array $overrides = []): array
+    {
+        return array_merge([
+            'name' => 'Pintu', 'driver' => 'digital', 'pull' => 'up', 'active_low' => '0',
+            'on_label' => 'Terbuka', 'off_label' => 'Tertutup', 'alarm_when' => 'on',
+        ], $overrides);
+    }
+
+    public function test_tampilan_is_validated_and_saved_with_driver_defaults(): void
+    {
+        $admin = $this->admin();
+        $this->actingAs($admin)->get(route('sensor-types.create'))->assertOk()
+            ->assertSee('Tampilan')->assertSee('Lampu status')->assertSee('Rentang min');
+
+        // A display the driver cannot show, and a backwards range.
+        $this->actingAs($admin)->post(route('sensor-types.store'), $this->digital(['display' => 'gauge']))->assertSessionHasErrors('display');
+        $this->actingAs($admin)->post(route('sensor-types.store'), $this->analog(['display' => 'lamp']))->assertSessionHasErrors('display');
+        $this->actingAs($admin)->post(route('sensor-types.store'), $this->analog(['display' => 'gauge', 'range_min' => '5', 'range_max' => '5']))
+            ->assertSessionHasErrors('range_max');
+        $this->assertSame(0, SensorType::query()->whereIn('name', ['Tekanan', 'Pintu'])->count());
+
+        $this->actingAs($admin)->post(route('sensor-types.store'), $this->analog(['display' => 'gauge', 'range_min' => '-1', 'range_max' => '12']))
+            ->assertRedirect(route('sensor-types.index'));
+        $pressure = SensorType::query()->where('name', 'Tekanan')->sole();
+        $this->assertSame('gauge', $pressure->display);
+        $this->assertSame([-1.0, 12.0], [$pressure->range_min, $pressure->range_max]);
+
+        // Without a choice each driver gets its default.
+        $this->actingAs($admin)->post(route('sensor-types.store'), $this->digital())->assertRedirect(route('sensor-types.index'));
+        $this->assertSame('lamp', SensorType::query()->where('name', 'Pintu')->value('display'));
+        $this->actingAs($admin)->post(route('sensor-types.store'), $this->analog(['name' => 'Arus', 'unit' => 'A']))->assertRedirect();
+        $this->assertSame('gauge', SensorType::query()->where('name', 'Arus')->value('display'));
+
+        // Changing it; the range is dropped for a digital type.
+        $this->actingAs($admin)->put(route('sensor-types.update', $pressure), $this->analog(['display' => 'chart']))->assertRedirect();
+        $this->assertSame('chart', $pressure->fresh()->display);
+        $this->assertNull($pressure->fresh()->range_min);
+
+        $this->actingAs($admin)->get(route('sensor-types.index'))->assertOk()->assertSee('Grafik')->assertSee('Lampu status');
+    }
+
+    public function test_migration_gives_existing_types_the_default_of_their_driver(): void
+    {
+        $migration = require database_path('migrations/2026_12_10_000001_add_display_to_sensor_types.php');
+        $migration->down();
+        $now = now();
+        DB::table('sensor_types')->insert([
+            'name' => 'Saklar lama', 'driver' => 'digital', 'unit' => null, 'decimals' => 0,
+            'settings' => json_encode(['on_label' => 'Aktif', 'off_label' => 'Normal']), 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $migration->up();
+
+        $this->assertSame('lamp', SensorType::query()->where('name', 'Saklar lama')->value('display'));
+        $this->assertSame(['gauge'], SensorType::query()->where('driver', '!=', 'digital')->distinct()->pluck('display')->all());
+        $this->assertSame(2, SensorType::query()->where('driver', '!=', 'digital')->count());
+        $this->assertNull(SensorType::query()->where('driver', 'ds18b20')->value('range_min'));
+    }
+
+    public function test_gauge_range_and_zones(): void
+    {
+        $device = $this->device();
+        $temp = $device->channels()->create(['key' => 's1', 'label' => 'Suhu', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => [], 'rule_max' => 30,
+            'sensor_type_id' => SensorType::query()->where('driver', 'ds18b20')->value('id')]);
+        // Upper limit only: automatic range below and a little above it; yellow is the last 10% before the limit.
+        $this->assertSame([0.0, 38.0], $temp->gaugeRange());
+        $zones = SensorWidget::zones($temp);
+        $this->assertSame(['#047857', '#EAB308', '#DC2626'], array_column($zones, 'color'));
+        $this->assertEqualsWithDelta(26.2, $zones[1]['from'], 0.001);
+        $this->assertSame(30.0, $zones[2]['from']);
+
+        // Analog: the calibrated range; a range set on the type wins.
+        $type = SensorType::query()->where('driver', 'analog')->sole();
+        $pressure = $device->channels()->create(['key' => 's2', 'label' => 'P', 'type' => 'analog', 'unit' => 'bar', 'sensor_type_id' => $type->id,
+            'settings' => ['pin' => 34, 'min' => 0, 'max' => 10], 'rule_min' => 2, 'rule_max' => 8]);
+        $this->assertSame([0.0, 10.0], $pressure->gaugeRange());
+        $this->assertSame(['#DC2626', '#EAB308', '#047857', '#EAB308', '#DC2626'], array_column(SensorWidget::zones($pressure), 'color'));
+        $type->update(['range_min' => -5, 'range_max' => 15]);
+        $this->assertSame([-5.0, 15.0], $pressure->fresh()->gaugeRange());
+    }
+
+    public function test_widgets_render_on_dashboard_and_device_page_by_type(): void
+    {
+        $admin = $this->admin();
+        $gaugeType = SensorType::query()->where('driver', 'ds18b20')->sole();
+        $numberType = SensorType::query()->create(['name' => 'Kelembapan', 'driver' => 'analog', 'unit' => '%RH', 'decimals' => 1,
+            'settings' => ['min' => 0, 'max' => 100, 'v_min' => 0, 'v_max' => 3, 'divider' => 1], 'display' => 'number']);
+        $chartType = SensorType::query()->where('driver', 'analog')->where('name', '!=', 'Kelembapan')->sole();
+        $chartType->update(['display' => 'chart']);
+        $door = SensorType::query()->create(['name' => 'Pintu', 'driver' => 'digital', 'decimals' => 0,
+            'settings' => ['pull' => 'up', 'active_low' => false, 'on_label' => 'Terbuka', 'off_label' => 'Tertutup', 'alarm_when' => 'on']]);
+        $this->assertSame('lamp', $door->display);
+
+        $device = $this->device();
+        $device->channels()->createMany([
+            ['key' => 's1', 'label' => 'Suhu rak', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => '28B641DC0000009C'], 'rule_max' => 30, 'sensor_type_id' => $gaugeType->id, 'position' => 1],
+            ['key' => 's2', 'label' => 'RH', 'type' => 'analog', 'unit' => '%RH', 'settings' => ['pin' => 34, 'decimals' => 1], 'sensor_type_id' => $numberType->id, 'position' => 2],
+            ['key' => 's3', 'label' => 'Tekanan', 'type' => 'analog', 'unit' => 'bar', 'settings' => ['pin' => 35, 'min' => 0, 'max' => 10], 'sensor_type_id' => $chartType->id, 'position' => 3],
+            ['key' => 's4', 'label' => 'Pintu', 'type' => 'digital', 'unit' => '', 'settings' => ['pin' => 27, 'on_label' => 'Terbuka', 'off_label' => 'Tertutup', 'alarm_when' => 'on'], 'sensor_type_id' => $door->id, 'position' => 4],
+        ]);
+        // Readings over the last hours: the door opened and closed again.
+        foreach ([[-180, 20.0, 50.0, 2.0, 0], [-120, 24.0, 55.0, 3.0, 1], [-60, 28.0, 60.0, 4.0, 0]] as [$min, $t, $rh, $p, $d]) {
+            $device->readings()->create(['state' => 'NORMAL', 'values' => ['s1' => $t, 's2' => $rh, 's3' => $p, 's4' => $d], 'recorded_at' => now()->addMinutes($min)]);
+        }
+        // Older than 24 hours: not in min / avg / max.
+        $device->readings()->create(['state' => 'NORMAL', 'values' => ['s1' => 99.0, 's2' => 1.0, 's3' => 9.0, 's4' => 1], 'recorded_at' => now()->subHours(30)]);
+        foreach (['s1' => 31.5, 's2' => 60.0, 's3' => 4.0, 's4' => 1] as $key => $value) {
+            $device->channels()->where('key', $key)->update(['live_value' => $value, 'live_at' => now()]);
+        }
+
+        $history = SensorWidget::history(collect([$device->fresh()->load('channels')]))[$device->id];
+        $this->assertEquals(['min' => 20.0, 'avg' => 24.0, 'max' => 28.0], $history['stats']['s1']);
+        $this->assertSame(3, $history['timeline']['s4']['count']);   // opened, closed, opened again (live value)
+        $this->assertNotEmpty($history['spark']['s3']);
+
+        foreach ([route('dashboard'), route('devices.show', $device)] as $page) {
+            $this->actingAs($admin)->get($page)->assertOk()
+                ->assertSee('data-widget="gauge"', false)
+                ->assertSee('data-widget="number"', false)
+                ->assertSee('data-widget="chart"', false)
+                ->assertSee('data-widget="lamp"', false)
+                ->assertSee('data-needle', false)
+                ->assertSee('data-spark=', false)
+                ->assertSee('data-lamp', false)
+                ->assertSee('perubahan dalam 24 jam')
+                ->assertSee('Rata-rata')
+                ->assertSee('24.00')                          // average of Suhu rak
+                // 31.5 °C is over the 30 °C limit: that sensor shows ALARM in red.
+                ->assertSee('class="status status-alarm" data-widget-status', false)
+                ->assertSee('color: #DC2626', false);
+        }
+
+        // A background refresh of the device page redraws the widgets too.
+        $this->actingAs($admin)->withHeaders(['X-Live-Refresh' => '1'])->get(route('devices.show', $device))
+            ->assertOk()->assertSee('id="device-sensors"', false)->assertSee('data-widget="lamp"', false);
+
+        // Offline: every widget grey.
+        $device->forceFill(['connection_status' => 'offline'])->save();
+        $this->actingAs($admin)->get(route('devices.show', $device))->assertOk()
+            ->assertSee('class="status status-offline" data-widget-status', false)
+            ->assertDontSee('class="status status-alarm" data-widget-status', false);
+    }
+
+    private function device(): Device
+    {
+        $device = Device::query()->create([
+            'identifier' => 'dev-tamp', 'name' => 'Ruang server', 'device_type' => 'sensors', 'is_enabled' => true,
+            'api_token_hash' => hash('sha256', 'x'),
+        ]);
+        $device->forceFill(['live_state' => 'NORMAL', 'live_at' => now(), 'last_seen_at' => now(), 'connection_status' => 'online'])->save();
+
+        return $device;
+    }
+}

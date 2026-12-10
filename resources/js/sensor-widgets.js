@@ -1,0 +1,118 @@
+// Live updates of the sensor widgets (x-sensor.widget) on the Dashboard and
+// the device page. The server draws each widget; a live reading
+// ("live-refresh:reading", see partials/live-refresh) moves the gauge needle,
+// switches the lamp, extends the small chart and recolours by the sensor's
+// own status. The number text itself is filled by live-refresh (data-live).
+// The same status rule as DeviceChannel::status().
+
+const COLORS = { NORMAL: '#047857', ALARM: '#DC2626', SENSOR_FAULT: '#D97706', OFFLINE: '#A1A1AA' };
+const DAY = 86400000;
+const mono = { family: '"IBM Plex Mono", ui-monospace, monospace', size: 10 };
+const charts = new Map(); // canvas -> Chart
+
+const num = (s) => (s === undefined || s === '' ? null : Number(s));
+
+function statusOf(el, v) {
+    if (el.dataset.online !== '1') return 'OFFLINE';
+    if (v === null || v === undefined) return 'SENSOR_FAULT';
+    if (el.dataset.digital === '1') {
+        const on = v >= 0.5;
+        const when = el.dataset.alarmWhen;
+        return (when === 'on' && on) || (when === 'off' && !on) ? 'ALARM' : 'NORMAL';
+    }
+    const lo = num(el.dataset.ruleMin);
+    const hi = num(el.dataset.ruleMax);
+    return (lo !== null && v < lo) || (hi !== null && v > hi) ? 'ALARM' : 'NORMAL';
+}
+
+function paintLamp(lamp, on, color) {
+    lamp.style.backgroundColor = on ? color : '#f4f4f5';
+    lamp.style.borderColor = on ? color : '#d4d4d8';
+    lamp.style.boxShadow = on ? `0 0 0 4px ${color}33` : 'none';
+}
+
+function update(el, v, at) {
+    const status = statusOf(el, v);
+    const color = COLORS[status];
+    const badge = el.querySelector('[data-widget-status]');
+    if (badge) {
+        badge.className = 'status status-' + status.toLowerCase();
+        badge.textContent = status;
+    }
+    el.querySelectorAll('[data-widget-value]').forEach((n) => { n.style.color = color; });
+
+    const needle = el.querySelector('[data-needle]');
+    if (needle) {
+        const svg = needle.closest('svg');
+        const lo = num(svg.dataset.rangeMin);
+        const hi = num(svg.dataset.rangeMax);
+        needle.style.display = v === null ? 'none' : '';
+        if (v !== null && hi > lo) {
+            const f = Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+            needle.setAttribute('transform', `rotate(${(f * 180).toFixed(2)} 100 100)`);
+        }
+    }
+
+    const lamp = el.querySelector('[data-lamp]');
+    if (lamp) paintLamp(lamp, v !== null && v >= 0.5, color);
+
+    const canvas = el.querySelector('canvas[data-spark]');
+    const chart = canvas && charts.get(canvas);
+    if (chart && v !== null && Number.isFinite(at)) {
+        const data = chart.data.datasets[0].data;
+        // At most one point a minute, so an open page does not pile up points.
+        const last = data[data.length - 1];
+        if (last && at - last.x < 60000) last.y = v;
+        else data.push({ x: at, y: v });
+        while (data.length && data[0].x < at - DAY) data.shift();
+        chart.options.scales.x.min = at - DAY;
+        chart.options.scales.x.max = at;
+        chart.update('none');
+    }
+}
+
+function initCharts() {
+    if (!window.Chart) return;
+    document.querySelectorAll('canvas[data-spark]').forEach((canvas) => {
+        if (charts.has(canvas)) return;
+        const points = JSON.parse(canvas.dataset.spark || '[]').map(([x, y]) => ({ x, y }));
+        const now = Number(canvas.dataset.now) || Date.now();
+        const color = canvas.dataset.color || '#007774';
+        const time = (ms) => (window.formatViewerTime ? window.formatViewerTime(ms, 'time') : new Date(ms).toLocaleTimeString());
+        charts.set(canvas, new window.Chart(canvas, {
+            type: 'line',
+            data: { datasets: [{ data: points, borderColor: color, backgroundColor: color + '1f', fill: true, borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }] },
+            options: {
+                animation: false,
+                maintainAspectRatio: false,
+                parsing: false,
+                interaction: { intersect: false, mode: 'nearest', axis: 'x' },
+                plugins: { legend: { display: false }, tooltip: { callbacks: { title: (items) => (items.length ? time(items[0].parsed.x) : '') } } },
+                scales: {
+                    x: { type: 'linear', display: false, min: now - DAY, max: now },
+                    y: { ticks: { color: '#71717a', font: mono, maxTicksLimit: 3 }, grid: { color: '#f4f4f5' }, border: { display: false } },
+                },
+            },
+        }));
+    });
+}
+
+function destroyCharts() {
+    charts.forEach((chart) => chart.destroy());
+    charts.clear();
+}
+
+document.addEventListener('live-refresh:reading', ({ detail }) => {
+    const at = Date.parse(detail.live?.at);
+    document.querySelectorAll(`.sensor-widget[data-device="${CSS.escape(detail.identifier)}"]`).forEach((el) => {
+        const field = 'ch_' + el.dataset.key;
+        if (!(field in detail.live)) return;
+        const v = detail.live[field];
+        update(el, v === null || v === undefined ? null : Number(v), at);
+    });
+});
+document.addEventListener('live-refresh:before-swap', destroyCharts);
+document.addEventListener('live-refresh:swapped', initCharts);
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initCharts);
+else initCharts();

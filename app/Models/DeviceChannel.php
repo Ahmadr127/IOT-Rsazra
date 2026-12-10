@@ -116,6 +116,89 @@ class DeviceChannel extends Model
         return sprintf('data-format="%d"', $this->decimals());
     }
 
+    /** "Tampilan" of this sensor: its type's, or the driver default. */
+    public function display(): string
+    {
+        $display = $this->sensorType?->display;
+
+        return in_array($display, SensorType::DRIVER_DISPLAYS[$this->type] ?? [], true)
+            ? $display
+            : SensorType::defaultDisplay((string) $this->type);
+    }
+
+    /**
+     * Ends of the gauge scale. Set on the sensor type ("Rentang min/maks"),
+     * else automatic: the calibrated range of an analog sensor, else around
+     * the ALARM limits, else 0–100. Automatic ends are rounded outwards.
+     *
+     * @return array{0: float, 1: float}
+     */
+    public function gaugeRange(): array
+    {
+        $min = $this->sensorType?->range_min;
+        $max = $this->sensorType?->range_max;
+        if ($min !== null && $max !== null && $min < $max) {
+            return [(float) $min, (float) $max];
+        }
+
+        $s = $this->settings ?? [];
+        if ($this->type === 'analog' && is_numeric($s['min'] ?? null) && is_numeric($s['max'] ?? null) && (float) $s['min'] !== (float) $s['max']) {
+            $auto = [min((float) $s['min'], (float) $s['max']), max((float) $s['min'], (float) $s['max'])];
+        } else {
+            $lo = $this->rule_min;
+            $hi = $this->rule_max;
+            if ($lo !== null && $hi !== null) {
+                $pad = ($hi - $lo) / 2;
+                $auto = [$lo - $pad, $hi + $pad];
+            } elseif ($hi !== null) {
+                $span = max(abs($hi), 10);
+                $auto = [$hi - $span, $hi + $span / 4];
+            } elseif ($lo !== null) {
+                $span = max(abs($lo), 10);
+                $auto = [$lo - $span / 4, $lo + $span];
+            } else {
+                $auto = [0.0, 100.0];
+            }
+            $auto = [floor($auto[0]), ceil($auto[1])];
+        }
+
+        // One end set by hand still counts when it fits.
+        if ($min !== null && $min < $auto[1]) {
+            $auto[0] = (float) $min;
+        }
+        if ($max !== null && $max > $auto[0]) {
+            $auto[1] = (float) $max;
+        }
+
+        return $auto;
+    }
+
+    /**
+     * Status of this one sensor right now, for the widget colour:
+     * OFFLINE when the device is not online, SENSOR_FAULT when unreadable,
+     * ALARM outside its limits (or a digital input in its alarm state), else
+     * NORMAL. Unlike the device condition there is no confirmation time.
+     */
+    public function status(bool $online): string
+    {
+        if (! $online) {
+            return 'OFFLINE';
+        }
+        $v = $this->live_value;
+        if ($v === null) {
+            return 'SENSOR_FAULT';
+        }
+        if ($this->isDigital()) {
+            $when = $this->settings['alarm_when'] ?? null;
+            $active = $v >= 0.5;
+
+            return ($when === 'on' && $active) || ($when === 'off' && ! $active) ? 'ALARM' : 'NORMAL';
+        }
+
+        return ($this->rule_min !== null && $v < $this->rule_min) || ($this->rule_max !== null && $v > $this->rule_max)
+            ? 'ALARM' : 'NORMAL';
+    }
+
     /** The alarm rule of this channel as text, for the device page. */
     public function ruleText(): string
     {

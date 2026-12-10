@@ -14,7 +14,8 @@
             'name', 'description', 'driver' => $type->{$key},
             'unit' => $type->unit ?? '',
             'decimals' => $type->decimals ?? 2,
-            'rule_min', 'rule_max' => $type->{$key},
+            'rule_min', 'rule_max', 'range_min', 'range_max' => $type->{$key},
+            'display' => $type->display ?? \App\Models\SensorType::defaultDisplay((string) $type->driver),
             default => $current[$key] ?? null,
         });
         $used = $type->channels_count ?? 0;
@@ -23,7 +24,8 @@
     @endphp
 
     <form method="POST" action="{{ $type->exists ? route('sensor-types.update', $type) : route('sensor-types.store') }}" class="panel"
-          x-data="{ driver: @js($v('driver')) }">
+          x-data="{ driver: @js($v('driver')), display: @js($v('display')), displays: @js(\App\Models\SensorType::DRIVER_DISPLAYS) }"
+          x-effect="if (!(displays[driver] ?? []).includes(display)) display = (displays[driver] ?? ['gauge'])[0]">
         @csrf
         @if ($type->exists) @method('PUT') @endif
         <div class="panel-head"><h2 class="panel-title">{{ $type->exists ? 'Ubah jenis sensor' : 'Jenis sensor baru' }}</h2>
@@ -120,6 +122,34 @@
                         @foreach (['on_label', 'off_label', 'active_low', 'pull', 'alarm_when'] as $k)@if ($err($k))<p class="text-xs text-red-600">{{ $err($k) }}</p>@endif @endforeach
                     </div>
                 </template>
+
+                <div class="space-y-3 border-t border-zinc-200 pt-4">
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wider text-azra-700">Tampilan</p>
+                        <p class="hint">Cara sensor jenis ini ditampilkan di Dashboard dan halaman perangkat.</p>
+                    </div>
+                    <div class="grid gap-2 sm:grid-cols-2">
+                        @foreach (\App\Models\SensorType::DISPLAYS as $value => $label)
+                            <label x-show="(displays[driver] ?? []).includes('{{ $value }}')" class="flex cursor-pointer items-start gap-2 rounded border border-zinc-200 px-3 py-2" :class="display === '{{ $value }}' ? 'border-azra-500 bg-azra-50' : ''">
+                                <input type="radio" name="display" value="{{ $value }}" x-model="display" class="mt-0.5 border-zinc-300 text-azra-500 focus:ring-azra-500">
+                                <span class="text-sm"><span class="font-medium text-zinc-800">{{ $label }}</span>
+                                    <span class="block text-xs text-zinc-500">{{ \App\Models\SensorType::DISPLAY_HINTS[$value] }}</span></span>
+                            </label>
+                        @endforeach
+                    </div>
+                    @if ($err('display'))<p class="text-xs text-red-600">{{ $err('display') }}</p>@endif
+
+                    <template x-if="driver !== 'digital' && display === 'gauge'">
+                        <div class="space-y-1">
+                            <div class="grid grid-cols-2 gap-4">
+                                <label class="text-xs text-zinc-600">Rentang min<input type="number" step="any" name="range_min" value="{{ $v('range_min') }}" placeholder="otomatis" class="{{ $field }}"></label>
+                                <label class="text-xs text-zinc-600">Rentang maks<input type="number" step="any" name="range_max" value="{{ $v('range_max') }}" placeholder="otomatis" class="{{ $field }}"></label>
+                            </div>
+                            <p class="hint">Ujung skala gauge. Kosongkan untuk otomatis: rentang kalibrasi (analog), atau dari batas ALARM. Zona kuning = 10% rentang sebelum batas ALARM.</p>
+                            @foreach (['range_min', 'range_max'] as $k)@if ($err($k))<p class="text-xs text-red-600">{{ $err($k) }}</p>@endif @endforeach
+                        </div>
+                    </template>
+                </div>
             </section>
         </div>
         <div class="flex justify-end gap-2 border-t border-zinc-200 px-4 py-3">

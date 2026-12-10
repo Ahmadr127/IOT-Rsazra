@@ -1,4 +1,5 @@
 import './bootstrap';
+import './sensor-widgets';
 
 import Alpine from 'alpinejs';
 

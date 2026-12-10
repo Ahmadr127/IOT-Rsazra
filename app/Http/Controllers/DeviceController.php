@@ -39,7 +39,10 @@ class DeviceController extends Controller
         // so skip building the long-term history for them.
         $history = $request->hasHeader('X-Live-Refresh') ? [] : $this->history($device);
 
-        return view('devices.show', compact('device', 'current', 'recentEvents', 'history'));
+        // Sensor widgets (also on background refreshes: their colours follow the status).
+        $sensorHistory = \App\Support\SensorWidget::history(collect([$device]))[$device->id] ?? [];
+
+        return view('devices.show', compact('device', 'current', 'recentEvents', 'history', 'sensorHistory'));
     }
 
     /**
