@@ -16,9 +16,19 @@
 //   4. As a device it receives its sensor setup on rsazra/devices/<id>/config
 //      and publishes raw readings on /reading. The website decides
 //      NORMAL / ALARM / SENSOR_FAULT.
-// "reset" on /cmd (website: "Lepas perangkat") forgets the device login and
-// returns the board to the lobby. Holding BOOT for 10 s wipes everything,
-// Wi-Fi included.
+// "reset" on /cmd (website: "Lepas perangkat", or "Hapus" while online)
+// forgets the device login and returns the board to the lobby. Holding BOOT
+// for 10 s wipes everything, Wi-Fi included.
+//
+// Login check (2.4.1): a device deleted on the website while the board was
+// offline has no broker login any more. When the broker refuses the device
+// login AUTH_REJECTS_BEFORE_CHECK times in a row, the board logs into the
+// lobby (same claim) and asks on rsazra/lobby/hello/<claim> with
+// {"mac","fw","code","device_id"}. Only when the website answers
+// {"forget":"<device id>"} on rsazra/lobby/reply/<claim> (the device is gone
+// or belongs to another board now) does it forget the login and come back
+// as a new board; Wi-Fi and server stay. No answer (e.g. the device is only
+// disabled) = keep the login and ask again after LOGIN_CHECK_INTERVAL_MS.
 //
 // USB serial (115200 baud), one line per message, used by the USB agent:
 //   AZRA?                   -> AZRA:{"mac":..,"fw":..,"configured":..,"adopted":..,
@@ -78,7 +88,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.4.0"
+#define FW_VERSION "2.4.1"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -103,6 +113,9 @@ static const uint8_t DHT_PROBE_PINS[] = {25, 26, 27};
 #define DHT_MODEL         "AM2301/DHT22"  // same wire format; cannot be told apart
 
 #define MQTT_RECONNECT_MS 5000UL
+#define AUTH_REJECTS_BEFORE_CHECK 3        // refused device logins in a row before asking
+#define LOGIN_CHECK_WAIT_MS 20000UL        // wait this long in the lobby for the answer
+#define LOGIN_CHECK_INTERVAL_MS 300000UL   // ask again at most every 5 min
 #define MQTT_TIMEOUT_MS   4000
 #define MQTT_BUFFER       1024
 
@@ -800,6 +813,13 @@ MQTTClient mqtt(MQTT_BUFFER);
 std::atomic<bool> mqttUp(false);
 std::atomic<bool> restartRequested(false);
 
+// Login check (see the header). Network task only.
+uint8_t authRejects = 0;        // device logins refused in a row
+bool checkingLogin = false;     // logged into the lobby to ask about our login
+uint32_t loginCheckStarted = 0;
+uint32_t lastLoginCheck = 0;
+bool loginCheckedBefore = false;
+
 char topicReading[96], topicStatus[96], topicCmd[96], topicConfig[96], topicInfo[96];
 char topicHello[96], topicReply[96];
 
@@ -823,6 +843,16 @@ void onMqttMessage(String &topic, String &payload) {
     if (!deserializeJson(doc, payload)) {
       id = doc["id"] | "";
       token = doc["token"] | "";
+    }
+    if (checkingLogin) {
+      // Only an answer about our own login counts here.
+      const char *forget = doc["forget"] | "";
+      if (isAdopted() && strcmp(forget, net.deviceId) == 0) {
+        Serial.printf("[MQTT] Perangkat %s sudah dihapus/dipindah di website: login dihapus, kembali ke mode adopsi sebagai papan baru.\n", net.deviceId);
+        forgetAdoption();
+        restartRequested = true;
+      }
+      return;
     }
     if (!id || !token || id[0] == '\0' || token[0] == '\0' || strlen(id) >= sizeof(net.deviceId) || strlen(token) >= sizeof(net.token)) {
       Serial.println("[ADOPSI] Balasan server tidak valid; diabaikan.");
@@ -917,28 +947,62 @@ bool ensureMqtt() {
     mqtt.begin(net.mqttHost, net.mqttPort, mqttNet);
     mqtt.setKeepAlive(15);
     mqtt.setTimeout(MQTT_TIMEOUT_MS);
-    if (isAdopted()) mqtt.setWill(topicStatus, "offline", true, 1);
     mqtt.onMessage(onMqttMessage);
     started = true;
   }
   if (mqttHostIsLocal() && mqttLocalIp == INADDR_NONE) resolveLocalMqttHost();
 
+  // The lobby may not publish to the device's /status, and the broker
+  // refuses a login whose Last Will it may not publish.
+  bool asDevice = isAdopted() && !checkingLogin;
+  if (asDevice) mqtt.setWill(topicStatus, "offline", true, 1);
+  else mqtt.clearWill();
+
   // The MQTT client ID is always the secret claim ID, never the device ID:
   // the broker drops a connection when another one uses the same client ID,
   // so a guessable ID would let anyone with the lobby password knock a
   // device offline.
-  bool ok = isAdopted()
+  bool ok = asDevice
       ? mqtt.connect(net.claim, net.deviceId, net.token)
       : mqtt.connect(net.claim, LOBBY_USERNAME, net.lobbyPass);
   if (!ok) {
-    Serial.printf("[MQTT] Gagal terhubung ke %s:%u: %s (error=%d, return code=%d)\n",
-                  net.mqttHost, net.mqttPort, mqttFailureReason(),
+    Serial.printf("[MQTT] Gagal terhubung ke %s:%u%s: %s (error=%d, return code=%d)\n",
+                  net.mqttHost, net.mqttPort, checkingLogin ? " (lobby, cek login)" : "", mqttFailureReason(),
                   (int)mqtt.lastError(), (int)mqtt.returnCode());
     if (mqtt.lastError() == LWMQTT_NETWORK_FAILED_CONNECT) mqttLocalIp = INADDR_NONE;  // look it up again
+    if (checkingLogin) {
+      checkingLogin = false;  // the lobby cannot be reached either: keep the login
+      authRejects = 0;
+    } else if (asDevice) {
+      lwmqtt_return_code_t rc = mqtt.returnCode();
+      bool refused = rc == LWMQTT_BAD_USERNAME_OR_PASSWORD || rc == LWMQTT_NOT_AUTHORIZED;
+      authRejects = refused ? authRejects + 1 : 0;
+      if (authRejects >= AUTH_REJECTS_BEFORE_CHECK && net.lobbyPass[0] != '\0'
+          && (!loginCheckedBefore || millis() - lastLoginCheck >= LOGIN_CHECK_INTERVAL_MS)) {
+        Serial.println("[MQTT] Login perangkat terus ditolak; tanya website lewat lobby apakah perangkat ini masih ada.");
+        checkingLogin = true;
+        loginCheckedBefore = true;
+        lastLoginCheck = millis();
+        lastAttempt = millis() - MQTT_RECONNECT_MS;  // go to the lobby right away
+      }
+    }
     return false;
   }
+  authRejects = 0;
 
-  if (isAdopted()) {
+  if (checkingLogin) {
+    mqtt.subscribe(topicReply, 1);
+    JsonDocument doc;
+    doc["mac"] = macText;
+    doc["fw"] = FW_VERSION;
+    doc["code"] = claimCode();
+    doc["device_id"] = net.deviceId;
+    String out;
+    serializeJson(doc, out);
+    mqtt.publish(topicHello, out, false, 1);
+    loginCheckStarted = millis();
+    Serial.printf("[MQTT] Di lobby: menunggu jawaban website tentang %s...\n", net.deviceId);
+  } else if (isAdopted()) {
     mqtt.publish(topicStatus, "online", true, 1);
     mqtt.subscribe(topicCmd, 1);
     mqtt.subscribe(topicConfig, 1);
@@ -994,7 +1058,17 @@ void networkWorker(void *parameter) {
     }
 
     bool up = wifiConnected && ensureMqtt();
-    if (up) {
+    if (up && checkingLogin) {
+      // Only waiting for the website's answer (see onMqttMessage).
+      mqtt.loop();
+      if (!restartRequested && millis() - loginCheckStarted >= LOGIN_CHECK_WAIT_MS) {
+        Serial.printf("[MQTT] Tidak ada jawaban: perangkat %s masih ada (mungkin dinonaktifkan). Login disimpan; coba lagi nanti.\n", net.deviceId);
+        mqtt.disconnect();
+        checkingLogin = false;
+        authRejects = 0;
+      }
+      up = false;  // not logged in as the device: no readings, no /info
+    } else if (up) {
       mqtt.loop();
       String message;
       if (takeSlot(outAnnouncement, hasOutAnnouncement, message)) {
@@ -1009,7 +1083,7 @@ void networkWorker(void *parameter) {
     if (restartRequested) {
       if (mqtt.connected()) {
         // A clean disconnect skips the Last Will, so say "offline" ourselves.
-        if (isAdopted()) mqtt.publish(topicStatus, "offline", true, 1);
+        if (isAdopted() && !checkingLogin) mqtt.publish(topicStatus, "offline", true, 1);
         mqtt.disconnect();
       }
       delay(500);
