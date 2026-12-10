@@ -262,6 +262,7 @@ class SensorDisplayTest extends TestCase
         $this->assertCount(2, $m[0]);
         foreach ($m[0] as $canvas) {
             $this->assertStringContainsString('data-color="#047857"', $canvas);
+            $this->assertStringContainsString('data-scale="'.$type->id.'|17.2|22.8|°C"', $canvas);
             $this->assertStringContainsString('data-y-min="17.2" data-y-max="22.8"', $canvas);
             $this->assertStringContainsString('data-limit-lo="18" data-limit-hi="22"', $canvas);
         }

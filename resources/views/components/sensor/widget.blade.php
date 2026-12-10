@@ -111,7 +111,7 @@
             {{-- The canvas is always there, so the first live reading of a new
                  board starts the line; the note hides once there is a point. --}}
             <div class="relative mt-2 {{ $wall ? 'h-32' : 'h-24' }}">
-                <canvas data-spark="{{ json_encode($spark) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $color }}" data-y-min="{{ $yMin }}" data-y-max="{{ $yMax }}" data-limit-lo="{{ $limLo }}" data-limit-hi="{{ $limHi }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas>
+                <canvas data-spark="{{ json_encode($spark) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $color }}" data-scale="{{ $channel->sensor_type_id }}|{{ $yMin }}|{{ $yMax }}|{{ $unit }}" data-y-min="{{ $yMin }}" data-y-max="{{ $yMax }}" data-limit-lo="{{ $limLo }}" data-limit-hi="{{ $limHi }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas>
                 <p data-spark-empty class="absolute inset-0 flex items-center justify-center rounded bg-zinc-50 text-xs text-zinc-400" @if ($spark !== []) style="display:none" @endif>Belum ada data 24 jam</p>
             </div>
             @break

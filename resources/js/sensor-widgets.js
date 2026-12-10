@@ -58,6 +58,49 @@ const limitLines = {
     },
 };
 
+// One Y scale per group of charts (data-scale: sensor type + base range), so
+// cards of the same type always share it. Exact min/max: the ALARM limits'
+// gauge range, widened for every card of the group together when a reading
+// anywhere in it goes beyond (a spike stays visible). Labels sit on the
+// limits only (or the ends when there are none), never rounded "nice" ticks.
+function syncScales() {
+    const groups = new Map();
+    charts.forEach((chart, canvas) => {
+        const key = canvas.dataset.scale || '';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push([chart, canvas]);
+    });
+    groups.forEach((members) => {
+        const canvas = members[0][1];
+        const baseLo = num(canvas.dataset.yMin);
+        const baseHi = num(canvas.dataset.yMax);
+        let lo = Infinity;
+        let hi = -Infinity;
+        members.forEach(([chart]) => chart.data.datasets[0].data.forEach(({ y }) => {
+            if (Number.isFinite(y)) { lo = Math.min(lo, y); hi = Math.max(hi, y); }
+        }));
+        let min = baseLo;
+        let max = baseHi;
+        if (min === null || max === null) {
+            if (lo > hi) return; // no limits and no data yet: leave it automatic
+            const pad = Math.max((hi - lo) * 0.1, Math.abs(hi) * 0.01, 0.5);
+            min = lo - pad;
+            max = hi + pad;
+        } else if (lo < min || hi > max) {
+            const pad = (Math.max(max, hi) - Math.min(min, lo)) * 0.05;
+            if (lo < min) min = lo - pad;
+            if (hi > max) max = hi + pad;
+        }
+        members.forEach(([chart]) => {
+            chart.options.scales.y.min = min;
+            chart.options.scales.y.max = max;
+            chart.update('none');
+        });
+    });
+}
+
+const tickLabel = (v) => String(Number(Number(v).toFixed(2)));
+
 function paintChart(chart, color) {
     const ds = chart.data.datasets[0];
     ds.borderColor = color;
@@ -111,7 +154,7 @@ function update(el, v, at) {
         setRange(chart, at);
         const empty = el.querySelector('[data-spark-empty]');
         if (empty) empty.style.display = 'none';
-        chart.update('none');
+        syncScales();
     } else if (chart) {
         chart.update('none');
     }
@@ -141,9 +184,17 @@ function initCharts() {
                 plugins: { sparkLimits: { values: limits }, legend: { display: false }, tooltip: { callbacks: { title: (items) => (items.length ? time(items[0].parsed.x) : '') } } },
                 scales: {
                     x: { type: 'linear', display: false },
-                    // Suggested only: a reading beyond the range widens the axis,
-                    // so a spike stays visible.
-                    y: { suggestedMin: num(canvas.dataset.yMin) ?? undefined, suggestedMax: num(canvas.dataset.yMax) ?? undefined, ticks: { color: '#71717a', font: mono, maxTicksLimit: 3 }, grid: { color: '#f4f4f5' }, border: { display: false } },
+                    // min/max are set by syncScales(), the same for one sensor type.
+                    y: {
+                        afterBuildTicks: (axis) => {
+                            if (!Number.isFinite(axis.min) || !Number.isFinite(axis.max)) return;
+                            const inside = limits.filter((v) => v >= axis.min && v <= axis.max);
+                            axis.ticks = (inside.length ? inside : [axis.min, axis.max]).map((value) => ({ value }));
+                        },
+                        ticks: { color: '#71717a', font: mono, callback: tickLabel },
+                        grid: { color: '#f4f4f5' },
+                        border: { display: false },
+                    },
                 },
             },
         });
@@ -151,6 +202,7 @@ function initCharts() {
         chart.update('none');
         charts.set(canvas, chart);
     });
+    syncScales();
 }
 
 function destroyCharts() {
