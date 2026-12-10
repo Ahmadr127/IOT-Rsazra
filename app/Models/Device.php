@@ -106,9 +106,6 @@ class Device extends Model
         return $this->hasMany(DeviceReading::class);
     }
 
-    /** Tren window choices, in minutes. */
-    public const CHART_WINDOWS = [15, 30, 60];
-
     /**
      * Line colours an admin can pick in "Atur grafik" (hex => name). Saving
      * accepts only these; colours saved before this list existed still draw.
@@ -155,7 +152,6 @@ class Device extends Model
 
     /** "Atur grafik" defaults; a device without saved settings uses these. */
     public const CHART_DEFAULTS = [
-        'window' => 30,          // Tren, minutes (one of CHART_WINDOWS)
         'y_mode' => 'auto',      // auto | fixed
         'y_min' => null,
         'y_max' => null,
@@ -174,7 +170,7 @@ class Device extends Model
      * Chart settings in effect: saved values over the defaults, limited to
      * sensors the device still has. 'colors' holds every charted sensor.
      *
-     * @return array{window: int, y_mode: string, y_min: ?float, y_max: ?float, show_limits: bool, hidden: list<string>, colors: array<string, string>}
+     * @return array{y_mode: string, y_min: ?float, y_max: ?float, show_limits: bool, hidden: list<string>, colors: array<string, string>}
      */
     public function chartSettings(): array
     {
@@ -183,7 +179,6 @@ class Device extends Model
         $charted = $this->chartedChannels();
         $keys = $charted->pluck('key')->all();
 
-        $s['window'] = in_array((int) $s['window'], self::CHART_WINDOWS, true) ? (int) $s['window'] : self::CHART_DEFAULTS['window'];
         $fixed = $s['y_mode'] === 'fixed' && is_numeric($s['y_min']) && is_numeric($s['y_max']) && (float) $s['y_min'] < (float) $s['y_max'];
         $s['y_mode'] = $fixed ? 'fixed' : 'auto';
         $s['y_min'] = $fixed ? (float) $s['y_min'] : null;
@@ -210,7 +205,6 @@ class Device extends Model
             'name' => $this->name,
             'url' => route('devices.chart-settings.update', $this),
             'sensors' => $this->chartedChannels()->map(fn ($c) => ['key' => $c->key, 'label' => $c->label])->all(),
-            'windows' => self::CHART_WINDOWS,
             'palette' => collect(self::CHART_PALETTE)->map(fn ($name, $hex) => ['hex' => $hex, 'name' => $name])->values()->all(),
             'settings' => $settings = $this->chartSettings(),
             // What the dialog preselects: a colour saved before the palette

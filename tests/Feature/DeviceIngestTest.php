@@ -88,8 +88,11 @@ class DeviceIngestTest extends TestCase
             ->assertSee('AC-SERVER-01')
             ->assertSee('31.5')
             ->assertSee('ONLINE')
-            ->assertSee('tempChart')
-            ->assertSee('id="chart-data"', false)
+            ->assertSee('id="ops-sensors"', false)
+            ->assertSee('sensor-wall', false)
+            // The live "Tren" chart is gone from the Dashboard.
+            ->assertDontSee('tempChart')
+            ->assertDontSee('id="chart-data"', false)
             ->assertSee('live-refresh:swapped');
     }
 

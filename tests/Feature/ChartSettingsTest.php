@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Device;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 // "Atur grafik": per-device chart settings. Admins change them, everybody
@@ -18,7 +19,7 @@ class ChartSettingsTest extends TestCase
         $device = $this->makeDevice();
 
         $s = $device->chartSettings();
-        $this->assertSame(30, $s['window']);
+        $this->assertArrayNotHasKey('window', $s);
         $this->assertSame('auto', $s['y_mode']);
         $this->assertNull($s['y_min']);
         $this->assertNull($s['y_max']);
@@ -34,7 +35,8 @@ class ChartSettingsTest extends TestCase
         $device->forceFill(['chart_settings' => ['window' => 99, 'hidden' => ['out', 'gone'], 'colors' => ['in' => '#ABCDEF', 'gone' => '#000000']]])->save();
 
         $s = $device->fresh()->chartSettings();
-        $this->assertSame(30, $s['window']);
+        // The old Tren window, still in saved settings, is ignored.
+        $this->assertArrayNotHasKey('window', $s);
         $this->assertSame(['out'], $s['hidden']);
         $this->assertSame(['in' => '#abcdef', 'out' => '#6b7280'], $s['colors']);
     }
@@ -45,15 +47,15 @@ class ChartSettingsTest extends TestCase
 
         $this->asRole(User::ROLE_ADMIN)
             ->putJson(route('devices.chart-settings.update', $device), $this->valid([
-                'window' => 60, 'y_mode' => 'fixed', 'y_min' => 10, 'y_max' => 40, 'show_limits' => false,
+                'y_mode' => 'fixed', 'y_min' => 10, 'y_max' => 40, 'show_limits' => false,
                 'hidden' => ['out'], 'colors' => ['in' => '#DC2626', 'out' => '#6b7280'],
             ]))
             ->assertOk()
-            ->assertJsonPath('settings.window', 60)
+            ->assertJsonPath('settings.y_mode', 'fixed')
             ->assertJsonPath('settings.colors.in', '#dc2626');
 
         $stored = $device->fresh()->chart_settings;
-        $this->assertSame(60, $stored['window']);
+        $this->assertArrayNotHasKey('window', $stored);
         $this->assertSame('fixed', $stored['y_mode']);
         $this->assertEquals(10, $stored['y_min']);
         $this->assertEquals(40, $stored['y_max']);
@@ -64,7 +66,7 @@ class ChartSettingsTest extends TestCase
 
         $this->deleteJson(route('devices.chart-settings.reset', $device))
             ->assertOk()
-            ->assertJsonPath('settings.window', 30);
+            ->assertJsonPath('settings.y_mode', 'auto');
         $this->assertNull($device->fresh()->chart_settings);
     }
 
@@ -74,7 +76,6 @@ class ChartSettingsTest extends TestCase
         $this->asRole(User::ROLE_ADMIN);
         $url = route('devices.chart-settings.update', $device);
 
-        $this->putJson($url, $this->valid(['window' => 45]))->assertJsonValidationErrors('window');
         $this->putJson($url, $this->valid(['y_mode' => 'fixed', 'y_min' => 30, 'y_max' => 20]))->assertJsonValidationErrors('y_max');
         $this->putJson($url, $this->valid(['y_mode' => 'fixed', 'y_min' => 30, 'y_max' => 30]))->assertJsonValidationErrors('y_max');
         $this->putJson($url, $this->valid(['y_mode' => 'fixed', 'y_min' => null, 'y_max' => 30]))->assertJsonValidationErrors('y_min');
@@ -108,9 +109,9 @@ class ChartSettingsTest extends TestCase
         // Charts keep the stored colour as it is.
         $this->assertSame(['in' => '#ff0000', 'out' => '#a16207'], $device->chartSettings()['colors']);
         $this->asRole(User::ROLE_ADMIN)
-            ->getJson(route('devices.trend', $device))
+            ->get(route('devices.show', $device))
             ->assertOk()
-            ->assertJsonPath('settings.colors.in', '#ff0000');
+            ->assertSee('"in":"#ff0000"', false);
 
         // The dialog preselects the nearest palette colour.
         $payload = $device->chartSettingsPayload();
@@ -140,59 +141,28 @@ class ChartSettingsTest extends TestCase
         $device = $this->makeDevice();
         $device->readings()->create(['recorded_at' => now(), 'values' => ['in' => 22.5, 'out' => 24.0]]);
 
-        foreach ([route('dashboard'), route('devices.show', $device)] as $page) {
-            $this->asRole(User::ROLE_ADMIN)->get($page)->assertOk()->assertSee('data-chart-settings=', false)->assertSee('x-data="chartSettingsForm()"', false);
-            $this->asRole(User::ROLE_OPERATOR)->get($page)->assertOk()->assertDontSee('data-chart-settings=', false)->assertDontSee('chartSettingsForm', false);
-        }
+        $page = route('devices.show', $device);
+        $this->asRole(User::ROLE_ADMIN)->get($page)->assertOk()->assertSee('data-chart-settings=', false)->assertSee('x-data="chartSettingsForm()"', false);
+        $this->asRole(User::ROLE_OPERATOR)->get($page)->assertOk()->assertDontSee('data-chart-settings=', false)->assertDontSee('chartSettingsForm', false);
+
+        // The Dashboard has no chart (Tren is gone), so no "Atur grafik" there.
+        $this->asRole(User::ROLE_ADMIN)->get(route('dashboard'))->assertOk()->assertDontSee('data-chart-settings=', false)->assertDontSee('chartSettingsForm', false);
     }
 
-    public function test_trend_endpoint_uses_the_device_window(): void
+    public function test_dialog_has_no_tren_window_and_the_trend_endpoint_is_gone(): void
     {
         $device = $this->makeDevice();
-        $device->forceFill(['live_at' => null])->save(); // no extra live point
-        foreach ([5, 20, 45, 70] as $minutesAgo) {
-            $device->readings()->create(['recorded_at' => now()->subMinutes($minutesAgo), 'values' => ['in' => $minutesAgo, 'out' => 1]]);
-        }
-        $this->asRole(User::ROLE_OPERATOR);
 
-        // Default window: 30 minutes.
-        $this->getJson(route('devices.trend', $device))->assertOk()
-            ->assertJsonPath('minutes', 30)
-            ->assertJsonPath('windowMs', 30 * 60000)
-            ->assertJsonPath('points', 2)
-            ->assertJsonCount(2, 'series');
-
-        $device->forceFill(['chart_settings' => ['window' => 60]])->save();
-        $this->getJson(route('devices.trend', $device))->assertOk()
-            ->assertJsonPath('minutes', 60)
-            ->assertJsonPath('settings.window', 60)
-            ->assertJsonPath('points', 3);
-
-        // Asked for more than 60 minutes: capped.
-        $this->getJson(route('devices.trend', [$device, 'minutes' => 600]))->assertOk()
-            ->assertJsonPath('minutes', 60)
-            ->assertJsonPath('points', 3);
-        $this->getJson(route('devices.trend', [$device, 'minutes' => 15]))->assertOk()
-            ->assertJsonPath('points', 1);
-    }
-
-    public function test_dashboard_chart_carries_the_settings(): void
-    {
-        $device = $this->makeDevice();
-        $device->forceFill(['chart_settings' => ['window' => 15, 'hidden' => ['out']]])->save();
-        $device->readings()->create(['recorded_at' => now(), 'values' => ['in' => 22.5, 'out' => 24.0]]);
-
-        $this->asRole(User::ROLE_VIEWER)->get(route('dashboard'))->assertOk()
-            ->assertSee('<span id="trend-minutes">15</span> menit', false)
-            ->assertSee('"windowMs":900000', false)
-            ->assertSee('"hidden":["out"]', false);
+        $this->assertArrayNotHasKey('windows', $device->chartSettingsPayload());
+        $this->assertFalse(Route::has('devices.trend'));
+        $this->asRole(User::ROLE_ADMIN)->get(route('devices.show', $device))->assertOk()->assertDontSee('Rentang waktu Tren');
     }
 
     /** @return array<string, mixed> */
     private function valid(array $overrides = []): array
     {
         return array_merge([
-            'window' => 30, 'y_mode' => 'auto', 'y_min' => null, 'y_max' => null,
+            'y_mode' => 'auto', 'y_min' => null, 'y_max' => null,
             'show_limits' => true, 'hidden' => [], 'colors' => ['in' => '#007774', 'out' => '#6b7280'],
         ], $overrides);
     }

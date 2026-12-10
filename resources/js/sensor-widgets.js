@@ -1,8 +1,8 @@
 // Live updates of the sensor widgets (x-sensor.widget) on the Dashboard and
 // the device page. The server draws each widget; a live reading
 // ("live-refresh:reading", see partials/live-refresh) moves the gauge needle,
-// switches the lamp, extends the small chart and recolours by the sensor's
-// own status. The number text itself is filled by live-refresh (data-live).
+// switches the lamp, extends the small chart and recolours the card by the
+// sensor's own status. The number text itself is filled by live-refresh (data-live).
 // The same status rule as DeviceChannel::status().
 
 const COLORS = { NORMAL: '#047857', ALARM: '#DC2626', SENSOR_FAULT: '#D97706', OFFLINE: '#A1A1AA' };
@@ -34,6 +34,8 @@ function paintLamp(lamp, on, color) {
 function update(el, v, at) {
     const status = statusOf(el, v);
     const color = COLORS[status];
+    // Card border and background tint (app.css, .sensor-widget[data-status]).
+    el.dataset.status = status;
     const badge = el.querySelector('[data-widget-status]');
     if (badge) {
         badge.className = 'status status-' + status.toLowerCase();

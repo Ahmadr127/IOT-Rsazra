@@ -8,7 +8,6 @@ use App\Models\PendingDevice;
 use App\Services\DeviceAdoption;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Support\DeviceSetup;
-use App\Support\TrendChart;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -113,14 +112,6 @@ class DeviceController extends Controller
         ];
     }
 
-    /** Tren data as JSON: the device's window, or ?minutes= (at most 60). */
-    public function trend(Request $request, Device $device): JsonResponse
-    {
-        $minutes = $request->filled('minutes') ? (int) $request->query('minutes') : null;
-
-        return response()->json(TrendChart::for($device, $minutes));
-    }
-
     /** "Atur grafik": save this device's chart settings (admin only). */
     public function updateChartSettings(Request $request, Device $device): JsonResponse
     {
@@ -130,7 +121,6 @@ class DeviceController extends Controller
             $request->merge(['colors' => array_map(fn ($c) => is_string($c) ? strtolower($c) : $c, $request->input('colors'))]);
         }
         $data = $request->validate([
-            'window' => ['required', 'integer', Rule::in(Device::CHART_WINDOWS)],
             'y_mode' => ['required', Rule::in(['auto', 'fixed'])],
             'y_min' => ['nullable', 'required_if:y_mode,fixed', 'numeric', 'between:-1000000,1000000'],
             'y_max' => ['nullable', 'required_if:y_mode,fixed', 'numeric', 'between:-1000000,1000000'],
@@ -140,7 +130,6 @@ class DeviceController extends Controller
             'colors' => ['present', 'array'],
             'colors.*' => ['string', Rule::in(array_keys(Device::CHART_PALETTE))],
         ], [
-            'window.in' => 'Rentang waktu harus 15, 30 atau 60 menit.',
             'y_min.required_if' => 'Isi nilai minimum sumbu Y.',
             'y_max.required_if' => 'Isi nilai maksimum sumbu Y.',
             'hidden.*.in' => 'Sensor tidak dikenal untuk perangkat ini.',
@@ -166,7 +155,6 @@ class DeviceController extends Controller
         }
 
         $device->forceFill(['chart_settings' => [
-            'window' => (int) $data['window'],
             'y_mode' => $data['y_mode'],
             'y_min' => $fixed ? (float) $data['y_min'] : null,
             'y_max' => $fixed ? (float) $data['y_max'] : null,

@@ -13,9 +13,8 @@
         name: '',
         url: '',
         sensors: [],
-        windows: [15, 30, 60],
         palette: [],
-        form: { window: 30, y_mode: 'auto', y_min: '', y_max: '', show_limits: true, hidden: [], colors: {} },
+        form: { y_mode: 'auto', y_min: '', y_max: '', show_limits: true, hidden: [], colors: {} },
         errors: [],
         busy: false,
 
@@ -27,7 +26,6 @@
             this.name = data.name;
             this.url = data.url;
             this.sensors = data.sensors;
-            this.windows = data.windows;
             this.palette = data.palette ?? [];
             // A colour saved before the palette existed preselects the nearest
             // palette colour (worked out by the server), so the next save keeps it close.
@@ -37,7 +35,6 @@
                 colors[key] = allowed.includes(hex) ? hex : (data.choices?.[key] ?? allowed[0]);
             }
             this.form = {
-                window: s.window,
                 y_mode: s.y_mode,
                 y_min: s.y_min ?? '',
                 y_max: s.y_max ?? '',
@@ -113,16 +110,6 @@
                 <template x-if="errors.length">
                     <div class="notice-err"><template x-for="e in errors"><p x-text="e"></p></template></div>
                 </template>
-
-                <div>
-                    <p class="label">Rentang waktu Tren</p>
-                    <div class="mt-1.5 inline-flex overflow-hidden rounded border border-zinc-300 text-sm">
-                        <template x-for="w in windows" :key="w">
-                            <button type="button" class="px-3 py-1" :class="form.window === w ? 'bg-azra-500 text-white' : 'bg-white text-zinc-600 hover:bg-azra-50'" @click="form.window = w" x-text="w + ' menit'"></button>
-                        </template>
-                    </div>
-                    <p class="hint">Berlaku untuk grafik Tren di Dashboard.</p>
-                </div>
 
                 <div>
                     <p class="label">Sumbu Y</p>

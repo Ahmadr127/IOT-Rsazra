@@ -160,6 +160,20 @@ class SensorDisplayTest extends TestCase
                 ->assertSee('color: #DC2626', false);
         }
 
+        // Dashboard: a monitoring wall of big cards, each with its device, its
+        // own status tint and the last update time. The device page keeps the
+        // medium cards.
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk()
+            ->assertSee('sensor-wall', false)
+            ->assertSee('data-status="ALARM"', false)
+            ->assertSee('text-6xl', false)
+            ->assertSee('Ruang server')
+            ->assertSee('Diperbarui')
+            ->assertSee('data-field="at"', false);
+        $this->actingAs($admin)->get(route('devices.show', $device))->assertOk()
+            ->assertDontSee('sensor-wall', false)
+            ->assertSee('data-status="ALARM"', false);
+
         // A background refresh of the device page redraws the widgets too.
         $this->actingAs($admin)->withHeaders(['X-Live-Refresh' => '1'])->get(route('devices.show', $device))
             ->assertOk()->assertSee('id="device-sensors"', false)->assertSee('data-widget="lamp"', false);
@@ -168,6 +182,7 @@ class SensorDisplayTest extends TestCase
         $device->forceFill(['connection_status' => 'offline'])->save();
         $this->actingAs($admin)->get(route('devices.show', $device))->assertOk()
             ->assertSee('class="status status-offline" data-widget-status', false)
+            ->assertSee('data-status="OFFLINE"', false)
             ->assertDontSee('class="status status-alarm" data-widget-status', false);
     }
 

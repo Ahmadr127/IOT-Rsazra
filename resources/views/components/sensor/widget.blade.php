@@ -2,10 +2,13 @@
      coloured by the sensor's own status. Live readings update it in the
      browser (resources/js/sensor-widgets.js); a status or online change
      re-renders it from the server. $history is SensorWidget::history() of
-     the device: min / avg / max, lamp timeline and chart points (24 hours). --}}
-@props(['device', 'channel', 'online', 'history' => []])
+     the device: min / avg / max, lamp timeline and chart points (24 hours).
+     size="wall" is the Dashboard's monitoring wall: big numbers readable from
+     a distance, with the device name and the last update time on the card. --}}
+@props(['device', 'channel', 'online', 'history' => [], 'size' => 'normal'])
 @php
     use App\Support\SensorWidget;
+    $wall = $size === 'wall';
     $display = $channel->display();
     $status = $channel->status($online);
     $color = SensorWidget::COLORS[$status];
@@ -14,16 +17,28 @@
     $unit = $channel->displayUnit();
     $liveValue = '<span data-live="'.e($device->identifier).'" data-field="ch_'.e($channel->key).'" '.$channel->liveFormatAttributes().'>'.e($channel->formatValue($value)).'</span>';
     $trim = fn (float $v) => rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+    $unitClass = $wall ? 'metric-unit text-2xl' : 'metric-unit';
 @endphp
-<div {{ $attributes->class('sensor-widget flex flex-col rounded-md border border-zinc-200 bg-white p-3') }}
+<div {{ $attributes->class(['sensor-widget', 'sensor-wall p-5' => $wall, 'p-3' => ! $wall]) }}
      data-widget="{{ $display }}" data-device="{{ $device->identifier }}" data-key="{{ $channel->key }}"
+     data-status="{{ $status }}"
      data-online="{{ $online ? 1 : 0 }}" data-digital="{{ $channel->isDigital() ? 1 : 0 }}"
      data-rule-min="{{ $channel->rule_min }}" data-rule-max="{{ $channel->rule_max }}"
      data-alarm-when="{{ $channel->settings['alarm_when'] ?? '' }}">
-    <div class="flex items-start justify-between gap-2">
-        <p class="metric-label truncate" title="{{ $channel->label }}">{{ $channel->label }}</p>
-        <span class="status status-{{ strtolower($status) }}" data-widget-status>{{ $status }}</span>
-    </div>
+    @if ($wall)
+        <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+                <a href="{{ route('devices.show', $device) }}" class="block truncate text-sm font-semibold text-zinc-600 hover:text-azra-500" title="{{ $device->name }}">{{ $device->name }}@if ($device->location)<span class="font-normal text-zinc-400"> · {{ $device->location }}</span>@endif</a>
+                <p class="truncate text-xl font-semibold text-zinc-900" title="{{ $channel->label }}">{{ $channel->label }}</p>
+            </div>
+            <span class="status status-{{ strtolower($status) }}" data-widget-status>{{ $status }}</span>
+        </div>
+    @else
+        <div class="flex items-start justify-between gap-2">
+            <p class="metric-label truncate" title="{{ $channel->label }}">{{ $channel->label }}</p>
+            <span class="status status-{{ strtolower($status) }}" data-widget-status>{{ $status }}</span>
+        </div>
+    @endif
 
     @switch ($display)
         @case ('gauge')
@@ -31,7 +46,7 @@
                 $range = $channel->gaugeRange();
                 $f = SensorWidget::fraction($value, $range);
             @endphp
-            <svg viewBox="0 0 200 116" class="mx-auto mt-2 w-full max-w-[13rem]" role="img" aria-label="Gauge {{ $channel->label }}"
+            <svg viewBox="0 0 200 116" class="mx-auto mt-2 w-full {{ $wall ? 'max-w-[20rem]' : 'max-w-[13rem]' }}" role="img" aria-label="Gauge {{ $channel->label }}"
                  data-range-min="{{ $range[0] }}" data-range-max="{{ $range[1] }}">
                 <path d="{{ SensorWidget::arc(0, 1) }}" fill="none" stroke="#e4e4e7" stroke-width="14" />
                 @foreach (SensorWidget::zones($channel) as $zone)
@@ -44,7 +59,7 @@
                 <text x="20" y="114" text-anchor="middle" font-size="10" fill="#71717a" font-family="IBM Plex Mono, monospace">{{ $trim($range[0]) }}</text>
                 <text x="180" y="114" text-anchor="middle" font-size="10" fill="#71717a" font-family="IBM Plex Mono, monospace">{{ $trim($range[1]) }}</text>
             </svg>
-            <p class="text-center font-mono text-2xl font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="metric-unit">{{ $unit }}</span></p>
+            <p class="text-center font-mono {{ $wall ? 'text-6xl leading-tight' : 'text-2xl' }} font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="{{ $unitClass }}">{{ $unit }}</span></p>
             @break
 
         @case ('lamp')
@@ -54,10 +69,10 @@
                 $onLabel = $channel->settings['on_label'] ?? 'Aktif';
                 $offLabel = $channel->settings['off_label'] ?? 'Normal';
             @endphp
-            <div class="mt-3 flex items-center gap-3">
-                <span data-lamp class="h-9 w-9 shrink-0 rounded-full border-2"
+            <div class="{{ $wall ? 'mt-5 gap-5' : 'mt-3 gap-3' }} flex items-center">
+                <span data-lamp class="{{ $wall ? 'h-16 w-16' : 'h-9 w-9' }} shrink-0 rounded-full border-2"
                       style="background-color: {{ $on ? $color : '#f4f4f5' }}; border-color: {{ $on ? $color : '#d4d4d8' }}; box-shadow: {{ $on ? '0 0 0 4px '.$color.'33' : 'none' }}"></span>
-                <p class="font-mono text-2xl font-semibold" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}</p>
+                <p class="font-mono {{ $wall ? 'text-5xl' : 'text-2xl' }} font-semibold" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}</p>
             </div>
             @if ($timeline)
                 <div class="mt-3">
@@ -84,24 +99,28 @@
 
         @case ('chart')
             @php $chartColor = $device->chartSettings()['colors'][$channel->key] ?? '#007774'; @endphp
-            <p class="mt-1 font-mono text-2xl font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="metric-unit">{{ $unit }}</span></p>
+            <p class="mt-1 font-mono {{ $wall ? 'text-6xl leading-tight' : 'text-2xl' }} font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="{{ $unitClass }}">{{ $unit }}</span></p>
             @if (empty($history['spark'][$channel->key]))
-                <p class="mt-2 flex h-24 items-center justify-center rounded bg-zinc-50 text-xs text-zinc-400">Belum ada data 24 jam</p>
+                <p class="mt-2 flex {{ $wall ? 'h-32' : 'h-24' }} items-center justify-center rounded bg-zinc-50 text-xs text-zinc-400">Belum ada data 24 jam</p>
             @else
-            <div class="mt-2 h-24"><canvas data-spark="{{ json_encode($history['spark'][$channel->key] ?? []) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $chartColor }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas></div>
+            <div class="mt-2 {{ $wall ? 'h-32' : 'h-24' }}"><canvas data-spark="{{ json_encode($history['spark'][$channel->key] ?? []) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $chartColor }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas></div>
             @endif
             @break
 
         @default
-            <p class="mt-3 font-mono text-4xl font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="metric-unit text-sm">{{ $unit }}</span></p>
+            <p class="{{ $wall ? 'my-4 text-7xl' : 'mt-3 text-4xl' }} font-mono font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="{{ $wall ? 'metric-unit text-2xl' : 'metric-unit text-sm' }}">{{ $unit }}</span></p>
     @endswitch
 
     @unless ($channel->isDigital())
-        <dl class="mt-auto grid grid-cols-3 gap-1 border-t border-zinc-100 pt-2 text-center font-mono text-[0.6875rem] tabular-nums" title="24 jam terakhir">
+        <dl class="mt-auto grid grid-cols-3 gap-1 border-t border-zinc-200/70 pt-2 text-center font-mono {{ $wall ? 'text-sm' : 'text-[0.6875rem]' }} tabular-nums" title="24 jam terakhir">
             @foreach (['min' => 'Min', 'avg' => 'Rata-rata', 'max' => 'Maks'] as $k => $label)
                 <div><dt class="text-[0.625rem] text-zinc-400">{{ $label }}</dt><dd class="text-zinc-700">{{ $stats ? $channel->formatValue($stats[$k]) : '—' }}</dd></div>
             @endforeach
         </dl>
         <p class="mt-0.5 text-center text-[0.625rem] text-zinc-400">24 jam terakhir</p>
     @endunless
+
+    @if ($wall)
+        <p class="{{ $channel->isDigital() ? 'mt-auto' : 'mt-2' }} border-t border-zinc-200/70 pt-2 text-xs text-zinc-500">Diperbarui <span class="font-mono tabular-nums text-zinc-700" data-live="{{ $device->identifier }}" data-field="at" data-format="datetime">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</span></p>
+    @endif
 </div>

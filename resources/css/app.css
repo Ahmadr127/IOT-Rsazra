@@ -79,6 +79,18 @@
     .metric-value { @apply font-mono text-2xl font-semibold tabular-nums text-zinc-900; }
     .metric-unit { @apply ml-0.5 text-xs font-normal text-zinc-500; }
 
+    /* Sensor cards (x-sensor.widget): border and background follow the sensor's
+       own status (data-status, kept current by resources/js/sensor-widgets.js),
+       so an ALARM stands out at a glance. */
+    .sensor-widget { @apply flex min-w-0 flex-col rounded-md border border-zinc-200 bg-white; }
+    .sensor-widget[data-status="NORMAL"] { @apply border-emerald-300; }
+    .sensor-widget[data-status="ALARM"] { @apply border-red-600 bg-red-50 ring-2 ring-red-600; }
+    .sensor-widget[data-status="SENSOR_FAULT"] { @apply border-amber-500 bg-amber-50 ring-1 ring-amber-500; }
+    .sensor-widget[data-status="OFFLINE"] { @apply border-zinc-300 bg-zinc-50; }
+    /* Dashboard monitoring wall: bigger status word. */
+    .sensor-wall .status { @apply shrink-0 text-sm; }
+    .sensor-wall .status::before { @apply h-3 w-3; }
+
     /* Sidebar */
     .side-link { @apply flex items-center gap-2.5 rounded px-2.5 py-1.5 text-sm text-zinc-600 transition hover:bg-azra-50 hover:text-azra-700; }
     .side-link-active { @apply bg-azra-50 font-medium text-azra-700 shadow-[inset_3px_0_0_theme(colors.azra.500)]; }
