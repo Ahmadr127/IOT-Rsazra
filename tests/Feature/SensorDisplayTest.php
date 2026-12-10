@@ -186,6 +186,45 @@ class SensorDisplayTest extends TestCase
             ->assertDontSee('class="status status-alarm" data-widget-status', false);
     }
 
+    // A board re-registered minutes ago: its chart still has a line (one-minute
+    // points, not one 10-minute point), and a chart without any reading keeps its
+    // canvas so the first live reading draws it; the note hides once there is data.
+    public function test_chart_of_a_new_board_has_a_line_and_an_empty_chart_keeps_its_canvas(): void
+    {
+        $admin = $this->admin();
+        $type = SensorType::query()->where('driver', 'ds18b20')->sole();
+        $type->update(['display' => 'chart']);
+        $device = $this->device();
+        $device->channels()->createMany([
+            ['key' => 's1', 'label' => 'Suhu 1', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => '28B641DC0000009C'], 'sensor_type_id' => $type->id, 'position' => 1],
+            ['key' => 's2', 'label' => 'Suhu 2', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => '28B641DC0000009D'], 'sensor_type_id' => $type->id, 'position' => 2],
+        ]);
+        // Seven minutes of readings, one every 30 seconds, for s1 only.
+        for ($i = 14; $i >= 1; $i--) {
+            $device->readings()->create(['state' => 'NORMAL', 'values' => ['s1' => 20 + $i / 10], 'recorded_at' => now()->subSeconds($i * 30)]);
+        }
+        $device->channels()->where('key', 's1')->update(['live_value' => 20.0, 'live_at' => now()]);
+
+        $spark = SensorWidget::history(collect([$device->fresh()->load('channels')]))[$device->id]['spark'];
+        $this->assertGreaterThanOrEqual(7, count($spark['s1']));
+        $this->assertSame([], $spark['s2']);
+        $times = array_column($spark['s1'], 0);
+        $this->assertSame($times, array_values(array_unique($times)));
+        $this->assertSame($device->channels()->where('key', 's1')->first()->live_at->getTimestampMs(), end($spark['s1'])[0]);   // ends at the live value
+
+        // A single reading is one point; a full day is thinned to 10-minute points.
+        $this->assertCount(1, SensorWidget::spark([[1000, 5.0]]));
+        $day = array_map(fn ($i) => [$i * 30000, 1.0], range(0, 2879));
+        $this->assertContains(count(SensorWidget::spark($day)), [144, 145]);
+
+        $html = $this->actingAs($admin)->get(route('devices.show', $device))->assertOk()->getContent();
+        $this->assertSame(2, substr_count($html, 'data-spark="'));
+        $this->assertSame(2, substr_count($html, 'data-spark-empty'));
+        $this->assertSame(1, preg_match_all('/data-spark-empty[^>]*style="display:none"/', $html));
+        $this->assertStringContainsString('Belum ada data 24 jam', $html);
+        $this->assertStringContainsString('data-spark="[]"', $html);
+    }
+
     private function device(): Device
     {
         $device = Device::query()->create([

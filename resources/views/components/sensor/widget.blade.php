@@ -100,11 +100,13 @@
         @case ('chart')
             @php $chartColor = $device->chartSettings()['colors'][$channel->key] ?? '#007774'; @endphp
             <p class="mt-1 font-mono {{ $wall ? 'text-6xl leading-tight' : 'text-2xl' }} font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="{{ $unitClass }}">{{ $unit }}</span></p>
-            @if (empty($history['spark'][$channel->key]))
-                <p class="mt-2 flex {{ $wall ? 'h-32' : 'h-24' }} items-center justify-center rounded bg-zinc-50 text-xs text-zinc-400">Belum ada data 24 jam</p>
-            @else
-            <div class="mt-2 {{ $wall ? 'h-32' : 'h-24' }}"><canvas data-spark="{{ json_encode($history['spark'][$channel->key] ?? []) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $chartColor }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas></div>
-            @endif
+            @php $spark = $history['spark'][$channel->key] ?? []; @endphp
+            {{-- The canvas is always there, so the first live reading of a new
+                 board starts the line; the note hides once there is a point. --}}
+            <div class="relative mt-2 {{ $wall ? 'h-32' : 'h-24' }}">
+                <canvas data-spark="{{ json_encode($spark) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $chartColor }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas>
+                <p data-spark-empty class="absolute inset-0 flex items-center justify-center rounded bg-zinc-50 text-xs text-zinc-400" @if ($spark !== []) style="display:none" @endif>Belum ada data 24 jam</p>
+            </div>
             @break
 
         @default

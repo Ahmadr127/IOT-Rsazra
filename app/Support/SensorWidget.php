@@ -35,8 +35,16 @@ class SensorWidget
     /** Share of the gauge range before an ALARM limit that is yellow. */
     public const WARNING_SHARE = 0.1;
 
-    /** Bucket of the small chart's points (10 minutes). */
-    private const SPARK_BUCKET_MS = 600000;
+    /**
+     * Bucket of the small chart's points: the history's span split in about
+     * SPARK_POINTS buckets, between one minute (a new board with minutes of
+     * readings still gets a line) and 10 minutes (a full day).
+     */
+    private const SPARK_BUCKET_MIN_MS = 60000;
+
+    private const SPARK_BUCKET_MAX_MS = 600000;
+
+    private const SPARK_POINTS = 144;
 
     private const DAY_MS = 86400000;
 
@@ -215,17 +223,24 @@ class SensorWidget
     }
 
     /**
-     * Points of the small chart: 10-minute averages, never empty points.
+     * Points of the small chart: averages of 1 to 10 minutes (by the span of
+     * the history), never empty points.
      *
      * @param  list<array{0: int, 1: float}>  $series
      * @return list<array{0: int, 1: float}>
      */
-    private static function spark(array $series): array
+    public static function spark(array $series): array
     {
+        if ($series === []) {
+            return [];
+        }
+        $span = end($series)[0] - $series[0][0];
+        $size = max(self::SPARK_BUCKET_MIN_MS, min(self::SPARK_BUCKET_MAX_MS, intdiv($span, self::SPARK_POINTS)));
+
         // Each point sits at the time of the newest reading in its bucket.
         $buckets = [];
         foreach ($series as [$ms, $v]) {
-            $b = intdiv($ms, self::SPARK_BUCKET_MS);
+            $b = intdiv($ms, $size);
             $buckets[$b]['at'] = $ms;
             $buckets[$b]['values'][] = $v;
         }

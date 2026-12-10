@@ -7,6 +7,7 @@
 
 const COLORS = { NORMAL: '#047857', ALARM: '#DC2626', SENSOR_FAULT: '#D97706', OFFLINE: '#A1A1AA' };
 const DAY = 86400000;
+const MIN_SPAN = 600000; // the small chart shows at least 10 minutes
 const mono = { family: '"IBM Plex Mono", ui-monospace, monospace', size: 10 };
 const charts = new Map(); // canvas -> Chart
 
@@ -23,6 +24,16 @@ function statusOf(el, v) {
     const lo = num(el.dataset.ruleMin);
     const hi = num(el.dataset.ruleMax);
     return (lo !== null && v < lo) || (hi !== null && v > hi) ? 'ALARM' : 'NORMAL';
+}
+
+// x axis of the small chart: from its first point (at most 24 hours back,
+// at least 10 minutes) to now, so a board with minutes of history still
+// shows a line instead of a sliver at the right edge.
+function setRange(chart, now) {
+    const data = chart.data.datasets[0].data;
+    const first = data.length ? data[0].x : now;
+    chart.options.scales.x.min = Math.max(now - DAY, Math.min(first, now - MIN_SPAN));
+    chart.options.scales.x.max = now;
 }
 
 function paintLamp(lamp, on, color) {
@@ -67,8 +78,9 @@ function update(el, v, at) {
         if (last && at - last.x < 60000) last.y = v;
         else data.push({ x: at, y: v });
         while (data.length && data[0].x < at - DAY) data.shift();
-        chart.options.scales.x.min = at - DAY;
-        chart.options.scales.x.max = at;
+        setRange(chart, at);
+        const empty = el.querySelector('[data-spark-empty]');
+        if (empty) empty.style.display = 'none';
         chart.update('none');
     }
 }
@@ -81,21 +93,27 @@ function initCharts() {
         const now = Number(canvas.dataset.now) || Date.now();
         const color = canvas.dataset.color || '#007774';
         const time = (ms) => (window.formatViewerTime ? window.formatViewerTime(ms, 'time') : new Date(ms).toLocaleTimeString());
-        charts.set(canvas, new window.Chart(canvas, {
+        const chart = new window.Chart(canvas, {
             type: 'line',
-            data: { datasets: [{ data: points, borderColor: color, backgroundColor: color + '1f', fill: true, borderWidth: 1.5, pointRadius: 0, tension: 0.2, spanGaps: true }] },
+            // A lone point is drawn as a dot (no line through one point yet).
+            data: { datasets: [{ data: points, borderColor: color, backgroundColor: color + '1f', fill: true, borderWidth: 1.5,
+                pointRadius: (ctx) => (ctx.dataset.data.length < 2 ? 3 : 0), pointBackgroundColor: color, clip: 4, tension: 0.2, spanGaps: true }] },
             options: {
+                layout: { padding: { top: 4, right: 4 } },
                 animation: false,
                 maintainAspectRatio: false,
                 parsing: false,
                 interaction: { intersect: false, mode: 'nearest', axis: 'x' },
                 plugins: { legend: { display: false }, tooltip: { callbacks: { title: (items) => (items.length ? time(items[0].parsed.x) : '') } } },
                 scales: {
-                    x: { type: 'linear', display: false, min: now - DAY, max: now },
+                    x: { type: 'linear', display: false },
                     y: { ticks: { color: '#71717a', font: mono, maxTicksLimit: 3 }, grid: { color: '#f4f4f5' }, border: { display: false } },
                 },
             },
-        }));
+        });
+        setRange(chart, now);
+        chart.update('none');
+        charts.set(canvas, chart);
     });
 }
 
