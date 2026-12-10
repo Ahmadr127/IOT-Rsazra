@@ -241,6 +241,32 @@ class SensorDisplayTest extends TestCase
         $this->assertStringContainsString('data-spark="[]"', $html);
     }
 
+    // Two sensors of one type look the same on the wall: the line takes the
+    // status colour (not the device's "Atur grafik" colours, those are for
+    // Riwayat) and the Y axis starts from the ALARM limits' gauge range.
+    public function test_charts_of_one_type_share_colour_and_y_range(): void
+    {
+        $admin = $this->admin();
+        $type = SensorType::query()->where('driver', 'ds18b20')->sole();
+        $type->update(['display' => 'chart', 'rule_min' => 18, 'rule_max' => 22]);
+        $device = $this->device();
+        $device->forceFill(['chart_settings' => ['colors' => ['s1' => '#007774', 's2' => '#71717A']]])->save();
+        $device->channels()->createMany([
+            ['key' => 's1', 'label' => 'Suhu 1', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => '28B641DC0000009C'], 'sensor_type_id' => $type->id, 'position' => 1],
+            ['key' => 's2', 'label' => 'Suhu 2', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => '28B641DC0000009D'], 'sensor_type_id' => $type->id, 'position' => 2],
+        ]);
+        $device->channels()->update(['live_value' => 21.4, 'live_at' => now()]);
+
+        $html = $this->actingAs($admin)->get(route('dashboard'))->assertOk()->getContent();
+        preg_match_all('/<canvas data-spark[^>]*>/', $html, $m);
+        $this->assertCount(2, $m[0]);
+        foreach ($m[0] as $canvas) {
+            $this->assertStringContainsString('data-color="#047857"', $canvas);
+            $this->assertStringContainsString('data-y-min="17.2" data-y-max="22.8"', $canvas);
+            $this->assertStringContainsString('data-limit-lo="18" data-limit-hi="22"', $canvas);
+        }
+    }
+
     private function device(): Device
     {
         $device = Device::query()->create([

@@ -36,6 +36,35 @@ function setRange(chart, now) {
     chart.options.scales.x.max = now;
 }
 
+// Faint dashed lines at the ALARM limits of the small chart (data-limit-lo/-hi).
+const limitLines = {
+    id: 'sparkLimits',
+    afterDatasetsDraw(chart) {
+        const { ctx, chartArea: a, scales: { y } } = chart;
+        const limits = chart.options.plugins.sparkLimits?.values ?? [];
+        ctx.save();
+        ctx.strokeStyle = '#DC262666';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        limits.forEach((v) => {
+            const py = y.getPixelForValue(v);
+            if (py < a.top || py > a.bottom) return;
+            ctx.beginPath();
+            ctx.moveTo(a.left, py);
+            ctx.lineTo(a.right, py);
+            ctx.stroke();
+        });
+        ctx.restore();
+    },
+};
+
+function paintChart(chart, color) {
+    const ds = chart.data.datasets[0];
+    ds.borderColor = color;
+    ds.backgroundColor = color + '1f';
+    ds.pointBackgroundColor = color;
+}
+
 function paintLamp(lamp, on, color) {
     lamp.style.backgroundColor = on ? color : '#f4f4f5';
     lamp.style.borderColor = on ? color : '#d4d4d8';
@@ -71,6 +100,7 @@ function update(el, v, at) {
 
     const canvas = el.querySelector('canvas[data-spark]');
     const chart = canvas && charts.get(canvas);
+    if (chart) paintChart(chart, color);
     if (chart && v !== null && Number.isFinite(at)) {
         const data = chart.data.datasets[0].data;
         // At most one point a minute, so an open page does not pile up points.
@@ -82,6 +112,8 @@ function update(el, v, at) {
         const empty = el.querySelector('[data-spark-empty]');
         if (empty) empty.style.display = 'none';
         chart.update('none');
+    } else if (chart) {
+        chart.update('none');
     }
 }
 
@@ -91,23 +123,27 @@ function initCharts() {
         if (charts.has(canvas)) return;
         const points = JSON.parse(canvas.dataset.spark || '[]').map(([x, y]) => ({ x, y }));
         const now = Number(canvas.dataset.now) || Date.now();
-        const color = canvas.dataset.color || '#007774';
+        const color = canvas.dataset.color || COLORS.NORMAL;
+        const limits = [num(canvas.dataset.limitLo), num(canvas.dataset.limitHi)].filter((v) => v !== null);
         const time = (ms) => (window.formatViewerTime ? window.formatViewerTime(ms, 'time') : new Date(ms).toLocaleTimeString());
         const chart = new window.Chart(canvas, {
             type: 'line',
             // A lone point is drawn as a dot (no line through one point yet).
             data: { datasets: [{ data: points, borderColor: color, backgroundColor: color + '1f', fill: true, borderWidth: 1.5,
                 pointRadius: (ctx) => (ctx.dataset.data.length < 2 ? 3 : 0), pointBackgroundColor: color, clip: 4, tension: 0.2, spanGaps: true }] },
+            plugins: [limitLines],
             options: {
                 layout: { padding: { top: 4, right: 4 } },
                 animation: false,
                 maintainAspectRatio: false,
                 parsing: false,
                 interaction: { intersect: false, mode: 'nearest', axis: 'x' },
-                plugins: { legend: { display: false }, tooltip: { callbacks: { title: (items) => (items.length ? time(items[0].parsed.x) : '') } } },
+                plugins: { sparkLimits: { values: limits }, legend: { display: false }, tooltip: { callbacks: { title: (items) => (items.length ? time(items[0].parsed.x) : '') } } },
                 scales: {
                     x: { type: 'linear', display: false },
-                    y: { ticks: { color: '#71717a', font: mono, maxTicksLimit: 3 }, grid: { color: '#f4f4f5' }, border: { display: false } },
+                    // Suggested only: a reading beyond the range widens the axis,
+                    // so a spike stays visible.
+                    y: { suggestedMin: num(canvas.dataset.yMin) ?? undefined, suggestedMax: num(canvas.dataset.yMax) ?? undefined, ticks: { color: '#71717a', font: mono, maxTicksLimit: 3 }, grid: { color: '#f4f4f5' }, border: { display: false } },
                 },
             },
         });

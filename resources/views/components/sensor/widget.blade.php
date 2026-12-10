@@ -98,13 +98,20 @@
             @break
 
         @case ('chart')
-            @php $chartColor = $device->chartSettings()['colors'][$channel->key] ?? '#007774'; @endphp
+            {{-- Same look for every sensor of a type: the line takes the status
+                 colour (like the number) and the Y axis starts from the gauge
+                 range of the ALARM limits, widening only for readings beyond
+                 it. "Atur grafik" colours are for the device's Riwayat only. --}}
+            @php
+                [$limLo, $limHi] = $channel->alarmLimits();
+                [$yMin, $yMax] = $limLo === null && $limHi === null ? [null, null] : $channel->gaugeRange();
+            @endphp
             <p class="mt-1 font-mono {{ $wall ? 'text-6xl leading-tight' : 'text-2xl' }} font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="{{ $unitClass }}">{{ $unit }}</span></p>
             @php $spark = $history['spark'][$channel->key] ?? []; @endphp
             {{-- The canvas is always there, so the first live reading of a new
                  board starts the line; the note hides once there is a point. --}}
             <div class="relative mt-2 {{ $wall ? 'h-32' : 'h-24' }}">
-                <canvas data-spark="{{ json_encode($spark) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $chartColor }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas>
+                <canvas data-spark="{{ json_encode($spark) }}" data-now="{{ now()->getTimestampMs() }}" data-color="{{ $color }}" data-y-min="{{ $yMin }}" data-y-max="{{ $yMax }}" data-limit-lo="{{ $limLo }}" data-limit-hi="{{ $limHi }}" role="img" aria-label="Grafik 24 jam {{ $channel->label }}"></canvas>
                 <p data-spark-empty class="absolute inset-0 flex items-center justify-center rounded bg-zinc-50 text-xs text-zinc-400" @if ($spark !== []) style="display:none" @endif>Belum ada data 24 jam</p>
             </div>
             @break
