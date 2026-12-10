@@ -14,7 +14,7 @@
             'name', 'description', 'driver' => $type->{$key},
             'unit' => $type->unit ?? '',
             'decimals' => $type->decimals ?? 2,
-            'rule_min', 'rule_max', 'range_min', 'range_max' => $type->{$key},
+            'rule_min', 'rule_max' => $type->{$key},
             'display' => $type->display ?? \App\Models\SensorType::defaultDisplay((string) $type->driver),
             default => $current[$key] ?? null,
         });
@@ -149,16 +149,7 @@
                     </div>
                     @if ($err('display'))<p class="text-xs text-red-600">{{ $err('display') }}</p>@endif
 
-                    <template x-if="driver !== 'digital' && display === 'gauge'">
-                        <div class="space-y-1">
-                            <div class="grid grid-cols-2 gap-4">
-                                <label class="text-xs text-zinc-600">Rentang min<input type="number" step="any" name="range_min" value="{{ $v('range_min') }}" placeholder="otomatis" class="{{ $field }}"></label>
-                                <label class="text-xs text-zinc-600">Rentang maks<input type="number" step="any" name="range_max" value="{{ $v('range_max') }}" placeholder="otomatis" class="{{ $field }}"></label>
-                            </div>
-                            <p class="hint">Ujung skala gauge. Kosongkan untuk otomatis: rentang kalibrasi (analog), atau dari batas ALARM. Zona kuning = 10% rentang sebelum batas ALARM.</p>
-                            @foreach (['range_min', 'range_max'] as $k)@if ($err($k))<p class="text-xs text-red-600">{{ $err($k) }}</p>@endif @endforeach
-                        </div>
-                    </template>
+                    <p x-show="driver !== 'digital' && display === 'gauge'" class="hint">Skala gauge mengikuti batas ALARM bawah/atas: zona merah di luar batas, kuning 10% sebelum batas. Tanpa batas: rentang kalibrasi (analog) atau 0–100.</p>
                 </div>
             </section>
         </div>

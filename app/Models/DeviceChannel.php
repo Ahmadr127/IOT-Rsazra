@@ -137,50 +137,42 @@ class DeviceChannel extends Model
     }
 
     /**
-     * Ends of the gauge scale. Set on the sensor type ("Rentang min/maks"),
-     * else automatic: the calibrated range of an analog sensor, else around
-     * the ALARM limits, else 0–100. Automatic ends are rounded outwards.
+     * Ends of the gauge scale, from the ALARM limits of this sensor so a
+     * reading past a limit sits in the red zone instead of at the end:
+     *   both limits: 20% of (top - bottom) beyond each limit;
+     *   top only:    from min(0, top - 10) up to 20% of that span above top;
+     *   bottom only: span = max(|bottom|, 10), from 20% of span below bottom
+     *                up to bottom + span;
+     *   no limits:   the calibrated range of an analog sensor, else 0–100.
+     * Ends are rounded outwards to a step of one tenth of the span's magnitude.
      *
      * @return array{0: float, 1: float}
      */
     public function gaugeRange(): array
     {
-        $min = $this->sensorType?->range_min;
-        $max = $this->sensorType?->range_max;
-        if ($min !== null && $max !== null && $min < $max) {
-            return [(float) $min, (float) $max];
-        }
-
-        $s = $this->settings ?? [];
-        if ($this->type === 'analog' && is_numeric($s['min'] ?? null) && is_numeric($s['max'] ?? null) && (float) $s['min'] !== (float) $s['max']) {
-            $auto = [min((float) $s['min'], (float) $s['max']), max((float) $s['min'], (float) $s['max'])];
+        $lo = $this->rule_min;
+        $hi = $this->rule_max;
+        if ($lo !== null && $hi !== null && $lo < $hi) {
+            $pad = ($hi - $lo) * 0.2;
+            $range = [$lo - $pad, $hi + $pad];
+        } elseif ($hi !== null && $lo === null) {
+            $min = min(0.0, $hi - 10);
+            $range = [$min, $hi + ($hi - $min) * 0.2];
+        } elseif ($lo !== null && $hi === null) {
+            $span = max(abs($lo), 10.0);
+            $range = [$lo - $span * 0.2, $lo + $span];
         } else {
-            $lo = $this->rule_min;
-            $hi = $this->rule_max;
-            if ($lo !== null && $hi !== null) {
-                $pad = ($hi - $lo) / 2;
-                $auto = [$lo - $pad, $hi + $pad];
-            } elseif ($hi !== null) {
-                $span = max(abs($hi), 10);
-                $auto = [$hi - $span, $hi + $span / 4];
-            } elseif ($lo !== null) {
-                $span = max(abs($lo), 10);
-                $auto = [$lo - $span / 4, $lo + $span];
-            } else {
-                $auto = [0.0, 100.0];
+            $s = $this->settings ?? [];
+            if ($this->type === 'analog' && is_numeric($s['min'] ?? null) && is_numeric($s['max'] ?? null) && (float) $s['min'] !== (float) $s['max']) {
+                return [min((float) $s['min'], (float) $s['max']), max((float) $s['min'], (float) $s['max'])];
             }
-            $auto = [floor($auto[0]), ceil($auto[1])];
+
+            return [0.0, 100.0];
         }
 
-        // One end set by hand still counts when it fits.
-        if ($min !== null && $min < $auto[1]) {
-            $auto[0] = (float) $min;
-        }
-        if ($max !== null && $max > $auto[0]) {
-            $auto[1] = (float) $max;
-        }
+        $step = 10 ** (floor(log10($range[1] - $range[0])) - 1);
 
-        return $auto;
+        return [round(floor(round($range[0] / $step, 6)) * $step, 6), round(ceil(round($range[1] / $step, 6)) * $step, 6)];
     }
 
     /**

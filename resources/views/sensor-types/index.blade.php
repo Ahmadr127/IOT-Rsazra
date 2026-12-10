@@ -53,7 +53,7 @@
                                         {{ $type->rule_min === null ? '—' : $type->rule_min + 0 }} – {{ $type->rule_max === null ? '—' : $type->rule_max + 0 }}
                                     @endif
                                 </td>
-                                <td class="text-xs text-zinc-700"><span class="whitespace-nowrap">{{ \App\Models\SensorType::DISPLAYS[$type->display] ?? $type->display }}</span>@if ($type->display === 'gauge' && ($type->range_min !== null || $type->range_max !== null))<span class="block font-mono text-[0.625rem] text-zinc-500">{{ $type->range_min === null ? 'otomatis' : $type->range_min + 0 }} – {{ $type->range_max === null ? 'otomatis' : $type->range_max + 0 }}</span>@endif</td>
+                                <td class="text-xs text-zinc-700"><span class="whitespace-nowrap">{{ \App\Models\SensorType::DISPLAYS[$type->display] ?? $type->display }}</span></td>
                                 <td class="whitespace-nowrap text-right text-xs">
                                     @if ($type->channels_count > 0)
                                         <span class="font-mono tabular-nums text-zinc-900">{{ $type->channels_count }} sensor</span>

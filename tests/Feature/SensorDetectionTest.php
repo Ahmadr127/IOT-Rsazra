@@ -91,7 +91,6 @@ class SensorDetectionTest extends TestCase
         $this->assertSame('%RH', $type->unit);
         $this->assertSame(70.0, $type->rule_max);
         $this->assertSame('gauge', $type->display);
-        $this->assertSame([0.0, 100.0], [$type->range_min, $type->range_max]);
         $this->assertSame('DHT (suhu+kelembapan)', SensorType::DRIVERS['dht']);
     }
 

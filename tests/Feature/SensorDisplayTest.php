@@ -41,20 +41,19 @@ class SensorDisplayTest extends TestCase
     {
         $admin = $this->admin();
         $this->actingAs($admin)->get(route('sensor-types.create'))->assertOk()
-            ->assertSee('Tampilan')->assertSee('Lampu status')->assertSee('Rentang min');
+            ->assertSee('Tampilan')->assertSee('Lampu status')->assertDontSee('Rentang min')->assertSee('mengikuti batas ALARM');
 
-        // A display the driver cannot show, and a backwards range.
+        // A display the driver cannot show.
         $this->actingAs($admin)->post(route('sensor-types.store'), $this->digital(['display' => 'gauge']))->assertSessionHasErrors('display');
         $this->actingAs($admin)->post(route('sensor-types.store'), $this->analog(['display' => 'lamp']))->assertSessionHasErrors('display');
-        $this->actingAs($admin)->post(route('sensor-types.store'), $this->analog(['display' => 'gauge', 'range_min' => '5', 'range_max' => '5']))
-            ->assertSessionHasErrors('range_max');
         $this->assertSame(0, SensorType::query()->whereIn('name', ['Tekanan', 'Pintu'])->count());
 
         $this->actingAs($admin)->post(route('sensor-types.store'), $this->analog(['display' => 'gauge', 'range_min' => '-1', 'range_max' => '12']))
             ->assertRedirect(route('sensor-types.index'));
         $pressure = SensorType::query()->where('name', 'Tekanan')->sole();
         $this->assertSame('gauge', $pressure->display);
-        $this->assertSame([-1.0, 12.0], [$pressure->range_min, $pressure->range_max]);
+        // A posted range is ignored: there is no such column any more.
+        $this->assertArrayNotHasKey('range_min', $pressure->getAttributes());
 
         // Without a choice each driver gets its default.
         $this->actingAs($admin)->post(route('sensor-types.store'), $this->digital())->assertRedirect(route('sensor-types.index'));
@@ -62,17 +61,18 @@ class SensorDisplayTest extends TestCase
         $this->actingAs($admin)->post(route('sensor-types.store'), $this->analog(['name' => 'Arus', 'unit' => 'A']))->assertRedirect();
         $this->assertSame('gauge', SensorType::query()->where('name', 'Arus')->value('display'));
 
-        // Changing it; the range is dropped for a digital type.
+        // Changing it.
         $this->actingAs($admin)->put(route('sensor-types.update', $pressure), $this->analog(['display' => 'chart']))->assertRedirect();
         $this->assertSame('chart', $pressure->fresh()->display);
-        $this->assertNull($pressure->fresh()->range_min);
 
         $this->actingAs($admin)->get(route('sensor-types.index'))->assertOk()->assertSee('Grafik')->assertSee('Lampu status');
     }
 
     public function test_migration_gives_existing_types_the_default_of_their_driver(): void
     {
+        $dropRange = require database_path('migrations/2026_12_10_000004_drop_display_range_from_sensor_types.php');
         $migration = require database_path('migrations/2026_12_10_000001_add_display_to_sensor_types.php');
+        $dropRange->down();
         $migration->down();
         $now = now();
         DB::table('sensor_types')->insert([
@@ -80,33 +80,49 @@ class SensorDisplayTest extends TestCase
             'settings' => json_encode(['on_label' => 'Aktif', 'off_label' => 'Normal']), 'created_at' => $now, 'updated_at' => $now,
         ]);
         $migration->up();
+        $dropRange->up();
 
         $this->assertSame('lamp', SensorType::query()->where('name', 'Saklar lama')->value('display'));
         $this->assertSame(['gauge'], SensorType::query()->where('driver', '!=', 'digital')->distinct()->pluck('display')->all());
         $this->assertSame(3, SensorType::query()->where('driver', '!=', 'digital')->count());  // Suhu, Tekanan, Kelembapan (DHT)
-        $this->assertNull(SensorType::query()->where('driver', 'ds18b20')->value('range_min'));
+        $this->assertFalse(\Illuminate\Support\Facades\Schema::hasColumn('sensor_types', 'range_min'));
     }
 
     public function test_gauge_range_and_zones(): void
     {
         $device = $this->device();
-        $temp = $device->channels()->create(['key' => 's1', 'label' => 'Suhu', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => [], 'rule_max' => 30,
-            'sensor_type_id' => SensorType::query()->where('driver', 'ds18b20')->value('id')]);
-        // Upper limit only: automatic range below and a little above it; yellow is the last 10% before the limit.
-        $this->assertSame([0.0, 38.0], $temp->gaugeRange());
+        $suhu = SensorType::query()->where('driver', 'ds18b20')->value('id');
+        $channel = fn (string $key, array $attrs) => $device->channels()->create(array_merge(
+            ['key' => $key, 'label' => $key, 'type' => 'ds18b20', 'unit' => '°C', 'settings' => [], 'sensor_type_id' => $suhu], $attrs));
+
+        // Upper limit only: from 0 to 20% of that span above the limit; yellow is the last 10% before the limit.
+        $temp = $channel('s1', ['rule_max' => 30]);
+        $this->assertSame([0.0, 36.0], $temp->gaugeRange());
         $zones = SensorWidget::zones($temp);
         $this->assertSame(['#047857', '#EAB308', '#DC2626'], array_column($zones, 'color'));
-        $this->assertEqualsWithDelta(26.2, $zones[1]['from'], 0.001);
+        $this->assertEqualsWithDelta(26.4, $zones[1]['from'], 0.001);
         $this->assertSame(30.0, $zones[2]['from']);
+        // A low upper limit: the scale starts 10 below it.
+        $this->assertSame([-28.0, -16.0], $channel('s2', ['rule_max' => -18])->gaugeRange());
 
-        // Analog: the calibrated range; a range set on the type wins.
+        // Lower limit only: max(|limit|, 10) above it, 20% of that below it.
+        $this->assertSame([16.0, 40.0], $channel('s3', ['rule_min' => 20])->gaugeRange());
+        $this->assertSame([-2.0, 10.0], $channel('s4', ['rule_min' => 0])->gaugeRange());
+
+        // Both limits: 20% of the gap beyond each limit (16.2–28.8, rounded out), so readings past a limit stay on the red part.
+        $both = $channel('s5', ['rule_min' => 18, 'rule_max' => 27]);
+        $this->assertSame([16.0, 29.0], $both->gaugeRange());
+        $this->assertSame(['#DC2626', '#EAB308', '#047857', '#EAB308', '#DC2626'], array_column(SensorWidget::zones($both), 'color'));
+
+        // No limits: 0–100, or the calibrated range of an analog sensor.
+        $this->assertSame([0.0, 100.0], $channel('s6', [])->gaugeRange());
         $type = SensorType::query()->where('driver', 'analog')->sole();
-        $pressure = $device->channels()->create(['key' => 's2', 'label' => 'P', 'type' => 'analog', 'unit' => 'bar', 'sensor_type_id' => $type->id,
-            'settings' => ['pin' => 34, 'min' => 0, 'max' => 10], 'rule_min' => 2, 'rule_max' => 8]);
+        $pressure = $device->channels()->create(['key' => 's7', 'label' => 'P', 'type' => 'analog', 'unit' => 'bar', 'sensor_type_id' => $type->id,
+            'settings' => ['pin' => 34, 'min' => 0, 'max' => 10]]);
         $this->assertSame([0.0, 10.0], $pressure->gaugeRange());
-        $this->assertSame(['#DC2626', '#EAB308', '#047857', '#EAB308', '#DC2626'], array_column(SensorWidget::zones($pressure), 'color'));
-        $type->update(['range_min' => -5, 'range_max' => 15]);
-        $this->assertSame([-5.0, 15.0], $pressure->fresh()->gaugeRange());
+        // With limits the analog range follows them too.
+        $pressure->update(['rule_min' => 2, 'rule_max' => 8]);
+        $this->assertSame([0.8, 9.2], $pressure->fresh()->gaugeRange());
     }
 
     public function test_widgets_render_on_dashboard_and_device_page_by_type(): void

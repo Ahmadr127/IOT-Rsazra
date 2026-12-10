@@ -101,7 +101,7 @@ class SensorType extends Model
         'dht' => ['gauge', 'number', 'chart'],
     ];
 
-    protected $fillable = ['name', 'driver', 'unit', 'decimals', 'settings', 'rule_min', 'rule_max', 'description', 'display', 'range_min', 'range_max'];
+    protected $fillable = ['name', 'driver', 'unit', 'decimals', 'settings', 'rule_min', 'rule_max', 'description', 'display'];
 
     protected function casts(): array
     {
@@ -110,8 +110,6 @@ class SensorType extends Model
             'decimals' => 'integer',
             'rule_min' => 'float',
             'rule_max' => 'float',
-            'range_min' => 'float',
-            'range_max' => 'float',
         ];
     }
 

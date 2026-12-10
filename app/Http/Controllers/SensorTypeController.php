@@ -89,8 +89,6 @@ class SensorTypeController extends Controller
                 'decimals' => ['required', 'integer', 'between:0,3'],
                 'rule_min' => ['nullable', 'numeric'],
                 'rule_max' => ['nullable', 'numeric'],
-                'range_min' => ['nullable', 'numeric'],
-                'range_max' => ['nullable', 'numeric'],
             ] + ($driver === 'analog' ? [
                 'min' => ['required', 'numeric'],
                 'max' => ['required', 'numeric', 'different:min'],
@@ -107,9 +105,6 @@ class SensorTypeController extends Controller
 
         if (isset($data['rule_min'], $data['rule_max']) && (float) $data['rule_min'] >= (float) $data['rule_max']) {
             throw ValidationException::withMessages(['rule_max' => 'Batas maksimum harus lebih besar dari batas minimum.']);
-        }
-        if (isset($data['range_min'], $data['range_max']) && (float) $data['range_min'] >= (float) $data['range_max']) {
-            throw ValidationException::withMessages(['range_max' => 'Rentang maks harus lebih besar dari rentang min.']);
         }
         // Sensors already set up depend on their driver; a different driver is a new type.
         if ($type->exists && $type->driver !== $driver && $type->channels()->exists()) {
@@ -136,8 +131,6 @@ class SensorTypeController extends Controller
             'rule_min' => $driver === 'digital' ? null : ($data['rule_min'] ?? null),
             'rule_max' => $driver === 'digital' ? null : ($data['rule_max'] ?? null),
             'display' => $data['display'] ?? SensorType::defaultDisplay($driver),
-            'range_min' => $driver === 'digital' ? null : ($data['range_min'] ?? null),
-            'range_max' => $driver === 'digital' ? null : ($data['range_max'] ?? null),
         ];
     }
 }
