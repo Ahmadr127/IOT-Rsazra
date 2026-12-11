@@ -195,17 +195,18 @@
                                         @csrf
                                         <input type="hidden" name="port" value="{{ $port['port'] }}">
                                         <input type="hidden" name="erase" value="0">
-                                        <p class="w-full text-xs text-zinc-600">Pasang &amp; daftarkan papan di <b class="font-mono">{{ $port['port'] }}</b>: isi nama dan lokasi, lalu klik <b>Mulai pasang</b>.</p>
-                                        <label for="{{ $fieldId }}" class="min-w-[12rem] flex-1 text-xs text-zinc-600">Nama perangkat
+                                        <p class="w-full text-xs text-zinc-600">Pasang &amp; daftarkan papan di <b class="font-mono">{{ $port['port'] }}</b>: isi nama dan lokasi, lalu klik <b>Mulai pasang</b>. <span class="whitespace-nowrap"><x-required /> wajib diisi</span></p>
+                                        <label for="{{ $fieldId }}" class="min-w-[12rem] flex-1 text-xs text-zinc-600">Nama perangkat <x-required />
                                             <input id="{{ $fieldId }}" name="name" type="text" data-keep maxlength="150" required
                                                    value="{{ old('port') === $port['port'] ? old('name') : '' }}"
                                                    class="field mt-1 py-1 text-sm" placeholder="AC Ruang Server Lt. 2">
                                         </label>
-                                        <label for="{{ $locationId }}" class="min-w-[12rem] flex-1 text-xs text-zinc-600">Lokasi
+                                        <label for="{{ $locationId }}" class="min-w-[12rem] flex-1 text-xs text-zinc-600">Lokasi <x-required />
                                             <input id="{{ $locationId }}" name="location" type="text" data-keep maxlength="150" required
                                                    value="{{ old('port') === $port['port'] ? old('location') : '' }}"
                                                    class="field mt-1 py-1 text-sm" placeholder="Ruang server Lt. 2">
                                         </label>
+                                        <p class="w-full text-xs text-zinc-600">Sensor <x-required />: pasang minimal satu sensor ke papan sebelum mulai. Sensor dikenali otomatis; bila tidak ada sensor terbaca, pendaftaran dibatalkan.</p>
                                         <div class="flex items-center gap-2">
                                             <button type="submit" class="btn-primary whitespace-nowrap">Mulai pasang</button>
                                             <button type="button" class="btn-secondary" data-install-cancel="{{ $panelId }}">Batal</button>

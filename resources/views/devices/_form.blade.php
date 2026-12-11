@@ -58,25 +58,26 @@
         advanced: @js($openAdvanced),
      })">
     <fieldset class="space-y-6" {!! $disabledWhenReplacing !!} @if ($adopting) x-show="target === 'new'" @endif>
+        <p class="text-xs text-zinc-500"><x-required /> wajib diisi</p>
         <div class="grid max-w-3xl gap-4 sm:grid-cols-2">
             <div>
-                <x-input-label for="name" value="Nama perangkat" />
+                <x-input-label for="name">Nama perangkat <x-required /></x-input-label>
                 <x-text-input id="name" name="name" type="text" class="mt-1" :value="old('name', $device->name)" required maxlength="150" placeholder="AC Ruang Server Lt. 2" autofocus />
                 <p class="hint">Nama yang tampil di seluruh website. Bisa diubah kapan saja.</p>
                 <x-input-error :messages="$errors->get('name')" class="mt-1" />
             </div>
             <div>
-                <x-input-label for="location" value="Lokasi" />
+                <x-input-label for="location">Lokasi <x-required /></x-input-label>
                 <x-text-input id="location" name="location" type="text" class="mt-1" :value="old('location', $device->location)" required maxlength="150" placeholder="Ruang server Lt. 2" />
-                <p class="hint">Tempat perangkat dipasang. Wajib diisi.</p>
+                <p class="hint">Tempat perangkat dipasang.</p>
                 <x-input-error :messages="$errors->get('location')" class="mt-1" />
             </div>
         </div>
 
         <section class="space-y-3">
             <div>
-                <p class="text-xs font-semibold uppercase tracking-wider text-azra-700">Sensor</p>
-                <p class="hint">Diisi otomatis dari sensor yang ditemukan papan. Batas ALARM bisa diubah; kosongkan bila tidak perlu alarm.</p>
+                <p class="text-xs font-semibold uppercase tracking-wider text-azra-700">Sensor <x-required /></p>
+                <p class="hint">Minimal satu sensor. Diisi otomatis dari sensor yang ditemukan papan. Batas ALARM bisa diubah; kosongkan bila tidak perlu alarm.</p>
             </div>
             @include('devices._detection')
 
@@ -105,7 +106,7 @@
                     </template>
 
                     <div class="flex flex-wrap items-end gap-3">
-                        <label class="w-full text-xs text-zinc-600 sm:w-64">Nama sensor<input type="text" :name="`channels[${i}][label]`" x-model="ch.label" maxlength="60" required class="field mt-1"></label>
+                        <label class="w-full text-xs text-zinc-600 sm:w-64">Nama sensor <x-required /><input type="text" :name="`channels[${i}][label]`" x-model="ch.label" maxlength="60" required class="field mt-1"></label>
                         <div class="flex-1 pb-1.5 text-xs">
                             <span class="tag" x-text="typeOf(ch)?.name || 'jenis belum dipilih'"></span>
                             <span class="ml-1 font-mono tabular-nums text-zinc-500" x-show="ch.reading" x-text="'sekarang ' + ch.reading"></span>
@@ -122,7 +123,7 @@
 
                     {{-- Technical details, shown when "Pengaturan tambahan" is open (always sent) --}}
                     <div class="mt-3 grid grid-cols-2 gap-3 border-t border-dashed border-zinc-200 pt-3 2xl:grid-cols-4" x-show="advanced" x-cloak>
-                        <label class="col-span-2 text-xs text-zinc-600">Jenis sensor
+                        <label class="col-span-2 text-xs text-zinc-600">Jenis sensor <x-required />
                             <select :name="`channels[${i}][sensor_type_id]`" x-model.number="ch.sensor_type_id" @change="applyType(ch)" required class="field mt-1">
                                 <option value="" disabled :selected="!ch.sensor_type_id">— pilih jenis sensor —</option>
                                 <template x-for="t in types" :key="t.id"><option :value="t.id" x-text="t.name" :selected="t.id === ch.sensor_type_id"></option></template>
