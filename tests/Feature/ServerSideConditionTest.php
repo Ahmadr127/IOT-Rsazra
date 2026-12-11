@@ -104,7 +104,7 @@ class ServerSideConditionTest extends TestCase
         $operator = User::factory()->create(['role' => User::ROLE_OPERATOR]);
         $this->actingAs($operator)->put(route('devices.update', $cold), [
             'name' => 'AC', 'is_enabled' => '1', 'onewire_pin' => '4',
-            'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
+            'location' => 'Ruang uji', 'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
             'channels' => [
                 ['key' => 'in', 'sensor_type_id' => $suhu->id, 'label' => 'INLET', 'unit' => '°C', 'rom' => '', 'rule_min' => '', 'rule_max' => '25'],
                 ['key' => 'out', 'sensor_type_id' => $suhu->id, 'label' => 'OUTLET', 'unit' => '°C', 'rom' => '', 'rule_min' => '', 'rule_max' => ''],

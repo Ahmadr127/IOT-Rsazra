@@ -70,7 +70,7 @@ class UsbInstalls
      * The admin's click: remember it, then send the install command. Any
      * earlier click on the same port is dropped, so one board never has two.
      */
-    public function start(UsbAgent $agent, string $port, string $name, ?User $user, bool $erase): UsbInstallIntent
+    public function start(UsbAgent $agent, string $port, string $name, string $location, ?User $user, bool $erase): UsbInstallIntent
     {
         $state = $agent->port($port);
         if (! $state) {
@@ -88,6 +88,7 @@ class UsbInstalls
             'usb_agent_id' => $agent->id,
             'port' => $port,
             'name' => $name,
+            'location' => $location,
             'user_id' => $user?->id,
             'status' => 'flashing',
             // A chip's MAC never changes: known now if the board answered
@@ -273,7 +274,7 @@ class UsbInstalls
         $intent->status = 'registering';
 
         try {
-            $device = $this->register($pending, $intent->name);
+            $device = $this->register($pending, $intent->name, $intent->location);
         } catch (ValidationException $e) {
             $this->fail($intent, 'register', 'failed', 'Pendaftaran gagal: '.collect($e->errors())->flatten()->first());
 
@@ -310,14 +311,17 @@ class UsbInstalls
 
     /**
      * The Pendaftaran form as an admin would send it without changing
-     * anything: the typed name, the sensor rows detection fills in, starting
+     * anything: the typed name and location, the sensor rows detection fills in, starting
      * timers and the types' default alarm limits. Same validation, same path.
      */
-    public function register(PendingDevice $pending, string $name): Device
+    public function register(PendingDevice $pending, string $name, ?string $location): Device
     {
         $form = DeviceSetup::detectedFormValues(new Device, SensorDetection::fromHardware($pending->hardware));
         $request = Request::create('/', 'POST', [
             'name' => $name,
+            // A click made before Lokasi was asked has none: validation then fails
+            // this step, and the board waits in the lobby for Daftarkan by hand.
+            'location' => $location ?? '',
             'is_enabled' => '1',
             'interval_seconds' => $form['interval_seconds'],
             'onewire_pin' => $form['onewire_pin'],

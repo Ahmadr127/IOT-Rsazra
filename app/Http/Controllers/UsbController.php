@@ -113,26 +113,27 @@ class UsbController extends Controller
     }
 
     // "Pasang & daftarkan": flash the board on this port, then register it
-    // under the typed name once it shows up (done by mqtt:listen).
+    // under the typed name and location once it shows up (done by mqtt:listen).
     public function installAndRegister(Request $request, UsbAgent $agent, UsbInstalls $installs): RedirectResponse
     {
         $validator = Validator::make($request->all(), [
             'port' => ['required', 'string', 'max:32'],
             'name' => DeviceSetup::NAME_RULES,
+            'location' => DeviceSetup::LOCATION_RULES,
             'erase' => ['sometimes', 'boolean'],
-        ], [], ['name' => 'nama perangkat']);
+        ], [], ['name' => 'nama perangkat', 'location' => 'lokasi']);
         if ($validator->fails()) {
             // The list refreshes every 2 s, so the message goes to the top of the page.
             return back()->withInput()->with('error', $validator->errors()->first());
         }
         $data = $validator->validated();
         try {
-            $installs->start($agent, $data['port'], trim($data['name']), $request->user(), $request->boolean('erase'));
+            $installs->start($agent, $data['port'], trim($data['name']), trim($data['location']), $request->user(), $request->boolean('erase'));
         } catch (RuntimeException $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
 
-        return back()->with('status', "Pemasangan di {$data['port']} dimulai; papan didaftarkan sebagai \"".trim($data['name'])."\" setelah tersambung.");
+        return back()->with('status', "Pemasangan di {$data['port']} dimulai; papan didaftarkan sebagai \"".trim($data['name'])."\" (".trim($data['location']).") setelah tersambung.");
     }
 
     // "Pasang semua": every board without the Azra firmware on this agent.

@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 // One "Pasang & daftarkan" click: flash the board on a port, then register it
-// under the typed name when it appears in the lobby (see App\Services\Usb\UsbInstalls).
+// under the typed name and location when it appears in the lobby (see App\Services\Usb\UsbInstalls).
 class UsbInstallIntent extends Model
 {
     // "checking": registered, on probation until a sensor sends a valid value
@@ -15,7 +15,7 @@ class UsbInstallIntent extends Model
     public const OPEN = ['flashing', 'waiting', 'detecting', 'checking'];
 
     protected $fillable = [
-        'usb_agent_id', 'port', 'name', 'user_id', 'status', 'failed_step', 'message',
+        'usb_agent_id', 'port', 'name', 'location', 'user_id', 'status', 'failed_step', 'message',
         'mac_address', 'code', 'claim', 'device_id', 'flashed_at', 'lobby_seen_at', 'finished_at', 'expires_at',
     ];
 

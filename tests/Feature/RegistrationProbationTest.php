@@ -78,7 +78,7 @@ class RegistrationProbationTest extends TestCase
     private function form(array $overrides = []): array
     {
         return array_merge([
-            'target' => 'new', 'name' => 'Ruang obat', 'is_enabled' => '1', 'onewire_pin' => '4', 'interval_seconds' => '2',
+            'target' => 'new', 'name' => 'Ruang obat', 'is_enabled' => '1', 'onewire_pin' => '4', 'location' => 'Ruang uji', 'interval_seconds' => '2',
             'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
             'channels' => [
                 ['sensor_type_id' => (string) SensorType::defaultTemperature()->id, 'label' => 'Suhu 1', 'unit' => '°C', 'rom' => '28B641DC0000009C', 'rule_min' => '', 'rule_max' => ''],

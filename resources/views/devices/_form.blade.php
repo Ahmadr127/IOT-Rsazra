@@ -8,8 +8,10 @@
      "target": new device or replace the board of an existing one).
 
      Kept simple on purpose: a board with DS18B20 / AM2301 sensors only
-     needs a name. Everything technical (sensor type, ROM, GPIO, timers,
-     location, manual sensors) is under "Pengaturan tambahan". --}}
+     needs a name and a location. Everything technical (sensor type, ROM,
+     GPIO, timers, manual sensors) is under "Pengaturan tambahan". The
+     One-Wire data pin is asked only while a sensor row is read over
+     One-Wire. --}}
 @php
     $adopting = $adopting ?? false;
     $old = fn (string $key) => old($key, $form[$key] ?? null);
@@ -36,7 +38,7 @@
         }
     }
     // "Pengaturan tambahan" opens by itself when one of its fields has an error.
-    $openAdvanced = collect($errors->keys())->contains(fn ($k) => ! preg_match('/\A(name|channels|channels\.\d+\.(label|rule_min|rule_max))\z/', $k))
+    $openAdvanced = collect($errors->keys())->contains(fn ($k) => ! preg_match('/\A(name|location|channels|channels\.\d+\.(label|rule_min|rule_max))\z/', $k))
         || ($adopting && old('target', 'new') !== 'new');
     $disabledWhenReplacing = $adopting ? ':disabled="target !== \'new\'"' : '';
 @endphp
@@ -56,11 +58,19 @@
         advanced: @js($openAdvanced),
      })">
     <fieldset class="space-y-6" {!! $disabledWhenReplacing !!} @if ($adopting) x-show="target === 'new'" @endif>
-        <div class="max-w-xl">
-            <x-input-label for="name" value="Nama perangkat" />
-            <x-text-input id="name" name="name" type="text" class="mt-1" :value="old('name', $device->name)" required maxlength="150" placeholder="AC Ruang Server Lt. 2" autofocus />
-            <p class="hint">Nama yang tampil di seluruh website. Bebas dan bisa diubah kapan saja.</p>
-            <x-input-error :messages="$errors->get('name')" class="mt-1" />
+        <div class="grid max-w-3xl gap-4 sm:grid-cols-2">
+            <div>
+                <x-input-label for="name" value="Nama perangkat" />
+                <x-text-input id="name" name="name" type="text" class="mt-1" :value="old('name', $device->name)" required maxlength="150" placeholder="AC Ruang Server Lt. 2" autofocus />
+                <p class="hint">Nama yang tampil di seluruh website. Bisa diubah kapan saja.</p>
+                <x-input-error :messages="$errors->get('name')" class="mt-1" />
+            </div>
+            <div>
+                <x-input-label for="location" value="Lokasi" />
+                <x-text-input id="location" name="location" type="text" class="mt-1" :value="old('location', $device->location)" required maxlength="150" placeholder="Ruang server Lt. 2" />
+                <p class="hint">Tempat perangkat dipasang. Wajib diisi.</p>
+                <x-input-error :messages="$errors->get('location')" class="mt-1" />
+            </div>
         </div>
 
         <section class="space-y-3">
@@ -196,7 +206,7 @@
             <svg class="mt-px h-3.5 w-3.5 shrink-0 text-azra-700 transition-transform group-open:rotate-90" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd"/></svg>
             <span>
                 <span class="block text-xs font-semibold uppercase tracking-wider text-azra-700">Pengaturan tambahan (opsional)</span>
-                <span class="hint block">Detail teknis sensor, sensor manual (analog / digital), lokasi, aturan waktu{{ $adopting ? ', gantikan papan lama' : '' }}.</span>
+                <span class="hint block">Detail teknis sensor, sensor manual (analog / digital), deskripsi, aturan waktu{{ $adopting ? ', gantikan papan lama' : '' }}.</span>
             </span>
         </summary>
         <div class="mt-6 space-y-6">
@@ -220,14 +230,9 @@
 
             <fieldset class="grid gap-x-8 gap-y-6 lg:grid-cols-2" {!! $disabledWhenReplacing !!}>
                 <section class="space-y-4">
-                    <p class="text-xs font-semibold uppercase tracking-wider text-azra-700">Identitas dan lokasi</p>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-azra-700">Identitas</p>
                     {{-- The identifier is made by the server and is the device's MQTT login and topic name, so it never changes. --}}
                     <p class="text-[0.6875rem] text-zinc-400">ID teknis: @if ($device->exists)<span class="font-mono">{{ $device->identifier }}</span> (login MQTT dan nama topik, tetap)@else dibuat otomatis saat pendaftaran @endif</p>
-                    <div>
-                        <x-input-label for="location" value="Lokasi" />
-                        <x-text-input id="location" name="location" type="text" class="mt-1" :value="old('location', $device->location)" maxlength="150" placeholder="Ruang server" />
-                        <x-input-error :messages="$errors->get('location')" class="mt-1" />
-                    </div>
                     <div>
                         <x-input-label for="description" value="Deskripsi" />
                         <textarea id="description" name="description" rows="2" maxlength="2000" class="field mt-1">{{ old('description', $device->description) }}</textarea>
@@ -243,8 +248,9 @@
                         <p class="text-xs font-semibold uppercase tracking-wider text-azra-700">Pin sensor</p>
                         <p class="hint">Detail tiap sensor (jenis, ROM One-Wire, GPIO) tampil di daftar Sensor di atas selama bagian ini terbuka; sensor analog dan digital ditambahkan dengan "+ Tambah sensor manual".</p>
                     </div>
-                    {{-- Data pin shared by all One-Wire probes --}}
-                    <div class="max-w-xs">
+                    {{-- Data pin shared by all One-Wire probes: only asked while a sensor is read over One-Wire.
+                         Still sent when hidden, so the device keeps its pin (the board reserves it anyway). --}}
+                    <div class="max-w-xs" x-show="usesOneWire()" x-cloak>
                         <x-input-label for="onewire_pin" value="Pin data One-Wire" />
                         <select id="onewire_pin" name="onewire_pin" x-model.number="onewirePin" class="field mt-1 font-mono">
                             @foreach (\App\Support\DeviceSetup::ONEWIRE_PINS as $pin)
@@ -317,6 +323,8 @@
                 if (!t) return undefined;
                 return t.driver === 'ds18b20' && ch.driver === 'dht' ? 'dht' : t.driver;
             },
+            // A sensor row read over One-Wire (DS18B20): only then is the data pin asked.
+            usesOneWire() { return this.channels.some((ch) => this.driverOf(ch) === 'ds18b20'); },
             hasPin(ch) { return ['analog', 'digital', 'dht'].includes(this.driverOf(ch)); },
             pinsFor(ch) {
                 const d = this.driverOf(ch);

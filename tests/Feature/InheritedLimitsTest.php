@@ -106,7 +106,7 @@ class InheritedLimitsTest extends TestCase
     {
         return [
             'name' => 'Ruang server', 'is_enabled' => '1', 'onewire_pin' => '4',
-            'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '2', 'online_timeout_seconds' => '120',
+            'location' => 'Ruang uji', 'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '2', 'online_timeout_seconds' => '120',
             'channels' => [
                 ['key' => 's1', 'sensor_type_id' => $this->suhu()->id, 'label' => 'Suhu 1', 'unit' => '°C', 'rom' => '', 'rule_min' => $min, 'rule_max' => $max],
             ],

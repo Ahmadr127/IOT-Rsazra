@@ -78,7 +78,7 @@ class SensorDetectionTest extends TestCase
         ], fn ($v) => $v !== null), $rows);
 
         return array_merge([
-            'target' => 'new', 'name' => 'Ruang server', 'is_enabled' => '1', 'onewire_pin' => '4', 'interval_seconds' => '2',
+            'target' => 'new', 'name' => 'Ruang server', 'is_enabled' => '1', 'onewire_pin' => '4', 'location' => 'Ruang uji', 'interval_seconds' => '2',
             'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120', 'channels' => $channels,
         ], $overrides);
     }

@@ -23,6 +23,9 @@ class DeviceSetup
     /** "Nama perangkat": the same rule on the form and on "Pasang & daftarkan". */
     public const NAME_RULES = ['required', 'string', 'max:150'];
 
+    /** "Lokasi": required on the form and on "Pasang & daftarkan" (older devices may still have none). */
+    public const LOCATION_RULES = ['required', 'string', 'max:150'];
+
     /** No sensor found on the board and none added by hand. */
     public const NO_SENSOR_MESSAGE = 'Tidak ada sensor. Tambahkan minimal satu sensor atau cek kabel/pin.';
 
@@ -51,13 +54,14 @@ class DeviceSetup
 
     /**
      * @param  ?string  $firmware  firmware version of the board, when known
+     * @param  ?Device  $device  the device being edited: its One-Wire pin is kept when the form has no One-Wire sensor
      * @return array<string, mixed> validated form data; channels carry their "driver"
      */
-    public static function validate(Request $request, ?string $firmware = null): array
+    public static function validate(Request $request, ?string $firmware = null, ?Device $device = null): array
     {
         $data = $request->validate([
             'name' => self::NAME_RULES,
-            'location' => ['nullable', 'string', 'max:150'],
+            'location' => self::LOCATION_RULES,
             'description' => ['nullable', 'string', 'max:2000'],
             'is_enabled' => ['nullable', 'boolean'],
             'interval_seconds' => ['required', 'integer', 'between:1,60'],
@@ -76,11 +80,13 @@ class DeviceSetup
             'channels.*.sensor_type_id.required' => 'Pilih jenis sensor.',
         ]);
 
-        return array_merge($data, self::validateChannels($request, $firmware));
+        $data['location'] = trim($data['location']);
+
+        return array_merge($data, self::validateChannels($request, $firmware, $device));
     }
 
-    /** @return array{channels: list<array<string, mixed>>, onewire_pin?: int} */
-    private static function validateChannels(Request $request, ?string $firmware): array
+    /** @return array{channels: list<array<string, mixed>>, onewire_pin: int} */
+    private static function validateChannels(Request $request, ?string $firmware, ?Device $device): array
     {
         $input = array_values($request->input('channels', []));
         $types = SensorType::query()->whereIn('id', array_column($input, 'sensor_type_id'))->get()->keyBy('id');
@@ -128,16 +134,29 @@ class DeviceSetup
             }
         }
         // The board always drives this pin (DS18B20 bus and probe scan), so no other sensor may use it.
-        $rules['onewire_pin'] = ['required', 'integer', Rule::in(self::ONEWIRE_PINS)];
+        // It is asked (and checked) only when a sensor is read over One-Wire; otherwise the form
+        // hides it and the device keeps its pin (GPIO4 for a new one), still reserved.
+        $usesOneWire = in_array('ds18b20', $drivers, true);
+        if ($usesOneWire) {
+            $rules['onewire_pin'] = ['required', 'integer', Rule::in(self::ONEWIRE_PINS)];
+        }
 
         $validator = Validator::make(['channels' => $input] + $request->only('onewire_pin'), $rules, [
             'channels.*.v_max.gt' => 'Tegangan maksimum harus lebih besar dari tegangan minimum.',
         ]);
         $errors = array_map(fn (array $m) => $m[0], $validator->errors()->toArray());
         $validated = $validator->valid();
-        $onewirePin = (int) ($validated['onewire_pin'] ?? 0);
+        $sent = $request->input('onewire_pin');
+        $onewirePin = match (true) {
+            $usesOneWire => (int) ($validated['onewire_pin'] ?? 0),
+            is_numeric($sent) && in_array((int) $sent, self::ONEWIRE_PINS, true) => (int) $sent,
+            default => (int) ($device?->onewire_pin ?: 4),
+        };
 
         // Checks across sensors; a field that is already wrong is not checked again.
+        $oneWireTaken = fn (int $pin) => $usesOneWire
+            ? "GPIO{$pin} dipakai sebagai pin data One-Wire."
+            : "GPIO{$pin} dicadangkan papan untuk sensor One-Wire. Pilih pin lain.";
         $pins = [];   // pin => 'io' (analog/digital) or 'dht'
         $dhtUsed = [];
         $roms = [];
@@ -162,7 +181,7 @@ class DeviceSetup
                 if (isset($pins[$pin])) {
                     $add('pin', "GPIO{$pin} sudah dipakai sensor lain.");
                 } elseif ($pin === $onewirePin) {
-                    $add('pin', "GPIO{$pin} dipakai sebagai pin data One-Wire.");
+                    $add('pin', $oneWireTaken($pin));
                 }
                 $pins[$pin] = 'io';
             }
@@ -173,7 +192,7 @@ class DeviceSetup
                 if (($pins[$pin] ?? 'dht') !== 'dht') {
                     $add('pin', "GPIO{$pin} sudah dipakai sensor lain.");
                 } elseif ($pin === $onewirePin) {
-                    $add('pin', "GPIO{$pin} dipakai sebagai pin data One-Wire.");
+                    $add('pin', $oneWireTaken($pin));
                 } elseif (isset($dhtUsed[$pin][$measure])) {
                     $add('pin', "Sensor DHT di GPIO{$pin} (".strtolower(SensorType::MEASURES[$measure] ?? $measure).') sudah dipakai di baris lain.');
                 }

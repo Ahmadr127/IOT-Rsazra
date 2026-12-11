@@ -122,9 +122,9 @@ class UsbInstallRegisterTest extends TestCase
         ]));
     }
 
-    private function click(string $name = 'Ruang Server Lt 2'): void
+    private function click(string $name = 'Ruang Server Lt 2', string $location = 'Gedung A Lt 2'): void
     {
-        $this->actingAs($this->admin())->post(route('usb.install-register', $this->agent), ['port' => 'COM7', 'name' => $name])
+        $this->actingAs($this->admin())->post(route('usb.install-register', $this->agent), ['port' => 'COM7', 'name' => $name, 'location' => $location])
             ->assertSessionHas('status');
     }
 
@@ -154,6 +154,49 @@ class UsbInstallRegisterTest extends TestCase
 
         $this->assertSame(0, UsbInstallIntent::query()->count());
         $this->assertFalse(collect($this->calls)->contains(fn ($c) => str_ends_with($c[1] ?? '', '/cmd')));
+    }
+
+    public function test_location_is_required_and_kept_on_the_click(): void
+    {
+        $this->actingAs($this->admin())->post(route('usb.install-register', $this->agent), ['port' => 'COM7', 'name' => 'Gudang', 'location' => ''])
+            ->assertSessionHas('error', 'lokasi wajib diisi.');
+        $this->actingAs($this->admin())->post(route('usb.install-register', $this->agent), ['port' => 'COM7', 'name' => 'Gudang', 'location' => str_repeat('x', 151)])
+            ->assertSessionHas('error');
+        $this->assertSame(0, UsbInstallIntent::query()->count());
+        $this->assertFalse(collect($this->calls)->contains(fn ($c) => str_ends_with($c[1] ?? '', '/cmd')));
+
+        $this->click('Gudang obat', 'Gedung C Lt 3');
+        $this->assertSame('Gedung C Lt 3', $this->intent()->location);
+        $this->flashDone();
+        $this->hello();
+        app(UsbInstalls::class)->advance();
+
+        $device = Device::query()->sole();
+        $this->assertSame(['Gudang obat', 'Gedung C Lt 3'], [$device->name, $device->location]);
+    }
+
+    public function test_usb_page_asks_name_and_location_in_a_panel(): void
+    {
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('data-install-toggle=', false)
+            ->assertSee('name="location"', false)
+            ->assertSee('Mulai pasang')->assertSee('Batal');
+    }
+
+    public function test_click_from_before_location_was_asked_is_not_registered_without_one(): void
+    {
+        $this->click();
+        $this->intent()->forceFill(['location' => null])->save();
+        $this->flashDone();
+        $this->hello();
+        app(UsbInstalls::class)->advance();
+
+        $intent = $this->intent();
+        $this->assertSame(['failed', 'register'], [$intent->status, $intent->failed_step]);
+        $this->assertStringContainsString('lokasi wajib diisi', $intent->message);
+        $this->assertSame(0, Device::query()->count());
+        // The board waits in the lobby for Daftarkan by hand.
+        $this->assertSame(1, PendingDevice::query()->count());
     }
 
     public function test_matching_board_is_registered_with_its_detected_sensors_and_name(): void
@@ -417,7 +460,7 @@ class UsbInstallRegisterTest extends TestCase
         $this->hello();
         // "Daftarkan" by hand, while the click was still waiting.
         app(DeviceAdoption::class)->adoptNew(PendingDevice::query()->sole(), [
-            'name' => 'Manual', 'interval_seconds' => 2, 'confirm_seconds' => 5, 'clear_seconds' => 5, 'online_timeout_seconds' => 120,
+            'name' => 'Manual', 'location' => 'Ruang uji', 'interval_seconds' => 2, 'confirm_seconds' => 5, 'clear_seconds' => 5, 'online_timeout_seconds' => 120,
             'onewire_pin' => 4, 'channels' => [],
         ]);
 

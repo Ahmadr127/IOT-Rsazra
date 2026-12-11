@@ -30,8 +30,10 @@ class ListenerHealth
      * 2 = "Pasang & daftarkan" auto-registration.
      * 3 = ALARM uses the sensor type's limits when a sensor has none.
      * 4 = ALARM limits inherit per field (own bottom + type top, or the reverse).
+     * 5 = registration probation.
+     * 6 = "Pasang & daftarkan" registers with the location typed on the click.
      */
-    public const CODE_VERSION = 5;
+    public const CODE_VERSION = 6;
 
     /** The listener (re)connected; remember when it was last heard before. */
     public static function connected(): void

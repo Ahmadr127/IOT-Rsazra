@@ -55,7 +55,10 @@
                             $hello = $port['hello'] ?? null;
                             $job = $port['job'] ?? null;
                             $intent = $intents[$port['port']] ?? null;
-                            $fieldId = 'install-name-'.$agent->id.'-'.\Illuminate\Support\Str::slug($port['port']);
+                            $portSlug = $agent->id.'-'.\Illuminate\Support\Str::slug($port['port']);
+                            $fieldId = 'install-name-'.$portSlug;
+                            $locationId = 'install-location-'.$portSlug;
+                            $panelId = 'install-panel-'.$portSlug;
                             // The agent's USB snapshot is from right after flashing and still says
                             // "waiting"; a board just registered by Pasang & daftarkan is registered.
                             if (in_array($intent?->status, ['registered', 'checking'], true) && $intent->device && $hello
@@ -144,22 +147,12 @@
                                 @endif
                             </td>
                             <td class="col-actions">
-                                @if ($oneClick)
-                                    {{-- One click: flash, then register under this name when the board shows up. --}}
-                                    {{-- Not offered for a registered board: Pasang ulang first (it asks), then register. --}}
-                                    <form method="POST" action="{{ route('usb.install-register', $agent) }}" class="mb-2 flex items-center justify-end gap-2">
-                                        @csrf
-                                        <input type="hidden" name="port" value="{{ $port['port'] }}">
-                                        <input type="hidden" name="erase" value="0">
-                                        <label for="{{ $fieldId }}" class="sr-only">Nama perangkat untuk {{ $port['port'] }}</label>
-                                        <input id="{{ $fieldId }}" name="name" type="text" data-keep maxlength="150" required
-                                               value="{{ old('port') === $port['port'] ? old('name') : '' }}"
-                                               class="field w-48 py-1 text-sm" placeholder="Nama perangkat">
-                                        <button type="submit" class="btn-primary whitespace-nowrap">Pasang &amp; daftarkan</button>
-                                    </form>
-                                @endif
                                 {{-- One row: buttons and text links share a centre line, like the Perangkat Aksi column. --}}
                                 <div class="inline-flex items-center justify-end gap-3 text-xs leading-5">
+                                    @if ($oneClick)
+                                        {{-- Opens the name + location panel under this row; nothing is flashed until "Mulai pasang". --}}
+                                        <button type="button" class="btn-primary whitespace-nowrap" data-install-toggle="{{ $panelId }}" aria-controls="{{ $panelId }}">Pasang &amp; daftarkan</button>
+                                    @endif
                                     @if ($info['pending']?->isActive())
                                         <a href="{{ route('devices.adopt.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
                                     @endif
@@ -192,6 +185,35 @@
                                 </div>
                             </td>
                         </tr>
+                        @if ($oneClick)
+                            {{-- "Pasang & daftarkan": flash, then register under this name and location when the board shows up.
+                                 Not offered for a registered board: Pasang ulang first (it asks), then register.
+                                 Open/closed state survives the page's 2 s refresh (see usb/index). --}}
+                            <tr id="{{ $panelId }}" class="bg-azra-50/60" data-install-panel @if (old('port') !== $port['port']) hidden @endif>
+                                <td colspan="4" class="!py-3">
+                                    <form method="POST" action="{{ route('usb.install-register', $agent) }}" class="flex flex-wrap items-end gap-3">
+                                        @csrf
+                                        <input type="hidden" name="port" value="{{ $port['port'] }}">
+                                        <input type="hidden" name="erase" value="0">
+                                        <p class="w-full text-xs text-zinc-600">Pasang &amp; daftarkan papan di <b class="font-mono">{{ $port['port'] }}</b>: isi nama dan lokasi, lalu klik <b>Mulai pasang</b>.</p>
+                                        <label for="{{ $fieldId }}" class="min-w-[12rem] flex-1 text-xs text-zinc-600">Nama perangkat
+                                            <input id="{{ $fieldId }}" name="name" type="text" data-keep maxlength="150" required
+                                                   value="{{ old('port') === $port['port'] ? old('name') : '' }}"
+                                                   class="field mt-1 py-1 text-sm" placeholder="AC Ruang Server Lt. 2">
+                                        </label>
+                                        <label for="{{ $locationId }}" class="min-w-[12rem] flex-1 text-xs text-zinc-600">Lokasi
+                                            <input id="{{ $locationId }}" name="location" type="text" data-keep maxlength="150" required
+                                                   value="{{ old('port') === $port['port'] ? old('location') : '' }}"
+                                                   class="field mt-1 py-1 text-sm" placeholder="Ruang server Lt. 2">
+                                        </label>
+                                        <div class="flex items-center gap-2">
+                                            <button type="submit" class="btn-primary whitespace-nowrap">Mulai pasang</button>
+                                            <button type="button" class="btn-secondary" data-install-cancel="{{ $panelId }}">Batal</button>
+                                        </div>
+                                    </form>
+                                </td>
+                            </tr>
+                        @endif
                     @endforeach
                 </tbody>
             </table>

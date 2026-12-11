@@ -73,7 +73,7 @@ class SensorTypeTest extends TestCase
     {
         return array_merge([
             'target' => 'new', 'name' => 'Ruang server', 'onewire_pin' => '4',
-            'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '2', 'online_timeout_seconds' => '120',
+            'location' => 'Ruang uji', 'interval_seconds' => '2', 'confirm_seconds' => '2', 'clear_seconds' => '2', 'online_timeout_seconds' => '120',
             'channels' => $channels,
         ], $overrides);
     }

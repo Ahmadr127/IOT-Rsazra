@@ -216,7 +216,7 @@ class DeviceController extends Controller
 
     public function update(Request $request, Device $device, DeviceAdoption $adoption): RedirectResponse
     {
-        $data = DeviceSetup::validate($request, $device->firmware_version);
+        $data = DeviceSetup::validate($request, $device->firmware_version, $device);
         $setupChanged = DB::transaction(function () use ($device, $data, $request) {
             $changed = DeviceSetup::apply($device, $data, $request->boolean('is_enabled'));
             if ($changed) {

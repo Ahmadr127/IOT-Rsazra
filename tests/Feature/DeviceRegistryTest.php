@@ -45,7 +45,7 @@ class DeviceRegistryTest extends TestCase
                 'identifier' => 'RENAMED-01',
                 'name' => 'Renamed AC',
                 'onewire_pin' => '4',
-                'interval_seconds' => '2',
+                'location' => 'Ruang uji', 'interval_seconds' => '2',
                 'channels' => [['sensor_type_id' => \App\Models\SensorType::defaultTemperature()->id, 'label' => 'Suhu', 'unit' => '°C', 'rom' => '']],
                 'confirm_seconds' => '10',
                 'clear_seconds' => '15',
@@ -69,7 +69,7 @@ class DeviceRegistryTest extends TestCase
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->put(route('devices.update', $device), [
-                'name' => 'X', 'onewire_pin' => '4', 'interval_seconds' => '2',
+                'name' => 'X', 'onewire_pin' => '4', 'location' => 'Ruang uji', 'interval_seconds' => '2',
                 'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
                 // S1 removed, S3 kept, a new sensor added, and a copied key used twice.
                 'channels' => [$row('s3', 'S3'), $row('s2', 'S2'), $row(null, 'Baru'), $row('s2', 'Salinan')],

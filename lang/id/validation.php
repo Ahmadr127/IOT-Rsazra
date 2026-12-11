@@ -11,6 +11,6 @@ return [
     'required' => ':attribute wajib diisi.',
     'string' => ':attribute harus berupa teks.',
     'unique' => ':attribute sudah digunakan.',
-    'attributes' => ['name' => 'nama', 'username' => 'nama pengguna', 'email' => 'email', 'password' => 'kata sandi', 'password_confirmation' => 'konfirmasi kata sandi', 'role' => 'peran'],
+    'attributes' => ['name' => 'nama', 'username' => 'nama pengguna', 'email' => 'email', 'password' => 'kata sandi', 'password_confirmation' => 'konfirmasi kata sandi', 'role' => 'peran', 'location' => 'lokasi'],
 ];
 

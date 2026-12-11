@@ -80,7 +80,7 @@ class AdoptionTest extends TestCase
 
         return array_merge([
             'target' => 'new', 'name' => 'AC ruang server 2', 'location' => 'Lantai 2',
-            'is_enabled' => '1', 'onewire_pin' => '4', 'interval_seconds' => '2',
+            'is_enabled' => '1', 'onewire_pin' => '4', 'location' => 'Ruang uji', 'interval_seconds' => '2',
             'confirm_seconds' => '5', 'clear_seconds' => '5', 'online_timeout_seconds' => '120',
             'channels' => [
                 ['sensor_type_id' => $suhu, 'label' => 'INLET', 'unit' => '°C', 'rom' => '28B641DC0000009C', 'rule_min' => '', 'rule_max' => '30'],
@@ -287,7 +287,7 @@ class AdoptionTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->post(route('devices.adopt.store', $pending), [
                 'target' => 'new', 'name' => 'Jalur oksigen', 'onewire_pin' => '4',
-                'interval_seconds' => '2', 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
+                'location' => 'Ruang uji', 'interval_seconds' => '2', 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [['sensor_type_id' => (string) $this->analogType(), 'label' => 'O2 utama', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10',
                     'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5', 'rule_min' => '3', 'rule_max' => '6']],
             ])->assertRedirect();
@@ -328,7 +328,7 @@ class AdoptionTest extends TestCase
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->post(route('devices.adopt.store', $pending), [
-                'target' => 'new', 'name' => 'P', 'onewire_pin' => '4', 'interval_seconds' => '2',
+                'target' => 'new', 'name' => 'P', 'onewire_pin' => '4', 'location' => 'Ruang uji', 'interval_seconds' => '2',
                 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [$channel, $channel + [], array_merge($channel, ['pin' => '25', 'v_max' => '0.2'])],
             ])
