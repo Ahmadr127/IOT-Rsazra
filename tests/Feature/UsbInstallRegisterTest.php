@@ -312,7 +312,7 @@ class UsbInstallRegisterTest extends TestCase
         $device = Device::query()->with('channels')->sole();
         $steps = collect($installs->steps($this->intent()))->keyBy('key');
         $this->assertSame('active', $steps['register']['state']);
-        $this->assertStringContainsString('menunggu nilai sensor pertama', $steps['register']['note']);
+        $this->assertStringContainsString('menunggu sensor terbaca stabil', $steps['register']['note']);
 
         // Online, but no sensor gives a value for the whole window: cancelled.
         $ingest = app(\App\Services\DeviceIngest::class);
@@ -334,7 +334,7 @@ class UsbInstallRegisterTest extends TestCase
             ->assertSee('Pendaftaran dibatalkan: Tidak ada sensor terbaca, cek kabel/pin');
     }
 
-    public function test_first_valid_value_finishes_the_click(): void
+    public function test_a_steady_sensor_finishes_the_click(): void
     {
         $this->click();
         $this->flashDone();
@@ -343,7 +343,13 @@ class UsbInstallRegisterTest extends TestCase
         $installs->advance();
         $device = Device::query()->with('channels')->sole();
 
-        app(\App\Services\DeviceIngest::class)->recordReading($device, ['r' => [['k' => $device->channels->first()->key, 'v' => 24.5]]]);
+        $read = fn () => app(\App\Services\DeviceIngest::class)->recordReading($device->fresh('channels'), ['r' => [['k' => $device->channels->first()->key, 'v' => 24.5]]]);
+        $read();
+        $installs->advance();
+        $this->assertSame('checking', $this->intent()->status);  // one value is not steady yet
+
+        $this->travel(\App\Services\RegistrationProbation::STEADY_SECONDS)->seconds();
+        $read();
         $installs->advance();
 
         $this->assertSame('registered', $this->intent()->status);

@@ -17,6 +17,14 @@ class DeviceIngest
     // Every reading updates the live view; only one per interval is kept as history.
     public const HISTORY_INTERVAL_SECONDS = 30;
 
+    // An analog input with nothing on it (no sensor, no divider) floats: the
+    // ADC reads random volts that are sometimes inside the sensor's range and
+    // sometimes not, so the board sends a plausible value, then null, then a
+    // value again. A real 0.5-4.5 V transducer never drops out like that, so
+    // an analog value only counts once the sensor has read without a gap for
+    // this long; until then it is unreadable ("tidak stabil").
+    public const UNSTABLE_SECONDS = 30;
+
     /**
      * Reading from firmware 1.x: {"temperature_in":..,"temperature_out":..},
      * the sensors "in" and "out". null means the sensor could not be read.
@@ -92,8 +100,12 @@ class DeviceIngest
         $values = array_map(fn ($v) => $v === null ? null : round($v, 2), $values);
 
         $now = now();
+        $unstable = $this->trackStability($device, $values, $now);
+        foreach ($unstable as $key) {
+            $values[$key] = null;
+        }
         $previousState = $device->live_state;
-        [$state, $reason] = $this->evaluate($device, $values, $now);
+        [$state, $reason] = $this->evaluate($device, $values, $now, $unstable);
         $stateChanged = $state !== $previousState;
 
         $keepInHistory = $stateChanged
@@ -115,6 +127,7 @@ class DeviceIngest
         ] + (is_int($rssi) && $rssi >= -120 && $rssi <= 0 ? ['wifi_rssi' => $rssi] : []))->save();
 
         foreach ($device->channels as $channel) {
+            // valid_since / invalid_at were filled by trackStability().
             $channel->forceFill(['live_value' => $values[$channel->key] ?? null, 'live_at' => $now])->save();
         }
 
@@ -151,21 +164,52 @@ class DeviceIngest
     }
 
     /**
+     * Remembers per channel since when it reads without a gap (valid_since)
+     * and when it last could not be read (invalid_at); fills the channels of
+     * $device, saved by the caller. Returns the keys of analog channels whose
+     * value is not trusted yet: unreadable within UNSTABLE_SECONDS.
+     *
+     * @param  array<string, ?float>  $values
+     * @return list<string>
+     */
+    private function trackStability(Device $device, array $values, $now): array
+    {
+        $unstable = [];
+        foreach ($device->channels as $c) {
+            if (($values[$c->key] ?? null) === null) {
+                $c->forceFill(['invalid_at' => $now, 'valid_since' => null]);
+
+                continue;
+            }
+            if ($c->valid_since === null) {
+                $c->valid_since = $now;
+            }
+            if ($c->type === 'analog' && $c->invalid_at !== null
+                && $c->invalid_at->gt($now->copy()->subSeconds(self::UNSTABLE_SECONDS))) {
+                $unstable[] = $c->key;
+            }
+        }
+
+        return $unstable;
+    }
+
+    /**
      * Decides the condition from one reading using the device's own rules.
      * A condition only takes effect after it has held for its confirmation
      * time, so a single odd reading changes nothing. Updates the timers on
      * $device (saved by the caller).
      *
      * @param  array<string, ?float>  $values
+     * @param  list<string>  $unstable  keys of channels unreadable because they drop out
      * @return array{0: ?string, 1: ?string} [state, reason when it changes]
      */
-    private function evaluate(Device $device, array $values, $now): array
+    private function evaluate(Device $device, array $values, $now, array $unstable = []): array
     {
         $rules = $device->rules();
         $state = $device->live_state;
         $held = fn ($since) => $since === null ? 0 : $since->diffInSeconds($now, true);
 
-        [$fault, $abnormal] = $this->checkLimits($device, $values);
+        [$fault, $abnormal] = $this->checkLimits($device, $values, $unstable);
 
         if ($fault !== null) {
             $device->abnormal_since = null;
@@ -206,15 +250,26 @@ class DeviceIngest
      * where set; a digital input in its alarm state, where set.
      *
      * @param  array<string, ?float>  $values
+     * @param  list<string>  $unstable
      * @return array{0: ?string, 1: ?string} [fault, abnormal reason]
      */
-    private function checkLimits(Device $device, array $values): array
+    private function checkLimits(Device $device, array $values, array $unstable = []): array
     {
+        if ($device->channels->isEmpty()) {
+            return ['Belum ada sensor yang diatur', null];
+        }
         $unreadable = $device->channels->filter(fn (DeviceChannel $c) => ($values[$c->key] ?? null) === null);
-        if ($device->channels->isEmpty() || $unreadable->isNotEmpty()) {
-            return [$device->channels->isEmpty()
-                ? 'Belum ada sensor yang diatur'
-                : 'Sensor '.$unreadable->pluck('label')->join(', ', ' dan ').' tidak terbaca', null];
+        if ($unreadable->isNotEmpty()) {
+            [$flaky, $missing] = $unreadable->partition(fn (DeviceChannel $c) => in_array($c->key, $unstable, true));
+            $parts = [];
+            if ($missing->isNotEmpty()) {
+                $parts[] = 'Sensor '.$missing->pluck('label')->join(', ', ' dan ').' tidak terbaca';
+            }
+            if ($flaky->isNotEmpty()) {
+                $parts[] = 'Sensor '.$flaky->pluck('label')->join(', ', ' dan ').' tidak stabil (nilai hilang-muncul, cek kabel/sensor)';
+            }
+
+            return [implode('; ', $parts), null];
         }
 
         $reasons = [];
@@ -247,6 +302,10 @@ class DeviceIngest
             $this->noteBackOnline($device, now());
         }
         RegistrationProbation::noteConnection($device, $online);
+        if (! $online) {
+            // A gap in the readings: steadiness counts again from the next value.
+            $device->channels()->update(['valid_since' => null]);
+        }
         $device->forceFill(array_filter([
             'connection_status' => $online ? 'online' : 'offline',
             'last_seen_at' => $online ? now() : null,

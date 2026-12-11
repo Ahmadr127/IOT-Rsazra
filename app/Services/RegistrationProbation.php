@@ -9,9 +9,9 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 // Probation after registration ("Daftarkan" and "Pasang & daftarkan"): a new
-// device has to send at least one valid sensor value (not null, not
-// unreadable) within config('devices.registration_probation_seconds') of
-// being online. Otherwise no sensor works (cable, pin, wrong sensor) and the
+// device needs a sensor that reads steadily (valid, without a gap, for
+// STEADY_SECONDS; an unstable analog input does not count) within
+// config('devices.registration_probation_seconds') of being online. Otherwise no sensor works (cable, pin, wrong sensor) and the
 // registration is cancelled: the device is deleted like "Hapus" (the online
 // board gets a reset, forgets its login and comes back to "Perangkat baru
 // menunggu" as a new board) and the reason is kept for its lobby row.
@@ -21,12 +21,15 @@ use Throwable;
 // again from zero when it is back. A board that is off is not a board
 // without sensors, so it is never cancelled for being offline.
 //
-// One valid value from any sensor ends probation for good; sensors that do
+// One steady sensor ends probation for good; sensors that do
 // not work then just show SENSOR_FAULT. A board replaced onto an existing
 // record ("Gantikan papan") has no probation: that record has history.
 class RegistrationProbation
 {
     public const REASON = 'Tidak ada sensor terbaca, cek kabel/pin';
+
+    /** A sensor must read without a gap this long; one lucky value of a floating input is not enough. */
+    public const STEADY_SECONDS = 10;
 
     /** Broker unreachable while cancelling: try again this much later. */
     private const RETRY_SECONDS = 30;
@@ -55,8 +58,9 @@ class RegistrationProbation
     }
 
     /**
-     * From a reading (DeviceIngest): one valid value of a configured sensor
-     * ends probation. Fills $device; saved by the caller.
+     * From a reading (DeviceIngest, after its stability check): a configured
+     * sensor with a trusted value that has read without a gap for
+     * STEADY_SECONDS ends probation. Fills $device; saved by the caller.
      *
      * @param  array<string, ?float>  $values
      */
@@ -65,7 +69,9 @@ class RegistrationProbation
         if (! $device->onProbation()) {
             return;
         }
-        if ($device->channels->contains(fn ($c) => ($values[$c->key] ?? null) !== null)) {
+        $steady = now()->subSeconds(self::STEADY_SECONDS);
+        if ($device->channels->contains(fn ($c) => ($values[$c->key] ?? null) !== null
+            && $c->valid_since !== null && $c->valid_since->lte($steady))) {
             $device->forceFill(['probation_started_at' => null, 'probation_until' => null]);
             Log::info("{$device->identifier}: sensor terbaca, masa pemeriksaan pendaftaran selesai.");
         }
@@ -144,7 +150,7 @@ class RegistrationProbation
     /** What the "Pasang & daftarkan" stepper shows on its register step. */
     public static function stepMessage(): string
     {
-        return 'Pendaftaran dibatalkan: '.self::REASON.'. Tidak ada satu pun sensor yang mengirim nilai dalam '
-            .self::seconds().' detik setelah papan tersambung. Papan kembali ke Perangkat baru menunggu.';
+        return 'Pendaftaran dibatalkan: '.self::REASON.'. Tidak ada satu pun sensor yang terbaca stabil '
+            .self::STEADY_SECONDS.' detik dalam '.self::seconds().' detik setelah papan tersambung. Papan kembali ke Perangkat baru menunggu.';
     }
 }

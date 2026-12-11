@@ -43,6 +43,8 @@ class DeviceChannel extends Model
             'rule_max' => 'float',
             'live_value' => 'float',
             'live_at' => 'datetime',
+            'valid_since' => 'datetime',
+            'invalid_at' => 'datetime',
         ];
     }
 

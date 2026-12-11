@@ -119,6 +119,8 @@
         @default
             <p class="{{ $wall ? 'my-4 text-7xl' : 'mt-3 text-4xl' }} font-mono font-semibold tabular-nums" style="color: {{ $color }}" data-widget-value>{!! $liveValue !!}<span class="{{ $wall ? 'metric-unit text-2xl' : 'metric-unit text-sm' }}">{{ $unit }}</span></p>
     @endswitch
+    {{-- Shown only while OFFLINE (CSS on data-status): the value above is the last one received. --}}
+    <p class="stale-note mt-1 text-center font-mono text-[0.625rem] uppercase tracking-wide text-zinc-400">Nilai terakhir · perangkat offline</p>
 
     @unless ($channel->isDigital())
         <dl class="mt-auto grid grid-cols-3 gap-1 border-t border-zinc-200/70 pt-2 text-center font-mono {{ $wall ? 'text-sm' : 'text-[0.6875rem]' }} tabular-nums" title="24 jam terakhir">

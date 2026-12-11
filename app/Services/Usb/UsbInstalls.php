@@ -436,8 +436,9 @@ class UsbInstalls
                 $notes['detect'] = 'Menunggu laporan sensor dari papan (paling lama '.self::SETTLE_SECONDS.' detik)...';
             }
             if ($reached === 'register') {
-                $notes['register'] = 'Terdaftar, menunggu nilai sensor pertama ('.$intent->message.'). Bila dalam '
-                    .RegistrationProbation::seconds().' detik setelah papan tersambung tidak ada sensor yang terbaca, pendaftaran dibatalkan otomatis.';
+                $notes['register'] = 'Terdaftar, menunggu sensor terbaca stabil ('.$intent->message.'). Bila dalam '
+                    .RegistrationProbation::seconds().' detik setelah papan tersambung tidak ada sensor yang terbaca stabil '
+                    .RegistrationProbation::STEADY_SECONDS.' detik, pendaftaran dibatalkan otomatis.';
             }
             // Only mqtt:listen moves a click past the agent's report and
             // registers the board: an old listener process never will.

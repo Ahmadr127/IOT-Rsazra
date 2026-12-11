@@ -32,8 +32,9 @@ class ListenerHealth
      * 4 = ALARM limits inherit per field (own bottom + type top, or the reverse).
      * 5 = registration probation.
      * 6 = "Pasang & daftarkan" registers with the location typed on the click.
+     * 7 = unstable analog sensors are SENSOR_FAULT; probation needs a steady sensor.
      */
-    public const CODE_VERSION = 6;
+    public const CODE_VERSION = 7;
 
     /** The listener (re)connected; remember when it was last heard before. */
     public static function connected(): void

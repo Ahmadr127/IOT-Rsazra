@@ -90,6 +90,11 @@
     .sensor-widget[data-status="ALARM"] { @apply border-red-600 bg-red-50 ring-2 ring-red-600; }
     .sensor-widget[data-status="SENSOR_FAULT"] { @apply border-amber-500 bg-amber-50 ring-1 ring-amber-500; }
     .sensor-widget[data-status="OFFLINE"] { @apply border-zinc-300 bg-zinc-50; }
+    /* Offline: the value is the last one received, not a live one. Gauge,
+       lamp and chart are greyed out like the number; "Nilai terakhir" says so. */
+    .sensor-widget[data-status="OFFLINE"] :is(svg, canvas, [data-lamp]) { filter: grayscale(1); opacity: 0.45; }
+    .sensor-widget .stale-note { display: none; }
+    .sensor-widget[data-status="OFFLINE"] .stale-note { display: block; }
     /* Dashboard monitoring wall: bigger status word. */
     .sensor-wall .status { @apply shrink-0 text-sm; }
     .sensor-wall .status::before { @apply h-3 w-3; }

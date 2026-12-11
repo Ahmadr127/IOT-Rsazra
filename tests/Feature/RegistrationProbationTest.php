@@ -147,14 +147,18 @@ class RegistrationProbationTest extends TestCase
         $this->assertEqualsWithDelta(now()->addSeconds(60)->getTimestamp(), $device->fresh()->probation_until->getTimestamp(), 1);
     }
 
-    public function test_one_valid_value_ends_probation_for_good(): void
+    public function test_a_steady_sensor_ends_probation_for_good(): void
     {
         $device = $this->register();
         $this->online($device);
         $this->reading($device, null);
         $this->check();
 
+        // One value is not enough: it must keep reading for STEADY_SECONDS.
         $this->travel(20)->seconds();
+        $this->reading($device, 24.5);
+        $this->assertTrue($device->fresh()->onProbation());
+        $this->travel(RegistrationProbation::STEADY_SECONDS)->seconds();
         $this->reading($device, 24.5);
         $this->assertFalse($device->fresh()->onProbation());
 
@@ -310,6 +314,80 @@ class RegistrationProbationTest extends TestCase
 
     public function test_listener_code_version_was_bumped(): void
     {
-        $this->assertGreaterThanOrEqual(5, ListenerHealth::CODE_VERSION);
+        $this->assertGreaterThanOrEqual(7, ListenerHealth::CODE_VERSION);
+    }
+
+    private function registerAnalog(): Device
+    {
+        return $this->register(['channels' => [[
+            'sensor_type_id' => (string) SensorType::query()->where('driver', 'analog')->value('id'),
+            'label' => 'Tekanan', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10',
+            'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5', 'rule_min' => '', 'rule_max' => '',
+        ]]]);
+    }
+
+    // Nothing wired to an analog pin: the ADC floats and the board sends a
+    // plausible value now and then, null in between (the 0.08 bar on an
+    // unwired board). That is SENSOR_FAULT "tidak stabil", never a value,
+    // and it does not pass the probation.
+    public function test_a_floating_analog_input_is_unstable_and_cancels_the_registration(): void
+    {
+        $device = $this->registerAnalog();
+        $this->online($device);
+        $pattern = [0.08, null, 2.08, 0.0, null, 0.5];
+        for ($i = 0; $i < 7; $i++) {
+            $this->reading($device, $pattern[$i % count($pattern)]);
+            $this->check();
+            $this->travel(2)->seconds();
+        }
+        $channel = $device->fresh('channels')->channels->first();
+        $this->assertNull($channel->live_value);                     // last raw was 0.08: not trusted
+        $this->assertSame('SENSOR_FAULT', $channel->status(true));
+        $this->assertSame('SENSOR_FAULT', $device->fresh()->live_state);
+
+        for ($i = 0; $i < 40 && Device::query()->find($device->id); $i++) {
+            $this->reading($device, $pattern[$i % count($pattern)]);
+            $this->check();
+            $this->travel(2)->seconds();
+        }
+        $this->assertNull(Device::query()->find($device->id));
+        $this->assertSame(RegistrationProbation::REASON, RegistrationCancellation::query()->sole()->reason);
+    }
+
+    public function test_an_analog_sensor_that_dropped_out_counts_again_after_reading_without_a_gap(): void
+    {
+        $device = $this->registerAnalog();
+        $this->online($device);
+        $this->reading($device, null);
+        $this->check();
+
+        for ($t = 2; $t <= 28; $t += 2) {
+            $this->travel(2)->seconds();
+            $this->reading($device, 1.5);
+            $this->check();
+        }
+        $this->assertNull($device->fresh('channels')->channels->first()->live_value);
+        $this->assertTrue($device->fresh()->onProbation());
+        $this->assertStringContainsString('Sensor Tekanan tidak stabil', $device->events()->latest('id')->value('details'));
+
+        for ($t = 30; $t <= 34; $t += 2) {
+            $this->travel(2)->seconds();
+            $this->reading($device, 1.5);
+            $this->check();
+        }
+        $this->assertSame(1.5, $device->fresh('channels')->channels->first()->live_value);
+        $this->assertFalse($device->fresh()->onProbation());
+    }
+
+    public function test_one_dropout_of_a_temperature_sensor_is_not_held_as_unstable(): void
+    {
+        $device = $this->register();
+        $this->online($device);
+        $this->reading($device, 24.5);
+        $this->travel(2)->seconds();
+        $this->reading($device, null);
+        $this->travel(2)->seconds();
+        $this->reading($device, 24.6);
+        $this->assertSame(24.6, $device->fresh('channels')->channels->first()->live_value);
     }
 }
