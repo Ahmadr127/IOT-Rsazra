@@ -112,12 +112,12 @@ class AdoptionTest extends TestCase
         $pending = $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5], ['rom' => '282980D8000000E8', 't' => 18.0]]);
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
-        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk()
+        $this->actingAs($admin)->get(route('devices.register.create', $pending))->assertOk()
             // The sensors the board found are filled in by themselves (see SensorDetectionTest).
             ->assertSee('Ditemukan:')->assertSee('2× DS18B20')
             ->assertDontSee('Mode AC')->assertDontSee('name="profile"', false);
 
-        $response = $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm());
+        $response = $this->actingAs($admin)->post(route('devices.register.store', $pending), $this->acForm());
 
         // The server makes the technical ID; the admin only typed the name.
         $device = Device::query()->where('name', 'AC ruang server 2')->firstOrFail();
@@ -147,6 +147,20 @@ class AdoptionTest extends TestCase
         $this->assertNull($device->fresh()->adoption_claim);
     }
 
+    public function test_registration_url_says_register_and_the_old_adopt_url_still_works(): void
+    {
+        $pending = $this->hello();
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->assertStringEndsWith("/devices/pending/{$pending->getRouteKey()}/register", route('devices.register.create', $pending));
+
+        // A tab opened before the rename: GET goes to the new page, POST keeps its method and form.
+        $this->actingAs($admin)->get("/devices/pending/{$pending->getRouteKey()}/adopt")
+            ->assertStatus(307)->assertRedirect(route('devices.register.create', $pending));
+        $this->actingAs($admin)->post("/devices/pending/{$pending->getRouteKey()}/adopt", $this->acForm())
+            ->assertStatus(307)->assertRedirect(route('devices.register.store', $pending));
+    }
+
     public function test_a_board_that_went_quiet_cannot_be_registered(): void
     {
         // Yesterday's lobby entry: the board was installed again since (new code) or is off.
@@ -155,10 +169,10 @@ class AdoptionTest extends TestCase
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $this->actingAs($admin)->get(route('devices.index'))->assertOk()
-            ->assertSee('tidak aktif')->assertDontSee(route('devices.adopt.create', $pending));
-        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))
+            ->assertSee('tidak aktif')->assertDontSee(route('devices.register.create', $pending));
+        $this->actingAs($admin)->get(route('devices.register.create', $pending))
             ->assertRedirect(route('devices.index'))->assertSessionHas('mqttWarning');
-        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm())
+        $this->actingAs($admin)->post(route('devices.register.store', $pending), $this->acForm())
             ->assertRedirect(route('devices.index'))->assertSessionHas('mqttWarning');
 
         $this->assertSame(0, Device::query()->count());
@@ -166,7 +180,7 @@ class AdoptionTest extends TestCase
 
         // It says hello again: it can be registered.
         $this->hello();
-        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))->assertOk();
+        $this->actingAs($admin)->get(route('devices.register.create', $pending))->assertOk();
     }
 
     public function test_ignore_hides_a_waiting_board_and_shows_it_again(): void
@@ -200,9 +214,9 @@ class AdoptionTest extends TestCase
 
         $this->actingAs($admin)->patch(route('devices.pending.ignore', $pending), ['ignored' => '1'])
             ->assertRedirect(route('devices.index'))->assertSessionHas('status', 'pending-gone');
-        $this->actingAs($admin)->get(route('devices.adopt.create', $pending))
+        $this->actingAs($admin)->get(route('devices.register.create', $pending))
             ->assertRedirect(route('devices.index'))->assertSessionHas('status', 'pending-gone');
-        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm())
+        $this->actingAs($admin)->post(route('devices.register.store', $pending), $this->acForm())
             ->assertRedirect(route('devices.index'))->assertSessionHas('status', 'pending-gone');
 
         $this->actingAs($admin)->get(route('devices.index'))->assertOk()
@@ -215,7 +229,7 @@ class AdoptionTest extends TestCase
     {
         $pending = $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5]]);
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
-        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm());
+        $this->actingAs($admin)->post(route('devices.register.store', $pending), $this->acForm());
         $device = Device::query()->sole();
 
         $this->actingAs($admin)->get(route('devices.edit', $device))->assertOk()
@@ -231,12 +245,12 @@ class AdoptionTest extends TestCase
         $pending = $this->hello();
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
-        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm(['name' => '']))
+        $this->actingAs($admin)->post(route('devices.register.store', $pending), $this->acForm(['name' => '']))
             ->assertSessionHasErrors('name');
         $this->assertCount(0, $this->calls);
 
         Device::query()->create(['identifier' => 'AC-SERVER-01', 'name' => 'x', 'device_type' => 'x', 'is_enabled' => true]);
-        $this->actingAs($admin)->post(route('devices.adopt.store', $pending), $this->acForm(['identifier' => 'AC-SERVER-01', 'name' => 'AC Ruang Server Lt. 2 / "B"']))
+        $this->actingAs($admin)->post(route('devices.register.store', $pending), $this->acForm(['identifier' => 'AC-SERVER-01', 'name' => 'AC Ruang Server Lt. 2 / "B"']))
             ->assertRedirect();
         $device = Device::query()->where('name', 'AC Ruang Server Lt. 2 / "B"')->sole();
         $this->assertStringStartsWith('dev-', $device->identifier);
@@ -272,7 +286,7 @@ class AdoptionTest extends TestCase
         $pending = $this->hello();
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
-            ->post(route('devices.adopt.store', $pending), ['target' => (string) $device->id])
+            ->post(route('devices.register.store', $pending), ['target' => (string) $device->id])
             ->assertRedirect();
 
         $device->refresh();
@@ -285,7 +299,7 @@ class AdoptionTest extends TestCase
     {
         $pending = $this->hello();
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
-            ->post(route('devices.adopt.store', $pending), [
+            ->post(route('devices.register.store', $pending), [
                 'target' => 'new', 'name' => 'Jalur oksigen', 'onewire_pin' => '4',
                 'location' => 'Ruang uji', 'interval_seconds' => '2', 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [['sensor_type_id' => (string) $this->analogType(), 'label' => 'O2 utama', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10',
@@ -327,7 +341,7 @@ class AdoptionTest extends TestCase
         $channel = ['sensor_type_id' => (string) $this->analogType(), 'label' => 'A', 'pin' => '34', 'unit' => 'bar', 'min' => '0', 'max' => '10', 'v_min' => '0.5', 'v_max' => '4.5', 'divider' => '1.5'];
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
-            ->post(route('devices.adopt.store', $pending), [
+            ->post(route('devices.register.store', $pending), [
                 'target' => 'new', 'name' => 'P', 'onewire_pin' => '4', 'location' => 'Ruang uji', 'interval_seconds' => '2',
                 'confirm_seconds' => '3', 'clear_seconds' => '3', 'online_timeout_seconds' => '120',
                 'channels' => [$channel, $channel + [], array_merge($channel, ['pin' => '25', 'v_max' => '0.2'])],

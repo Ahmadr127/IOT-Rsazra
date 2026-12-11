@@ -88,7 +88,7 @@ class RegistrationProbationTest extends TestCase
 
     private function register(array $overrides = []): Device
     {
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $this->hello()), $this->form($overrides))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $this->hello()), $this->form($overrides))
             ->assertSessionHasNoErrors();
 
         return Device::query()->with('channels')->sole();
@@ -121,8 +121,8 @@ class RegistrationProbationTest extends TestCase
     {
         $pending = $this->hello(probes: []);
 
-        $this->actingAs($this->admin())->from(route('devices.adopt.create', $pending))
-            ->post(route('devices.adopt.store', $pending), $this->form(['channels' => []]))
+        $this->actingAs($this->admin())->from(route('devices.register.create', $pending))
+            ->post(route('devices.register.store', $pending), $this->form(['channels' => []]))
             ->assertSessionHasErrors(['channels' => DeviceSetup::NO_SENSOR_MESSAGE]);
 
         $this->assertSame(0, Device::query()->count());
@@ -207,10 +207,10 @@ class RegistrationProbationTest extends TestCase
         $this->actingAs($this->admin())->get(route('devices.index'))->assertOk()
             ->assertSee('Pendaftaran dibatalkan: Tidak ada sensor terbaca, cek kabel/pin')
             ->assertSee('sebelumnya Ruang obat')
-            ->assertSee(route('devices.adopt.create', $back));
+            ->assertSee(route('devices.register.create', $back));
 
         // Fixed and registered again: the old reason goes.
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $back), $this->form())->assertSessionHasNoErrors();
+        $this->actingAs($this->admin())->post(route('devices.register.store', $back), $this->form())->assertSessionHasNoErrors();
         $this->assertSame(0, RegistrationCancellation::query()->count());
     }
 
@@ -300,7 +300,7 @@ class RegistrationProbationTest extends TestCase
 
         // "Gantikan papan": an existing record with history is never cancelled.
         $other = $this->hello(str_repeat('c', 32));
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $other), ['target' => (string) $disabled->id]);
+        $this->actingAs($this->admin())->post(route('devices.register.store', $other), ['target' => (string) $disabled->id]);
         $this->assertFalse($disabled->fresh()->onProbation());
     }
 

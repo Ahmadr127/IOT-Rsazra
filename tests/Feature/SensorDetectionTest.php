@@ -99,7 +99,7 @@ class SensorDetectionTest extends TestCase
         $pending = $this->hello();
         $this->assertSame([['pin' => 25, 'model' => 'AM2301/DHT22', 't' => 26.1, 'h' => 61.4]], $pending->hardware['dht']);
 
-        $response = $this->actingAs($this->admin())->get(route('devices.adopt.create', $pending))->assertOk()
+        $response = $this->actingAs($this->admin())->get(route('devices.register.create', $pending))->assertOk()
             ->assertSee('Ditemukan:')->assertSee('2× DS18B20, 1× AM2301/DHT22')
             ->assertSee('Pengaturan tambahan (opsional)')->assertSee('Deteksi ulang')
             // The old manual check against the serial monitor is gone.
@@ -118,7 +118,7 @@ class SensorDetectionTest extends TestCase
         $this->assertSame('61.4 %RH', $rows[3]['reading']);
 
         // Name -> Daftarkan: the prefilled form is all it takes.
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->formData($rows))->assertRedirect();
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->formData($rows))->assertRedirect();
         $device = Device::query()->where('name', 'Ruang server')->sole();
         $this->assertSame(['s1', 's2', 's3', 's4'], $device->channels->pluck('key')->all());
         $this->assertSame(['ds18b20', 'ds18b20', 'dht', 'dht'], $device->channels->pluck('type')->all());
@@ -134,11 +134,11 @@ class SensorDetectionTest extends TestCase
         // Analog and digital sensors cannot be detected: they are never pre-added.
         $pending = $this->hello(['probes' => [], 'dht' => []]);
 
-        $response = $this->actingAs($this->admin())->get(route('devices.adopt.create', $pending))->assertOk()
+        $response = $this->actingAs($this->admin())->get(route('devices.register.create', $pending))->assertOk()
             ->assertSee('Tidak ada sensor terdeteksi')->assertSee('tambahkan manual di Pengaturan tambahan');
         $this->assertSame([], $response->viewData('form')['channels']);
 
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->formData([]))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->formData([]))
             ->assertSessionHasErrors('channels');
         $this->assertSame(0, Device::query()->count());
     }
@@ -148,7 +148,7 @@ class SensorDetectionTest extends TestCase
         $pending = $this->hello(['dht' => null], '2.3.2');
         $this->assertArrayNotHasKey('dht', $pending->hardware);
 
-        $response = $this->actingAs($this->admin())->get(route('devices.adopt.create', $pending))->assertOk()
+        $response = $this->actingAs($this->admin())->get(route('devices.register.create', $pending))->assertOk()
             ->assertSee('belum mencari sensor AM2301/DHT22');
         $this->assertSame(['Suhu 1', 'Suhu 2'], array_column($response->viewData('form')['channels'], 'label'));
     }
@@ -204,18 +204,18 @@ class SensorDetectionTest extends TestCase
             'settings' => ['pull' => 'up', 'active_low' => false, 'on_label' => 'Terbuka', 'off_label' => 'Tertutup', 'alarm_when' => 'on']]);
         $row = ['sensor_type_id' => $hum, 'driver' => 'dht', 'label' => 'K', 'unit' => '%RH', 'pin' => 25, 'measure' => 'humidity'];
 
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->formData([
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->formData([
             $row, $row,
             array_merge($row, ['pin' => 4]),
         ]))->assertSessionHasErrors(['channels.1.pin', 'channels.2.pin']);
 
         $data = $this->formData([array_merge($row, ['pin' => 26])]);
         $data['channels'][] = ['sensor_type_id' => (string) $digital->id, 'label' => 'Pintu', 'pin' => '26', 'pull' => 'up', 'active_low' => '0', 'on_label' => 'Terbuka', 'off_label' => 'Tertutup'];
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $data)->assertSessionHasErrors('channels.1.pin');
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $data)->assertSessionHasErrors('channels.1.pin');
 
         // A board on old firmware cannot read DHT sensors.
         $old = $this->hello(['dht' => null], '2.3.2');
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $old), $this->formData([$row]))->assertSessionHasErrors('channels.0.sensor_type_id');
+        $this->actingAs($this->admin())->post(route('devices.register.store', $old), $this->formData([$row]))->assertSessionHasErrors('channels.0.sensor_type_id');
         $this->assertSame(0, Device::query()->count());
     }
 
@@ -237,7 +237,7 @@ class SensorDetectionTest extends TestCase
         $device->forceFill(['adopted_at' => now()])->save();
         $pending = $this->hello();
 
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), ['target' => (string) $device->id])
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), ['target' => (string) $device->id])
             ->assertRedirect(route('devices.edit', $device))->assertSessionHas('status', 'device-adopted-needs-setup');
     }
 }

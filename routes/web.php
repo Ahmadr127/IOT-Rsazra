@@ -23,8 +23,11 @@ $pendingGone = fn () => redirect()->route('devices.index')->with('status', 'pend
 
 Route::middleware('auth')->group(function () use ($pendingGone) {
     Route::get('/devices', [DeviceController::class, 'index'])->middleware('permission:devices.view')->name('devices.index');
-    Route::get('/devices/pending/{pending}/adopt', [DeviceController::class, 'adoptForm'])->middleware('permission:devices.manage')->name('devices.adopt.create')->missing($pendingGone);
-    Route::post('/devices/pending/{pending}/adopt', [DeviceController::class, 'adopt'])->middleware('permission:devices.manage')->name('devices.adopt.store')->missing($pendingGone);
+    Route::get('/devices/pending/{pending}/register', [DeviceController::class, 'adoptForm'])->middleware('permission:devices.manage')->name('devices.register.create')->missing($pendingGone);
+    Route::post('/devices/pending/{pending}/register', [DeviceController::class, 'adopt'])->middleware('permission:devices.manage')->name('devices.register.store')->missing($pendingGone);
+    // Old URL from before the rename. 307 keeps POST + form data, so a tab
+    // opened on the old page can still submit.
+    Route::redirect('/devices/pending/{pending}/adopt', '/devices/pending/{pending}/register', 307);
     Route::get('/devices/pending/{pending}/detection', [DeviceController::class, 'pendingDetection'])->middleware('permission:devices.manage')->name('devices.pending.detection')->missing(fn () => response()->json(['gone' => true], 404));
     Route::patch('/devices/pending/{pending}/ignore', [DeviceController::class, 'ignore'])->middleware('permission:devices.manage')->name('devices.pending.ignore')->missing($pendingGone);
     Route::get('/devices/{device}', [DeviceController::class, 'show'])->middleware('permission:devices.view')->name('devices.show');

@@ -57,7 +57,7 @@
                                         <td class="col-actions">
                                             <form method="POST" action="{{ route('devices.pending.ignore', $p) }}" class="inline">@csrf @method('PATCH')<input type="hidden" name="ignored" value="1"><button type="submit" class="text-xs text-zinc-500 hover:text-zinc-900">Abaikan</button></form>
                                             @if ($active)
-                                                <a href="{{ route('devices.adopt.create', $p) }}" class="btn-primary ml-2">Daftarkan</a>
+                                                <a href="{{ route('devices.register.create', $p) }}" class="btn-primary ml-2">Daftarkan</a>
                                             @else
                                                 <span class="ml-2 text-xs text-zinc-500" title="Papan ini tidak mengirim kabar lebih dari {{ \App\Models\PendingDevice::ACTIVE_SECONDS }} detik: mati, dicabut, atau sudah dipasang ulang dengan kode baru.">Tidak aktif</span>
                                             @endif

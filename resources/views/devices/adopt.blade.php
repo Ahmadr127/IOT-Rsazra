@@ -10,7 +10,7 @@
         <p class="notice-warn mb-4 text-sm">Papan ini sebelumnya terhubung sebagai <b>{{ $previous->name }}</b>. Untuk menyambungkannya kembali (riwayat tetap), buka Pengaturan tambahan dan pilih "Gantikan papan {{ $previous->name }}".</p>
     @endif
 
-    <form method="POST" action="{{ route('devices.adopt.store', $pending) }}" class="panel"
+    <form method="POST" action="{{ route('devices.register.store', $pending) }}" class="panel"
           x-data="{ target: @js((string) old('target', 'new')) }">
         @csrf
         <div class="panel-head"><h2 class="panel-title">Papan baru · kode <span class="font-mono">{{ $pending->code }}</span></h2>

@@ -161,7 +161,7 @@ class UsbAgentTest extends TestCase
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
             ->assertSee('COM7')->assertSee('Kosong / firmware lain')
             ->assertSee('Menunggu pendaftaran')->assertSee('AB12')
-            ->assertSee(route('devices.adopt.create', $pending));
+            ->assertSee(route('devices.register.create', $pending));
     }
 
     public function test_installed_board_that_never_reaches_the_server_says_why(): void
@@ -178,7 +178,7 @@ class UsbAgentTest extends TestCase
 
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
             ->assertSee('papan tidak bisa menjangkau server')->assertSee('Ryann')->assertSee('server-iot.local')
-            ->assertDontSee(route('devices.adopt.create', $old));
+            ->assertDontSee(route('devices.register.create', $old));
     }
 
     public function test_install_sends_firmware_and_settings_to_the_agent_not_retained(): void

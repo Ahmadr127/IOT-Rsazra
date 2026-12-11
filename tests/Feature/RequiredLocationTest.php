@@ -95,20 +95,20 @@ class RequiredLocationTest extends TestCase
         $door = $this->doorType();
         $pending = $this->hello();
 
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->form([$this->digitalRow($door)], ['location' => '']))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->form([$this->digitalRow($door)], ['location' => '']))
             ->assertSessionHasErrors(['location' => 'lokasi wajib diisi.']);
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->form([$this->digitalRow($door)], ['location' => '   ']))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->form([$this->digitalRow($door)], ['location' => '   ']))
             ->assertSessionHasErrors('location');
         $this->assertSame(0, Device::query()->count());
 
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->form([$this->digitalRow($door)]))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->form([$this->digitalRow($door)]))
             ->assertSessionHasNoErrors();
         $this->assertSame('Gedung B Lt 1', Device::query()->sole()->location);
     }
 
     public function test_form_shows_location_next_to_the_name_as_required(): void
     {
-        $html = $this->actingAs($this->admin())->get(route('devices.adopt.create', $this->hello()))->assertOk()->getContent();
+        $html = $this->actingAs($this->admin())->get(route('devices.register.create', $this->hello()))->assertOk()->getContent();
 
         $this->assertMatchesRegularExpression('/<input[^>]*id="location"[^>]*required/s', $html);
         // Outside "Pengaturan tambahan", which starts at its <details>.
@@ -139,7 +139,7 @@ class RequiredLocationTest extends TestCase
     {
         $door = $this->doorType();
 
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $this->hello()), $this->form([$this->digitalRow($door)]))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $this->hello()), $this->form([$this->digitalRow($door)]))
             ->assertSessionHasNoErrors();
         $device = Device::query()->sole();
         // Still reserved on the board: GPIO4 for a new device.
@@ -163,11 +163,11 @@ class RequiredLocationTest extends TestCase
     {
         $pending = $this->hello();
 
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->form([$this->oneWireRow()]))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->form([$this->oneWireRow()]))
             ->assertSessionHasErrors('onewire_pin');
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->form([$this->oneWireRow()], ['onewire_pin' => '99']))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->form([$this->oneWireRow()], ['onewire_pin' => '99']))
             ->assertSessionHasErrors('onewire_pin');
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $pending), $this->form([$this->oneWireRow()], ['onewire_pin' => '13']))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $pending), $this->form([$this->oneWireRow()], ['onewire_pin' => '13']))
             ->assertSessionHasNoErrors();
         $this->assertSame(13, Device::query()->sole()->onewire_pin);
     }

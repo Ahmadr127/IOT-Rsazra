@@ -115,7 +115,7 @@ class SensorTypeTest extends TestCase
     public function test_a_used_type_cannot_be_deleted_or_change_driver(): void
     {
         $door = $this->doorType();
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $this->hello()), $this->sensorsForm([
+        $this->actingAs($this->admin())->post(route('devices.register.store', $this->hello()), $this->sensorsForm([
             ['sensor_type_id' => (string) $door->id, 'label' => 'Pintu', 'pin' => '27', 'pull' => 'up', 'active_low' => '0',
                 'on_label' => 'Terbuka', 'off_label' => 'Tertutup', 'alarm_when' => 'on'],
         ]))->assertRedirect();
@@ -151,9 +151,9 @@ class SensorTypeTest extends TestCase
         $temp = SensorType::query()->where('driver', 'ds18b20')->sole();
         $admin = $this->admin();
 
-        $this->actingAs($admin)->get(route('devices.adopt.create', $this->hello()))->assertOk()->assertSee('Saklar pintu');
+        $this->actingAs($admin)->get(route('devices.register.create', $this->hello()))->assertOk()->assertSee('Saklar pintu');
 
-        $this->actingAs($admin)->post(route('devices.adopt.store', PendingDevice::query()->sole()), $this->sensorsForm([
+        $this->actingAs($admin)->post(route('devices.register.store', PendingDevice::query()->sole()), $this->sensorsForm([
             ['sensor_type_id' => (string) $temp->id, 'label' => 'Suhu rak', 'rom' => '28b641dc0000009c', 'unit' => '°C', 'rule_max' => '30'],
             ['sensor_type_id' => (string) $door->id, 'label' => 'Pintu', 'pin' => '27', 'pull' => 'up', 'active_low' => '1',
                 'on_label' => 'Terbuka', 'off_label' => 'Tertutup', 'alarm_when' => 'on'],
@@ -190,7 +190,7 @@ class SensorTypeTest extends TestCase
         $digital = fn (string $pin, string $pull = 'up') => ['sensor_type_id' => (string) $door->id, 'label' => 'D', 'pin' => $pin, 'pull' => $pull,
             'active_low' => '0', 'on_label' => 'A', 'off_label' => 'B', 'alarm_when' => ''];
 
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $this->hello()), $this->sensorsForm([
+        $this->actingAs($this->admin())->post(route('devices.register.store', $this->hello()), $this->sensorsForm([
             ['sensor_type_id' => (string) $temp->id, 'label' => 'T', 'rom' => '', 'unit' => '°C'],
             $digital('4'),            // the DS18B20 data pin
             $digital('34'),           // no internal pull-up
@@ -199,7 +199,7 @@ class SensorTypeTest extends TestCase
 
         // Firmware 2.0.0 has no digital driver.
         PendingDevice::query()->delete();
-        $this->actingAs($this->admin())->post(route('devices.adopt.store', $this->hello('2.0.0')), $this->sensorsForm([$digital('27')]))
+        $this->actingAs($this->admin())->post(route('devices.register.store', $this->hello('2.0.0')), $this->sensorsForm([$digital('27')]))
             ->assertSessionHasErrors('channels.0.sensor_type_id');
         $this->assertSame(0, Device::query()->count());
     }

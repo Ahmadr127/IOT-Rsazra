@@ -154,7 +154,7 @@
                                         <button type="button" class="btn-primary whitespace-nowrap" data-install-toggle="{{ $panelId }}" aria-controls="{{ $panelId }}">Pasang &amp; daftarkan</button>
                                     @endif
                                     @if ($info['pending']?->isActive())
-                                        <a href="{{ route('devices.adopt.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
+                                        <a href="{{ route('devices.register.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
                                     @endif
                                     @if ($canSend && $info['can_install'] && $firmware)
                                         {{-- "Pasang ulang" only for a board that is really registered; anything else is a fresh install. --}}
