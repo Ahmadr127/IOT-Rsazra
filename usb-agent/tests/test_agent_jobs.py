@@ -75,6 +75,47 @@ class AgentJobTest(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 10)
         self.assertIn("Flash dihentikan", str(caught.exception))
 
+    def test_two_ports_installing_at_once_download_the_firmware_once(self):
+        import hashlib
+
+        data = b"\xe9firmware" * 100
+        sha = hashlib.sha256(data).hexdigest()
+        downloads = []
+
+        class Response:
+            def __enter__(self):
+                downloads.append(1)
+                time.sleep(0.2)  # long enough for the other port to arrive meanwhile
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return data
+
+        other = PortState("COM8", 0x10C4, 0xEA60, "CP210x", None, "")
+        self.agent.ports["COM8"] = other
+        paths, errors = [], []
+
+        def fetch(state):
+            try:
+                paths.append(self.agent.fetch_firmware(state, {"version": "2.4.1", "sha256": sha}))
+            except Exception as error:  # noqa: BLE001 - the test reports it
+                errors.append(error)
+
+        with mock.patch.object(azra_agent.urllib.request, "urlopen", return_value=Response()):
+            threads = [threading.Thread(target=fetch, args=(s,)) for s in (self.state, other)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+
+        self.assertEqual([], errors)
+        self.assertEqual(1, len(downloads))
+        self.assertEqual(1, len(set(paths)))
+        self.assertEqual(data, paths[0].read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

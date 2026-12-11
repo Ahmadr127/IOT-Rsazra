@@ -477,4 +477,57 @@ class UsbInstallRegisterTest extends TestCase
         $this->assertSame(['checking', 'Sudah didaftarkan manual.'], [$intent->status, $intent->message]);
         $this->assertSame(1, Device::query()->count());
     }
+
+    public function test_two_ports_install_and_register_at_the_same_time_each_board_under_its_own_name(): void
+    {
+        $board = fn (string $port, ?array $hello, ?array $job, string $state) => ['port' => $port, 'chip' => 'CP210x', 'state' => $state, 'hello' => $hello, 'job' => $job];
+        $both = fn (array $a, array $b) => app(UsbAgents::class)->recordPorts($this->agent->identifier, json_encode(['ports' => [$a, $b]]));
+        $both($board('COM7', null, null, 'unknown'), $board('COM8', null, null, 'unknown'));
+        $this->agent->refresh();
+
+        $admin = $this->admin();
+        $this->actingAs($admin)->post(route('usb.install-register', $this->agent), ['port' => 'COM7', 'name' => 'AC Lantai 1', 'location' => 'Gedung A Lt 1'])->assertSessionHas('status');
+        $this->actingAs($admin)->post(route('usb.install-register', $this->agent), ['port' => 'COM8', 'name' => 'AC Lantai 2', 'location' => 'Gedung A Lt 2'])->assertSessionHas('status');
+        // The second click does not replace the first: one open click per port.
+        $this->assertSame(['COM7', 'COM8'], UsbInstallIntent::query()->open()->orderBy('port')->pluck('port')->all());
+        $this->assertSame(2, collect($this->calls)->filter(fn ($c) => $c[0] === 'publish' && str_ends_with($c[1], '/cmd'))->count());
+
+        // Both flashes finish; each board answers on its own port.
+        $done = fn (string $mac, string $code) => ['mac' => $mac, 'fw' => '2.4.1', 'adopted' => false, 'configured' => true, 'device_id' => '', 'code' => $code, 'wifi_ssid' => 'RS-AZRA'];
+        $job = ['kind' => 'install', 'step' => 'done', 'progress' => 100, 'message' => 'Selesai', 'ok' => true, 'at' => time()];
+        $both($board('COM7', null, ['step' => 'queued', 'ok' => null] + $job, 'working'), $board('COM8', null, ['step' => 'queued', 'ok' => null] + $job, 'working'));
+        $both($board('COM7', $done('AA:BB:CC:00:00:07', '0007'), $job, 'azra'), $board('COM8', $done('AA:BB:CC:00:00:08', '0008'), $job, 'azra'));
+        $installs = app(UsbInstalls::class);
+        $installs->advance();
+
+        // Lobby hellos arrive in the other order; each still goes to its own click by MAC + code.
+        $this->hello('0123456789abcdef0123456789ab0008', 'AA:BB:CC:00:00:08', [['rom' => self::ROM_B, 't' => 18.25]]);
+        $this->hello('0123456789abcdef0123456789ab0007', 'AA:BB:CC:00:00:07', [['rom' => self::ROM_A, 't' => 24.5]]);
+        $installs->advance();
+
+        $devices = Device::query()->with('channels')->orderBy('name')->get();
+        $this->assertSame(['AC Lantai 1', 'AC Lantai 2'], $devices->pluck('name')->all());
+        $this->assertSame(['Gedung A Lt 1', 'Gedung A Lt 2'], $devices->pluck('location')->all());
+        $this->assertSame(['AA:BB:CC:00:00:07', 'AA:BB:CC:00:00:08'], $devices->pluck('mac_address')->all());
+        $this->assertSame([self::ROM_A, self::ROM_B], $devices->map(fn ($d) => $d->channels->sole()->settings['rom'])->all());
+        $this->assertSame(['checking', 'checking'], UsbInstallIntent::query()->orderBy('port')->pluck('status')->all());
+        $this->assertSame($devices->pluck('id')->all(), UsbInstallIntent::query()->orderBy('port')->pluck('device_id')->all());
+    }
+
+    public function test_usb_page_gives_each_port_its_own_panel(): void
+    {
+        app(UsbAgents::class)->recordPorts($this->agent->identifier, json_encode(['ports' => [
+            ['port' => 'COM7', 'chip' => 'CP210x', 'state' => 'unknown', 'hello' => null, 'job' => null],
+            ['port' => 'COM8', 'chip' => 'CP210x', 'state' => 'unknown', 'hello' => null, 'job' => null],
+        ]]));
+
+        $html = $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()->getContent();
+        foreach (['com7', 'com8'] as $slug) {
+            $panel = 'install-panel-'.$this->agent->id.'-'.$slug;
+            $this->assertStringContainsString('data-port-row="'.$panel.'"', $html);
+            $this->assertStringContainsString('id="'.$panel.'"', $html);
+            $this->assertStringContainsString('data-install-toggle="'.$panel.'"', $html);
+            $this->assertStringContainsString('id="install-name-'.$this->agent->id.'-'.$slug.'"', $html);
+        }
+    }
 }

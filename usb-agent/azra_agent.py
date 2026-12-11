@@ -186,6 +186,9 @@ class Agent:
         self.publish_needed = threading.Event()
         self.firmware_dir = Path(os.environ.get("LOCALAPPDATA", app_dir())) / "AzraAgent" / "firmware"
         self.firmware_dir.mkdir(parents=True, exist_ok=True)
+        # Installs on several ports run at the same time; only one of them
+        # downloads and writes the shared firmware file, the others reuse it.
+        self.firmware_lock = threading.Lock()
         self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"{self.agent_id}-{os.urandom(4).hex()}")
         self.mqtt.username_pw_set(self.agent_id, config["token"])
         self.mqtt.will_set(f"{self.base}/status", "offline", qos=1, retain=True)
@@ -386,8 +389,12 @@ class Agent:
         if not re.fullmatch(r"[0-9a-f]{64}", sha):
             raise RuntimeError("Website tidak mengirim checksum firmware")
         path = self.firmware_dir / f"azra-{sha}.bin"
-        if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == sha:
-            return path
+        with self.firmware_lock:
+            if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == sha:
+                return path
+            return self.download_firmware(state, firmware, sha, path)
+
+    def download_firmware(self, state: PortState, firmware: dict[str, Any], sha: str, path: Path) -> Path:
         self.set_job(state, "install", "download", 0, f"Mengunduh firmware {firmware.get('version', '')}...")
         url = self.config["website_url"].rstrip("/") + "/agent-api/firmware"
         request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.config['token']}", "X-Agent-Id": self.agent_id})

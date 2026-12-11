@@ -58,25 +58,69 @@
             });
 
             // "Pasang & daftarkan" panels: opened by the row button, closed by Batal or Esc.
-            // The open ones are remembered so the 2 s refresh does not close them.
-            const openPanels = new Set();
+            // Every port has its own entry (open + typed name/location), keyed by panel id
+            // (agent + port), so several panels can be filled at once. Opening, closing or
+            // refreshing one row never touches another. Kept in sessionStorage: the other
+            // panels survive the page reload after "Mulai pasang" / "Pasang" on one port.
+            // An entry ends on Batal/Esc, when its own port sends a form, or when the
+            // port leaves the list.
+            const STORE = 'usb-install-panels';
+            const panels = new Map();
+            try {
+                Object.entries(JSON.parse(sessionStorage.getItem(STORE) || '{}')).forEach(([id, entry]) => panels.set(id, entry));
+            } catch (error) { /* broken entry: start empty */ }
+            function save() {
+                try { sessionStorage.setItem(STORE, JSON.stringify(Object.fromEntries(panels))); } catch (error) { /* storage full or off */ }
+            }
+            function fieldsOf(panel) {
+                return [...panel.querySelectorAll('input[data-keep]')];
+            }
+            // Puts the remembered state onto the panels in `root` (the page, or a refreshed copy).
+            function apply(root) {
+                root.querySelectorAll('[data-install-panel]').forEach((panel) => {
+                    let entry = panels.get(panel.id);
+                    if (!entry && !panel.hidden) {
+                        // Opened by the server (form sent back with an error): adopt its values.
+                        entry = { open: true, values: Object.fromEntries(fieldsOf(panel).map((f) => [f.name, f.value])) };
+                        panels.set(panel.id, entry);
+                    }
+                    panel.hidden = !entry?.open;
+                    if (entry) fieldsOf(panel).forEach((field) => { if (typeof entry.values?.[field.name] === 'string') field.value = entry.values[field.name]; });
+                    root.querySelectorAll(`[data-install-toggle="${CSS.escape(panel.id)}"]`).forEach((b) => b.setAttribute('aria-expanded', entry?.open ? 'true' : 'false'));
+                });
+                // A port that left the list takes its entry with it. While the port is still
+                // there (even busy, without a panel) the entry waits for the panel to return.
+                [...panels.keys()].forEach((id) => {
+                    if (!root.querySelector(`[data-port-row="${CSS.escape(id)}"]`)) panels.delete(id);
+                });
+                save();
+            }
             function setPanel(id, open) {
                 const panel = document.getElementById(id);
-                if (!panel) { openPanels.delete(id); return; }
-                panel.hidden = !open;
-                document.querySelectorAll(`[data-install-toggle="${CSS.escape(id)}"]`).forEach((b) => b.setAttribute('aria-expanded', open ? 'true' : 'false'));
+                if (!panel) { panels.delete(id); save(); return; }
                 if (open) {
-                    openPanels.add(id);
-                    panel.querySelector('input[name="name"]')?.focus();
+                    panels.set(id, { open: true, values: panels.get(id)?.values ?? {} });
                 } else {
-                    openPanels.delete(id);
-                    panel.querySelectorAll('input[data-keep]').forEach((field) => { field.value = ''; });
+                    panels.delete(id);
+                    fieldsOf(panel).forEach((field) => { field.value = ''; });
                 }
+                save();
+                apply(document);
+                if (open) panel.querySelector('input[name="name"]')?.focus();
             }
-            document.querySelectorAll('[data-install-panel]:not([hidden])').forEach((panel) => openPanels.add(panel.id));
+            apply(document);
+            document.addEventListener('input', (event) => {
+                const field = event.target.closest?.('input[data-keep]');
+                const panel = field?.closest('[data-install-panel]');
+                if (!panel) return;
+                const entry = panels.get(panel.id) ?? { open: true, values: {} };
+                entry.values = { ...entry.values, [field.name]: field.value };
+                panels.set(panel.id, entry);
+                save();
+            });
             document.addEventListener('click', (event) => {
                 const toggle = event.target.closest('[data-install-toggle]');
-                if (toggle) setPanel(toggle.dataset.installToggle, document.getElementById(toggle.dataset.installToggle)?.hidden ?? false);
+                if (toggle) setPanel(toggle.dataset.installToggle, !panels.get(toggle.dataset.installToggle)?.open);
                 const cancel = event.target.closest('[data-install-cancel]');
                 if (cancel) setPanel(cancel.dataset.installCancel, false);
             });
@@ -91,6 +135,13 @@
                 const empty = [...panel.querySelectorAll('input[required]')].find((f) => f.value.trim() === '');
                 if (empty) { event.preventDefault(); empty.value = ''; empty.reportValidity(); }
             }, true);
+            // A form really sent for a port (Mulai pasang, Pasang, Kirim setting) ends that
+            // port's entry only; a refused "Mulai pasang" comes back filled from the server.
+            document.addEventListener('submit', (event) => {
+                if (event.defaultPrevented) return;
+                const id = event.target.closest('[data-install-panel]')?.id ?? event.target.closest('[data-port-row]')?.dataset.portRow;
+                if (id && panels.delete(id)) save();
+            });
 
             let busy = false;
             async function refresh() {
@@ -106,16 +157,11 @@
                     const next = new DOMParser().parseFromString(await response.text(), 'text/html').getElementById('usb-agents');
                     const current = document.getElementById('usb-agents');
                     if (!next || !current) return;
-                    // Names typed into "Pasang & daftarkan" survive the swap, focus and caret included.
+                    // Every port's panel keeps its open state and typed values (see apply),
+                    // the focused field keeps focus and caret.
                     const focused = document.activeElement;
-                    current.querySelectorAll('input[data-keep]').forEach((field) => {
-                        const twin = next.querySelector('#' + CSS.escape(field.id));
-                        if (twin && field.value !== '') twin.value = field.value;
-                    });
                     const fresh = document.importNode(next, true);
-                    // Keep open panels open (a port that left, or now has no Pasang & daftarkan, drops out).
-                    fresh.querySelectorAll('[data-install-panel]').forEach((panel) => { panel.hidden = !openPanels.has(panel.id); });
-                    openPanels.forEach((id) => { if (!fresh.querySelector('#' + CSS.escape(id))) openPanels.delete(id); });
+                    apply(fresh);
                     current.replaceWith(fresh);
                     if (focused && focused.matches('input[data-keep]') && current.contains(focused)) {
                         const twin = document.getElementById(focused.id);

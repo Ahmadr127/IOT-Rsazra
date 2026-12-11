@@ -67,7 +67,7 @@
                             }
                             $oneClick = $canSend && $info['can_install'] && $firmware && ! $intent?->isOpen() && $info['kind'] !== 'adopted';
                         @endphp
-                        <tr>
+                        <tr data-port-row="{{ $panelId }}">
                             <td class="whitespace-nowrap font-mono text-sm font-semibold">{{ $port['port'] }}<span class="block text-[0.625rem] font-normal text-zinc-500">{{ $port['chip'] ?? '' }}</span></td>
                             <td class="font-mono text-xs text-zinc-600">
                                 @if ($hello)
@@ -188,7 +188,8 @@
                         @if ($oneClick)
                             {{-- "Pasang & daftarkan": flash, then register under this name and location when the board shows up.
                                  Not offered for a registered board: Pasang ulang first (it asks), then register.
-                                 Open/closed state survives the page's 2 s refresh (see usb/index). --}}
+                                 Each port's open state and typed values are its own and survive the 2 s refresh
+                                 and page reloads (see usb/index), so several ports can be filled at once. --}}
                             <tr id="{{ $panelId }}" class="bg-azra-50/60" data-install-panel @if (old('port') !== $port['port']) hidden @endif>
                                 <td colspan="4" class="!py-3">
                                     <form method="POST" action="{{ route('usb.install-register', $agent) }}" class="flex flex-wrap items-end gap-3">
