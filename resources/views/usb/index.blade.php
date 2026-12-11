@@ -143,9 +143,31 @@
                 if (id && panels.delete(id)) save();
             });
 
+            // Fold-outs marked data-keep-open (the hidden registered boards per agent) come
+            // back closed from the server on every refresh; their open state is kept here by
+            // id, also across a reload (e.g. after reflashing a registered board).
+            const OPEN_STORE = 'usb-open-details';
+            let openDetails;
+            try { openDetails = new Set(JSON.parse(sessionStorage.getItem(OPEN_STORE) || '[]')); } catch (error) { openDetails = new Set(); }
+            function applyOpen(root) {
+                root.querySelectorAll('details[data-keep-open][id]').forEach((el) => { el.open = openDetails.has(el.id); });
+            }
+            applyOpen(document);
+            document.addEventListener('toggle', (event) => {
+                const el = event.target;
+                if (!(el instanceof HTMLDetailsElement) || !el.matches('[data-keep-open][id]') || !document.contains(el)) return;
+                if (el.open) openDetails.add(el.id); else openDetails.delete(el.id);
+                try { sessionStorage.setItem(OPEN_STORE, JSON.stringify([...openDetails])); } catch (error) { /* storage full or off */ }
+            }, true);
+            // No swap while a mouse button or finger is down: a click whose target is
+            // replaced between press and release is lost.
+            let pressing = false;
+            document.addEventListener('pointerdown', () => { pressing = true; }, true);
+            ['pointerup', 'pointercancel'].forEach((type) => document.addEventListener(type, () => { pressing = false; }, true));
+
             let busy = false;
             async function refresh() {
-                if (busy || document.hidden) return;
+                if (busy || document.hidden || pressing) return;
                 busy = true;
                 try {
                     const response = await fetch(window.location.href, {
@@ -162,6 +184,8 @@
                     const focused = document.activeElement;
                     const fresh = document.importNode(next, true);
                     apply(fresh);
+                    applyOpen(fresh);
+                    if (pressing) return;
                     current.replaceWith(fresh);
                     if (focused && focused.matches('input[data-keep]') && current.contains(focused)) {
                         const twin = document.getElementById(focused.id);

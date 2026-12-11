@@ -236,7 +236,8 @@
         @endif
         @if ($registered->isNotEmpty())
             {{-- Registered boards still plugged in: out of the way, but Pasang ulang stays possible. --}}
-            <details class="panel-body text-xs text-zinc-500">
+            {{-- id + data-keep-open: the 2 s refresh keeps it open or closed as the user left it. --}}
+            <details id="hidden-boards-{{ $agent->id }}" data-keep-open class="panel-body text-xs text-zinc-500">
                 <summary class="cursor-pointer hover:text-zinc-900">{{ $registered->count() }} papan terdaftar disembunyikan</summary>
                 <ul class="mt-2 space-y-2">
                     @foreach ($registered as $row)
