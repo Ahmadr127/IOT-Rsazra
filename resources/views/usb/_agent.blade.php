@@ -58,7 +58,7 @@
                             $fieldId = 'install-name-'.$agent->id.'-'.\Illuminate\Support\Str::slug($port['port']);
                             // The agent's USB snapshot is from right after flashing and still says
                             // "waiting"; a board just registered by Pasang & daftarkan is registered.
-                            if ($intent?->status === 'registered' && $intent->device && $hello
+                            if (in_array($intent?->status, ['registered', 'checking'], true) && $intent->device && $hello
                                 && strcasecmp($hello['mac'] ?? '', (string) $intent->mac_address) === 0) {
                                 $info = array_merge($info, ['kind' => 'adopted', 'device' => $intent->device, 'pending' => null, 'needs_confirm' => true, 'force' => true]);
                             }

@@ -10,7 +10,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 // under the typed name when it appears in the lobby (see App\Services\Usb\UsbInstalls).
 class UsbInstallIntent extends Model
 {
-    public const OPEN = ['flashing', 'waiting', 'detecting'];
+    // "checking": registered, on probation until a sensor sends a valid value
+    // (App\Services\RegistrationProbation); cancelled = failed on step register.
+    public const OPEN = ['flashing', 'waiting', 'detecting', 'checking'];
 
     protected $fillable = [
         'usb_agent_id', 'port', 'name', 'user_id', 'status', 'failed_step', 'message',

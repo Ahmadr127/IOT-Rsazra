@@ -20,7 +20,7 @@
             </li>
         @endforeach
     </ol>
-    @if ($intent->status === 'registered' && $intent->device)
+    @if (in_array($intent->status, ['registered', 'checking'], true) && $intent->device)
         <p class="mt-1.5 flex gap-3 text-xs">
             <a href="{{ route('devices.show', $intent->device) }}" class="font-medium text-azra-500 hover:underline">Lihat perangkat</a>
             <a href="{{ route('devices.edit', $intent->device) }}" class="font-medium text-azra-500 hover:underline">Ubah</a>

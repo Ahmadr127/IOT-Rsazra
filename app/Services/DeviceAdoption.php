@@ -6,6 +6,7 @@ use App\Events\DeviceUpdated;
 use App\Models\Device;
 use App\Models\DeviceChannel;
 use App\Models\PendingDevice;
+use App\Models\RegistrationCancellation;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Support\DeviceSetup;
 use Illuminate\Support\Facades\DB;
@@ -253,6 +254,8 @@ class DeviceAdoption
             // Another record that still holds this board's MAC lets go of it.
             Device::query()->where('mac_address', $pending->mac_address)->whereKeyNot($device->getKey() ?? 0)
                 ->update(['mac_address' => null]);
+            // Registered again: an earlier cancellation no longer applies.
+            RegistrationCancellation::query()->where('mac_address', $pending->mac_address)->delete();
 
             $configure($device);
             $device->forceFill([
@@ -297,7 +300,12 @@ class DeviceAdoption
     {
         $device = new Device(['identifier' => Device::newIdentifier()]);
 
-        return $this->adopt($pending, $device, fn (Device $d) => DeviceSetup::apply($d, $data, $enabled));
+        return $this->adopt($pending, $device, function (Device $d) use ($data, $enabled) {
+            DeviceSetup::apply($d, $data, $enabled);
+            // Must show a valid sensor value soon (App\Services\RegistrationProbation).
+            // A disabled device is not listened to, so it could never pass.
+            $d->forceFill(['probation_started_at' => $enabled ? now() : null, 'probation_until' => null]);
+        });
     }
 
     // "Lepas perangkat": the board forgets its login and returns to the lobby.
@@ -311,6 +319,8 @@ class DeviceAdoption
             'adopted_at' => null,
             'release_pending' => true,
             'connection_status' => 'offline',
+            'probation_started_at' => null,
+            'probation_until' => null,
         ])->save();
         DeviceUpdated::notify($device, 'event');
     }
@@ -392,6 +402,10 @@ class DeviceAdoption
     // Boards that stopped announcing (switched off, adopted elsewhere).
     public function prune(): int
     {
+        RegistrationCancellation::query()
+            ->where('cancelled_at', '<', now()->subHours(RegistrationCancellation::KEEP_HOURS))
+            ->delete();
+
         return PendingDevice::query()
             ->where('last_seen_at', '<', now()->subHours(PendingDevice::FORGET_AFTER_HOURS))
             ->delete();

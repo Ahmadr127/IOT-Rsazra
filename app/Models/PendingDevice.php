@@ -50,6 +50,12 @@ class PendingDevice extends Model
         return Device::query()->where('mac_address', $this->mac_address)->first();
     }
 
+    /** Why this board's last registration was cancelled (RegistrationProbation), if recent. */
+    public function cancellation(): ?RegistrationCancellation
+    {
+        return RegistrationCancellation::forMac($this->mac_address);
+    }
+
     /** @return list<array{rom: string, t: ?float}> */
     public function probes(): array
     {

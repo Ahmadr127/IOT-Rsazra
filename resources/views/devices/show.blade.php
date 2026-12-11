@@ -16,7 +16,7 @@
 
     <div class="space-y-4">
         @if (session('status') === 'device-adopted')
-            <div class="notice-ok">Papan berhasil didaftarkan. Papan menerima login dan pengaturan sensornya, lalu tersambung sebagai perangkat ini dalam beberapa detik.</div>
+            <div class="notice-ok">Papan berhasil didaftarkan. Papan menerima login dan pengaturan sensornya, lalu tersambung sebagai perangkat ini dalam beberapa detik. Bila dalam {{ \App\Services\RegistrationProbation::seconds() }} detik setelah tersambung tidak ada satu pun sensor yang terbaca, pendaftaran dibatalkan otomatis dan papan kembali ke "Perangkat baru menunggu".</div>
         @elseif (session('status') === 'device-updated')
             <div class="notice-ok">Perangkat diperbarui. Pengaturan sensor baru dikirim ke papan bila berubah.</div>
         @elseif (session('status') === 'device-released')

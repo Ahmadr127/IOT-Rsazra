@@ -41,9 +41,14 @@
                             <thead><tr><th>MAC</th><th>Kode</th><th>Firmware</th><th>Sensor terdeteksi</th><th>Pertama terlihat ({{ $tz }})</th><th>Terakhir terlihat</th><th class="col-actions">Aksi</th></tr></thead>
                             <tbody>
                                 @foreach ($waiting as $p)
-                                    @php $previous = $p->previousDevice(); $active = $p->isActive(); @endphp
+                                    @php $previous = $p->previousDevice(); $active = $p->isActive(); $cancelled = $p->cancellation(); @endphp
                                     <tr class="{{ $active ? '' : 'text-zinc-400 opacity-60' }}">
-                                        <td class="font-mono text-xs">{{ $p->mac_address }}@if ($previous)<span class="block text-[0.625rem] text-amber-700">sebelumnya {{ $previous->name }}</span>@endif</td>
+                                        <td class="font-mono text-xs">{{ $p->mac_address }}@if ($previous)<span class="block text-[0.625rem] text-amber-700">sebelumnya {{ $previous->name }}</span>@endif
+                                            @if ($cancelled)
+                                                <span class="block max-w-xs whitespace-normal font-sans text-xs font-medium text-red-700" data-cancelled-registration>Pendaftaran dibatalkan: {{ $cancelled->reason }}</span>
+                                                <span class="block font-sans text-[0.625rem] text-zinc-500">sebelumnya {{ $cancelled->device_name }}, {{ $cancelled->cancelled_at->inDisplayTz()->format('d/m H:i') }}</span>
+                                            @endif
+                                        </td>
                                         <td class="font-mono text-xs font-semibold">{{ $p->code }}</td>
                                         <td class="font-mono text-xs">{{ $p->firmware_version ?: '—' }}</td>
                                         <td class="text-xs text-zinc-600">{{ \App\Support\SensorDetection::fromHardware($p->hardware)->summary() ?: '—' }}</td>
@@ -89,7 +94,7 @@
                     <tbody>
                         @forelse ($devices as $device)
                             <tr>
-                                <td><a href="{{ route('devices.show', $device) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $device->name }}</a><span class="ml-2 font-mono text-[0.625rem] text-zinc-400">{{ $device->identifier }}</span>@if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
+                                <td><a href="{{ route('devices.show', $device) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $device->name }}</a><span class="ml-2 font-mono text-[0.625rem] text-zinc-400">{{ $device->identifier }}</span>@if ($device->onProbation())<span class="block text-xs text-amber-700" title="Bila dalam {{ \App\Services\RegistrationProbation::seconds() }} detik setelah papan tersambung tidak ada sensor yang terbaca, pendaftaran dibatalkan otomatis.">Baru terdaftar · menunggu nilai sensor pertama</span>@endif @if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
                                 <td><span class="tag">{{ $device->sensorSummary() }}</span></td>
                                 <td class="text-zinc-600">{{ $device->location ?: '—' }}</td>
                                 <td>@if ($device->release_pending)<span class="status status-offline">DILEPAS</span>@else<x-device.connection-badge :device="$device" live />@endif</td>

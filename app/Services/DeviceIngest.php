@@ -105,6 +105,7 @@ class DeviceIngest
         if (! $wasOnline) {
             $this->noteBackOnline($device, $now);
         }
+        RegistrationProbation::noteReading($device, $values);
         $rssi = $data['rssi'] ?? null;
         $device->forceFill([
             'live_state' => $state,
@@ -245,6 +246,7 @@ class DeviceIngest
         if ($online && ! $device->isOnline()) {
             $this->noteBackOnline($device, now());
         }
+        RegistrationProbation::noteConnection($device, $online);
         $device->forceFill(array_filter([
             'connection_status' => $online ? 'online' : 'offline',
             'last_seen_at' => $online ? now() : null,

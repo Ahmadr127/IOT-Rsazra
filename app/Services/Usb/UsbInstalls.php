@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\DeviceAdoption;
 use App\Services\HostWifi;
 use App\Services\ListenerHealth;
+use App\Services\RegistrationProbation;
 use App\Services\Settings;
 use App\Support\DeviceSetup;
 use App\Support\SensorDetection;
@@ -120,8 +121,10 @@ class UsbInstalls
                     'flashing' => $this->advanceFlashing($intent),
                     'waiting' => $this->advanceWaiting($intent),
                     'detecting' => $this->advanceDetecting($intent),
+                    'checking' => $this->advanceChecking($intent),
                 };
-                if ($intent->isOpen() && now()->gte($intent->expires_at)) {
+                // Registered already: the probation decides from here, not the clock of the click.
+                if ($intent->isOpen() && $intent->status !== 'checking' && now()->gte($intent->expires_at)) {
                     $this->fail($intent, $this->currentStep($intent), 'expired',
                         'Waktu habis ('.self::EXPIRE_MINUTES.' menit). Papan tidak didaftarkan otomatis; klik Pasang & daftarkan lagi atau daftarkan manual.');
                 }
@@ -254,6 +257,14 @@ class UsbInstalls
         if (! $settled) {
             return;
         }
+        // Never registered without a sensor. Analog/digital sensors cannot be
+        // detected: those boards are registered by hand with the sensors added.
+        if ($detection->isEmpty()) {
+            $this->fail($intent, 'register', 'failed', DeviceSetup::NO_SENSOR_MESSAGE
+                .' Papan tidak menemukan sensor dalam '.self::SETTLE_SECONDS.' detik, jadi tidak didaftarkan. Papan tetap di Perangkat baru menunggu: untuk sensor analog/digital, klik Daftarkan di sana dan tambahkan sensornya.');
+
+            return;
+        }
         // Taken once: a second advance() running at the same time skips it.
         $claimed = UsbInstallIntent::query()->whereKey($intent->id)->where('status', 'detecting')->update(['status' => 'registering']);
         if ($claimed !== 1) {
@@ -273,9 +284,22 @@ class UsbInstalls
 
             return;
         }
-        $this->finish($intent, $device, $device->channels->isEmpty()
-            ? 'Terdaftar tanpa sensor — tambah lewat Ubah.'
-            : 'Sensor: '.$detection->summary().'.');
+        $this->finish($intent, $device, 'Sensor: '.$detection->summary().'.');
+    }
+
+    /** Registered, on probation: done once a sensor sends a valid value (RegistrationProbation). */
+    private function advanceChecking(UsbInstallIntent $intent): void
+    {
+        $device = $intent->device_id ? Device::query()->find($intent->device_id) : null;
+        if (! $device) {
+            // A cancelled probation marks the click itself; this is a delete by hand.
+            $this->fail($intent, 'register', 'failed', 'Perangkat sudah dihapus sebelum sensornya terbaca.');
+
+            return;
+        }
+        if (! $device->onProbation()) {
+            $intent->forceFill(['status' => 'registered', 'finished_at' => now()])->save();
+        }
     }
 
     private function registeredSinceClick(UsbInstallIntent $intent): ?Device
@@ -302,15 +326,17 @@ class UsbInstalls
             'online_timeout_seconds' => $form['online_timeout_seconds'],
             'channels' => array_map(fn (array $row) => array_diff_key($row, ['reading' => true]), $form['channels']),
         ]);
-        $data = DeviceSetup::validate($request, $pending->firmware_version, allowNoSensors: true);
+        $data = DeviceSetup::validate($request, $pending->firmware_version);
 
         return $this->adoption->adoptNew($pending, $data);
     }
 
     private function finish(UsbInstallIntent $intent, Device $device, string $message): void
     {
+        $checking = $device->onProbation();
         $intent->forceFill([
-            'status' => 'registered', 'device_id' => $device->id, 'message' => $message, 'finished_at' => now(),
+            'status' => $checking ? 'checking' : 'registered', 'device_id' => $device->id, 'message' => $message,
+            'finished_at' => $checking ? null : now(),
         ])->save();
     }
 
@@ -372,6 +398,7 @@ class UsbInstalls
             'flashing' => 'flash',
             'waiting' => 'wifi',
             'detecting', 'registering' => 'detect',
+            'checking' => 'register',
             'registered' => null,
             default => $intent->failed_step ?? 'flash',
         };
@@ -403,6 +430,10 @@ class UsbInstalls
             }
             if ($reached === 'detect') {
                 $notes['detect'] = 'Menunggu laporan sensor dari papan (paling lama '.self::SETTLE_SECONDS.' detik)...';
+            }
+            if ($reached === 'register') {
+                $notes['register'] = 'Terdaftar, menunggu nilai sensor pertama ('.$intent->message.'). Bila dalam '
+                    .RegistrationProbation::seconds().' detik setelah papan tersambung tidak ada sensor yang terbaca, pendaftaran dibatalkan otomatis.';
             }
             // Only mqtt:listen moves a click past the agent's report and
             // registers the board: an old listener process never will.

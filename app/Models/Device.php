@@ -88,6 +88,8 @@ class Device extends Model
             'outage_started_at' => 'datetime',
             'outage_ended_at' => 'datetime',
             'chart_settings' => 'array',
+            'probation_started_at' => 'datetime',
+            'probation_until' => 'datetime',
         ];
     }
 
@@ -291,6 +293,12 @@ class Device extends Model
         }
 
         return $rules;
+    }
+
+    /** Newly registered and no valid sensor value yet (see App\Services\RegistrationProbation). */
+    public function onProbation(): bool
+    {
+        return $this->probation_started_at !== null;
     }
 
     public function isOnline(): bool

@@ -168,8 +168,10 @@ class UsbInstallRegisterTest extends TestCase
         $installs->advance();
 
         $intent = $this->intent();
-        $this->assertSame('registered', $intent->status);
+        // Registered, then on probation until a sensor sends a valid value.
+        $this->assertSame('checking', $intent->status);
         $device = Device::query()->with('channels')->sole();
+        $this->assertTrue($device->onProbation());
         $this->assertSame($device->id, $intent->device_id);
         $this->assertSame('Ruang Server Lt 2', $device->name);
         $this->assertMatchesRegularExpression('/\Adev-[0-9a-f]{4,}\z/', $device->identifier);
@@ -229,7 +231,7 @@ class UsbInstallRegisterTest extends TestCase
         $this->assertSame(0, Device::query()->count());
     }
 
-    public function test_board_without_sensors_is_registered_after_waiting_for_detection(): void
+    public function test_board_without_sensors_is_not_registered_and_the_register_step_turns_red(): void
     {
         $this->click();
         $this->flashDone();
@@ -243,13 +245,66 @@ class UsbInstallRegisterTest extends TestCase
         $this->hello(probes: []);
         $installs->advance();
 
-        $this->assertSame('registered', $this->intent()->status);
-        $device = Device::query()->with('channels')->sole();
-        $this->assertTrue($device->channels->isEmpty());
+        $intent = $this->intent();
+        $this->assertSame(['failed', 'register'], [$intent->status, $intent->failed_step]);
+        $this->assertStringContainsString(\App\Support\DeviceSetup::NO_SENSOR_MESSAGE, $intent->message);
+        $this->assertSame(0, Device::query()->count());
+        $this->assertFalse(collect($this->calls)->contains(fn ($c) => $c[0] === 'syncDevice'));
+        // The board stays in the lobby for a manual Daftarkan with analog/digital sensors.
+        $this->assertSame(1, PendingDevice::query()->count());
+        $steps = collect($installs->steps($intent))->keyBy('key');
+        $this->assertSame('failed', $steps['register']['state']);
+        $this->assertSame('done', $steps['detect']['state']);
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
-            ->assertSee('Terdaftar tanpa sensor — tambah lewat Ubah');
-        $this->actingAs($this->admin())->get(route('devices.show', $device))->assertOk();
-        $this->actingAs($this->admin())->get(route('devices.edit', $device))->assertOk();
+            ->assertSee('Tidak ada sensor. Tambahkan minimal satu sensor atau cek kabel/pin.');
+    }
+
+    public function test_probation_ends_the_click_registered_or_cancelled(): void
+    {
+        $this->click();
+        $this->flashDone();
+        $this->hello();
+        $installs = app(UsbInstalls::class);
+        $installs->advance();
+        $device = Device::query()->with('channels')->sole();
+        $steps = collect($installs->steps($this->intent()))->keyBy('key');
+        $this->assertSame('active', $steps['register']['state']);
+        $this->assertStringContainsString('menunggu nilai sensor pertama', $steps['register']['note']);
+
+        // Online, but no sensor gives a value for the whole window: cancelled.
+        $ingest = app(\App\Services\DeviceIngest::class);
+        $read = fn (?float $v) => $ingest->recordReading($device->fresh('channels'), ['r' => $device->channels->map(fn ($c) => ['k' => $c->key, 'v' => $v])->all()]);
+        $ingest->recordConnection($device->fresh('channels'), true);
+        $read(null);
+        app(\App\Services\RegistrationProbation::class)->check();
+        $this->travel(\App\Services\RegistrationProbation::seconds())->seconds();
+        $read(null);
+        app(\App\Services\RegistrationProbation::class)->check();
+        $installs->advance();
+
+        $intent = $this->intent();
+        $this->assertSame(['failed', 'register'], [$intent->status, $intent->failed_step]);
+        $this->assertStringContainsString('Pendaftaran dibatalkan: Tidak ada sensor terbaca, cek kabel/pin', $intent->message);
+        $this->assertSame(0, Device::query()->count());
+        $this->assertSame('failed', collect($installs->steps($intent))->keyBy('key')['register']['state']);
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+            ->assertSee('Pendaftaran dibatalkan: Tidak ada sensor terbaca, cek kabel/pin');
+    }
+
+    public function test_first_valid_value_finishes_the_click(): void
+    {
+        $this->click();
+        $this->flashDone();
+        $this->hello();
+        $installs = app(UsbInstalls::class);
+        $installs->advance();
+        $device = Device::query()->with('channels')->sole();
+
+        app(\App\Services\DeviceIngest::class)->recordReading($device, ['r' => [['k' => $device->channels->first()->key, 'v' => 24.5]]]);
+        $installs->advance();
+
+        $this->assertSame('registered', $this->intent()->status);
+        $this->assertSame('done', collect($installs->steps($this->intent()))->keyBy('key')['register']['state']);
     }
 
     public function test_intent_expires_and_a_later_matching_board_is_not_registered(): void
@@ -369,7 +424,8 @@ class UsbInstallRegisterTest extends TestCase
         app(UsbInstalls::class)->advance();
 
         $intent = $this->intent();
-        $this->assertSame(['registered', 'Sudah didaftarkan manual.'], [$intent->status, $intent->message]);
+        // On probation like any new registration.
+        $this->assertSame(['checking', 'Sudah didaftarkan manual.'], [$intent->status, $intent->message]);
         $this->assertSame(1, Device::query()->count());
     }
 }

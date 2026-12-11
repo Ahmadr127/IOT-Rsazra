@@ -7,6 +7,7 @@ use App\Services\DeviceAdoption;
 use App\Services\DeviceIngest;
 use App\Services\ListenerHealth;
 use App\Services\ReadingSummaries;
+use App\Services\RegistrationProbation;
 use App\Services\Usb\UsbAgents;
 use App\Services\Usb\UsbInstalls;
 use Illuminate\Console\Command;
@@ -27,7 +28,7 @@ class MqttListen extends Command
     /** "Pasang & daftarkan" timeouts are checked this often (and on every related message). */
     private const INSTALLS_EVERY_SECONDS = 3;
 
-    public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries, UsbAgents $agents, UsbInstalls $installs): int
+    public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries, UsbAgents $agents, UsbInstalls $installs, RegistrationProbation $probation): int
     {
         $prefix = config('mqtt.topic_prefix');
         $lobby = config('mqtt.lobby_prefix');
@@ -65,9 +66,15 @@ class MqttListen extends Command
                 // extra scheduler terminal is needed.
                 $lastSummary = 0;
                 $lastInstalls = 0;
-                $client->registerLoopEventHandler(function () use (&$lastSummary, &$lastBeat, &$lastInstalls, $summaries, $adoption, $installs) {
+                $client->registerLoopEventHandler(function () use (&$lastSummary, &$lastBeat, &$lastInstalls, $summaries, $adoption, $installs, $probation) {
                     if (time() - $lastInstalls >= self::INSTALLS_EVERY_SECONDS) {
                         $lastInstalls = time();
+                        // New devices without any working sensor: cancel the registration.
+                        try {
+                            $probation->check();
+                        } catch (Throwable $e) {
+                            Log::error('Registration probation check failed: '.$e->getMessage());
+                        }
                         $this->advanceInstalls($installs);
                     }
                     if (time() - $lastBeat >= ListenerHealth::BEAT_SECONDS) {
