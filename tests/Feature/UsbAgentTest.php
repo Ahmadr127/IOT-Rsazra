@@ -243,7 +243,10 @@ class UsbAgentTest extends TestCase
         ]);
 
         $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
-            ->assertSee('Pemantau Ruang Server')->assertSee('MENGHAPUS ID')->assertSee('>Pasang ulang</button>', false);
+            // Registered: out of the port table, listed under the hidden summary with Pasang ulang.
+            ->assertSee('1 papan terdaftar disembunyikan')->assertDontSee('Sudah terdaftar')
+            ->assertSee('Pemantau Ruang Server')->assertSee('MENGHAPUS ID')->assertSee('>Pasang ulang</button>', false)
+            ->assertSee('name="force" value="1"', false);
 
         $this->actingAs($this->admin())->post(route('usb.install', $agent), ['port' => 'COM5', 'kind' => 'install', 'force' => '1']);
         $this->assertTrue($this->commands()[0]['force']);

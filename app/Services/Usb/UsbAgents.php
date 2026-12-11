@@ -8,6 +8,7 @@ use App\Models\UsbAgent;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Services\Settings;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -226,6 +227,13 @@ class UsbAgents
                     'code' => isset($hello['code']) ? strtoupper($hello['code']) : null,
                     'wifi_ssid' => $hello['wifi_ssid'] ?? null,
                 ];
+                // seen_at = server time this board state was first reported. The
+                // agent reads the board over USB only now and then, so the state
+                // can be older than a registration done later over the network.
+                $beforeHello = $previous->get($p['port'])['hello'] ?? null;
+                $helloSeenAt = is_array($beforeHello) ? ($beforeHello['seen_at'] ?? null) : null;
+                unset($beforeHello['seen_at']);
+                $hello['seen_at'] = is_array($beforeHello) && Arr::sortRecursive($beforeHello) === Arr::sortRecursive($hello) ? ($helloSeenAt ?? 0) : now()->timestamp;
             }
 
             return [
@@ -278,6 +286,13 @@ class UsbAgents
                     ->where('ignored', false)
                     ->orderByDesc('last_seen_at')
                     ->first();
+                // Registered over the network after this USB snapshot, whichever
+                // way (Pasang & daftarkan, Daftarkan on Perangkat, the waiting
+                // list): the board is registered, even if USB still says lobby.
+                $registered = $this->registeredSince($hello, $pending);
+                if ($registered) {
+                    [$kind, $device, $pending] = ['adopted', $registered, null];
+                }
             } else {
                 $kind = 'unconfigured';
             }
@@ -311,6 +326,31 @@ class UsbAgents
             // The board still holds the login of a device deleted on the website.
             'device_deleted' => $kind === 'orphaned',
         ];
+    }
+
+    /**
+     * The device this lobby board was registered as after the agent last read it
+     * over USB. A newer lobby entry for the same board (it was reset since) wins.
+     *
+     * @param  array<string, mixed>  $hello
+     */
+    private function registeredSince(array $hello, ?PendingDevice $pending): ?Device
+    {
+        $mac = (string) ($hello['mac'] ?? '');
+        if ($mac === '') {
+            return null;
+        }
+        $device = Device::query()
+            ->where('mac_address', $mac)
+            ->whereNotNull('adopted_at')
+            ->where('release_pending', false)
+            ->where('adopted_at', '>=', Carbon::createFromTimestamp((int) ($hello['seen_at'] ?? 0)))
+            ->first();
+        if (! $device || ($pending && $pending->first_seen_at && $pending->first_seen_at->gt($device->adopted_at))) {
+            return null;
+        }
+
+        return $device;
     }
 
     /** Settings a board needs, or an error message for the admin. @return array<string, mixed>|string */

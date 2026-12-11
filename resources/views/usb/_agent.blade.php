@@ -5,6 +5,25 @@
     $canSend = $agent->online && ! $settingsError;
     // "Pasang & daftarkan" clicks per port (open, or finished within the hour).
     $intents = $installs->forAgent($agent);
+    // What each port is, worked out once for the table and the hidden list.
+    $rows = collect($ports)->map(function ($port) use ($usb, $agent, $intents) {
+        $info = $usb->describe($port, $agent);
+        $hello = $port['hello'] ?? null;
+        $intent = $intents[$port['port']] ?? null;
+        // The agent's USB snapshot is from right after flashing and still says
+        // "waiting"; a board just registered by Pasang & daftarkan is registered.
+        if (in_array($intent?->status, ['registered', 'checking'], true) && $intent->device && $hello
+            && strcasecmp($hello['mac'] ?? '', (string) $intent->mac_address) === 0) {
+            $info = array_merge($info, ['kind' => 'adopted', 'device' => $intent->device, 'pending' => null, 'needs_confirm' => true, 'force' => true]);
+        }
+
+        return ['port' => $port, 'info' => $info, 'intent' => $intent];
+    });
+    // A registered board leaves the table while it stays plugged in, unless a
+    // Pasang ulang on it is under way or went wrong: that the admin must see.
+    [$registered, $visible] = $rows->partition(fn ($row) => $row['info']['kind'] === 'adopted'
+        && $row['port']['state'] !== 'working' && ! $row['info']['command'] && ! $row['info']['stalled']
+        && (($row['port']['job']['ok'] ?? null) !== false));
 @endphp
 <section class="panel overflow-hidden">
     <div class="panel-head flex flex-wrap items-center gap-3">
@@ -45,26 +64,20 @@
     @elseif (empty($ports))
         <p class="panel-body text-sm text-zinc-500">Belum ada ESP yang dicolok. (Hanya chip USB ESP: CP210x, CH340/CH9102, FTDI, USB bawaan ESP.)</p>
     @else
+        @if ($visible->isNotEmpty())
         <div class="overflow-x-auto">
             <table class="table-ops">
                 <thead><tr><th>Port</th><th>Papan</th><th>Status</th><th class="col-actions">Aksi</th></tr></thead>
                 <tbody>
-                    @foreach ($ports as $port)
+                    @foreach ($visible as $row)
                         @php
-                            $info = $usb->describe($port, $agent);
+                            ['port' => $port, 'info' => $info, 'intent' => $intent] = $row;
                             $hello = $port['hello'] ?? null;
                             $job = $port['job'] ?? null;
-                            $intent = $intents[$port['port']] ?? null;
                             $portSlug = $agent->id.'-'.\Illuminate\Support\Str::slug($port['port']);
                             $fieldId = 'install-name-'.$portSlug;
                             $locationId = 'install-location-'.$portSlug;
                             $panelId = 'install-panel-'.$portSlug;
-                            // The agent's USB snapshot is from right after flashing and still says
-                            // "waiting"; a board just registered by Pasang & daftarkan is registered.
-                            if (in_array($intent?->status, ['registered', 'checking'], true) && $intent->device && $hello
-                                && strcasecmp($hello['mac'] ?? '', (string) $intent->mac_address) === 0) {
-                                $info = array_merge($info, ['kind' => 'adopted', 'device' => $intent->device, 'pending' => null, 'needs_confirm' => true, 'force' => true]);
-                            }
                             $oneClick = $canSend && $info['can_install'] && $firmware && ! $intent?->isOpen() && $info['kind'] !== 'adopted';
                         @endphp
                         <tr data-port-row="{{ $panelId }}">
@@ -220,5 +233,37 @@
                 </tbody>
             </table>
         </div>
+        @endif
+        @if ($registered->isNotEmpty())
+            {{-- Registered boards still plugged in: out of the way, but Pasang ulang stays possible. --}}
+            <details class="panel-body text-xs text-zinc-500">
+                <summary class="cursor-pointer hover:text-zinc-900">{{ $registered->count() }} papan terdaftar disembunyikan</summary>
+                <ul class="mt-2 space-y-2">
+                    @foreach ($registered as $row)
+                        @php ['port' => $port, 'info' => $info, 'intent' => $intent] = $row; @endphp
+                        <li>
+                            <div class="flex flex-wrap items-center gap-3">
+                                <span class="font-mono font-semibold text-zinc-700">{{ $port['port'] }}</span>
+                                <a href="{{ route('devices.show', $info['device']) }}" class="text-azra-500 hover:underline">{{ $info['device']->name }}</a>
+                                @if ($canSend && $info['can_install'] && $firmware)
+                                    <form method="POST" action="{{ route('usb.install', $agent) }}" class="m-0 inline-flex"
+                                          onsubmit="return confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')">
+                                        @csrf
+                                        <input type="hidden" name="port" value="{{ $port['port'] }}">
+                                        <input type="hidden" name="kind" value="install">
+                                        <input type="hidden" name="erase" value="0">
+                                        <input type="hidden" name="force" value="1">
+                                        <button type="submit" class="btn-secondary">Pasang ulang</button>
+                                    </form>
+                                @endif
+                            </div>
+                            @if ($intent)
+                                @include('usb._install_steps', ['intent' => $intent, 'steps' => $installs->steps($intent, $port)])
+                            @endif
+                        </li>
+                    @endforeach
+                </ul>
+            </details>
+        @endif
     @endif
 </section>
