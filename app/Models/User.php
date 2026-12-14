@@ -29,6 +29,8 @@ class User extends Authenticatable
         'telemetry.view' => [self::ROLE_ADMIN, self::ROLE_OPERATOR, self::ROLE_VIEWER],
         'commands.view' => [self::ROLE_ADMIN, self::ROLE_OPERATOR, self::ROLE_VIEWER],
         'commands.create' => [self::ROLE_ADMIN, self::ROLE_OPERATOR],
+        // "Sudah ditangani" on the ALARM banner; viewers only see the banner.
+        'alarms.acknowledge' => [self::ROLE_ADMIN, self::ROLE_OPERATOR],
     ];
 
     /** @use HasFactory<\Database\Factories\UserFactory> */

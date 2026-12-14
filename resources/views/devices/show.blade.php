@@ -103,7 +103,16 @@
                                                 <span class="block">{{ $channel->label }} {{ $channel->formatValue($event->values[$channel->key] ?? null) }} {{ $channel->displayUnit() }}</span>
                                             @endforeach
                                         </td>
-                                        <td class="max-w-xs truncate text-xs text-zinc-600">{{ $event->details ?: '—' }}</td>
+                                        <td class="max-w-xs text-xs text-zinc-600">
+                                            <span class="block truncate">{{ $event->details ?: '—' }}</span>
+                                            @if ($event->isAlarm())
+                                                @if ($event->isAcknowledged())
+                                                    <span class="block text-[0.6875rem] text-zinc-500">Ditangani {{ $event->acknowledged_by_name }} · {{ $event->acknowledged_at->inDisplayTz()->format('d/m H:i') }}</span>
+                                                @elseif ($loop->first && $device->live_state === 'ALARM' && $device->isOnline())
+                                                    <span class="block text-[0.6875rem] font-semibold text-red-600">Belum ditangani</span>
+                                                @endif
+                                            @endif
+                                        </td>
                                     </tr>
                                 @endforeach
                             </tbody>

@@ -120,19 +120,9 @@
         }, fallbackMs);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
-        if (window.Pusher) {
-            const pusher = new Pusher(@json(config('broadcasting.connections.reverb.key')), {
-                cluster: 'mt1',
-                wsHost: window.location.hostname,
-                wsPort: {{ (int) config('broadcasting.connections.reverb.options.port', 8080) }},
-                forceTLS: false,
-                enabledTransports: ['ws'],
-                channelAuthorization: {
-                    endpoint: '/broadcasting/auth',
-                    transport: 'ajax',
-                    headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '' },
-                },
-            });
+        // Shared with the ALARM banner (layouts/app: window.azraPusher).
+        const pusher = window.azraPusher?.();
+        if (pusher) {
             pusher.subscribe('private-devices').bind('device.updated', (message) => {
                 const identifier = message.identifier;
                 if (message.kind === 'lobby') {
