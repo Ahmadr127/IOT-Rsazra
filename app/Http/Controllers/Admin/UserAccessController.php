@@ -14,7 +14,7 @@ use Illuminate\View\View;
 
 class UserAccessController extends Controller
 {
-    public const CANNOT_DISABLE_SELF_MESSAGE = 'Anda tidak dapat menonaktifkan akun Anda sendiri.';
+    public const CANNOT_DELETE_SELF_MESSAGE = 'Anda tidak dapat menghapus akun Anda sendiri.';
 
     public function index(): View
     {
@@ -26,7 +26,6 @@ class UserAccessController extends Controller
     public function store(): RedirectResponse
     {
         $validated = request()->validate([
-            'full_name' => ['nullable', 'string', 'max:255'],
             'username' => ['required', 'string', 'lowercase', 'alpha_dash:ascii', 'max:64', 'unique:users,username'],
             'password' => ['required', 'string'],
             'role' => ['required', 'string', Rule::in(User::ROLES)],
@@ -34,7 +33,6 @@ class UserAccessController extends Controller
 
         $user = new User([
             'name' => $validated['username'],
-            'full_name' => self::cleanName($validated['full_name'] ?? null),
             'username' => $validated['username'],
             'password' => Hash::make($validated['password']),
         ]);
@@ -47,18 +45,6 @@ class UserAccessController extends Controller
     public function edit(User $user): View
     {
         return view('admin.users.edit', ['user' => $user]);
-    }
-
-    public function update(User $user): RedirectResponse
-    {
-        $validated = request()->validate([
-            'full_name' => ['nullable', 'string', 'max:255'],
-        ]);
-
-        $user->full_name = self::cleanName($validated['full_name'] ?? null);
-        $user->save();
-
-        return redirect()->route('admin.users.edit', $user)->with('status', 'user-updated');
     }
 
     public function updateRole(User $user): RedirectResponse
@@ -100,50 +86,24 @@ class UserAccessController extends Controller
         return redirect()->route('admin.users.edit', $user)->with('status', 'password-reset');
     }
 
-    /** Nonaktifkan / Aktifkan: a disabled account cannot log in and its sessions end. */
-    public function updateStatus(Request $request, User $user): RedirectResponse
+    /** Hapus pengguna: their logins end; ALARM history keeps the stored name. */
+    public function destroy(Request $request, User $user): RedirectResponse
     {
-        $validated = $request->validate([
-            'active' => ['required', 'boolean'],
-        ]);
-        $activate = (bool) $validated['active'];
-
-        if (! $activate && $request->user()->is($user)) {
-            throw ValidationException::withMessages(['status' => self::CANNOT_DISABLE_SELF_MESSAGE]);
+        if ($request->user()->is($user)) {
+            throw ValidationException::withMessages(['delete' => self::CANNOT_DELETE_SELF_MESSAGE]);
         }
 
-        $disabled = DB::transaction(function () use ($user, $activate): bool {
+        DB::transaction(function () use ($user): void {
             $target = User::query()->lockForUpdate()->findOrFail($user->id);
-
-            if ($activate) {
-                $target->disabled_at = null;
-                $target->save();
-
-                return false;
-            }
-
-            if (! $target->isActive()) {
-                return false;
-            }
-
-            User::ensureNotLastAdmin($target, 'status');
-            $target->disabled_at = now();
-            $target->save();
-
-            return true;
+            User::ensureNotLastAdmin($target, 'delete');
+            $target->endSessions();
+            // device_events.acknowledged_by and usb_install_intents.user_id
+            // are nullOnDelete; acknowledged_by_name keeps the username.
+            $target->delete();
         });
 
-        if ($disabled) {
-            $user->refresh()->endSessions();
-        }
-
-        return back()->with('status', $activate ? 'user-enabled' : 'user-disabled');
-    }
-
-    private static function cleanName(?string $name): ?string
-    {
-        $name = trim((string) $name);
-
-        return $name === '' ? null : $name;
+        return redirect()->route('admin.users.index')
+            ->with('status', 'user-deleted')
+            ->with('deletedUsername', $user->username);
     }
 }

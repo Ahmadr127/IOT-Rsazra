@@ -28,7 +28,6 @@ class ProfileTest extends TestCase
         $response = $this
             ->actingAs($user)
             ->patch('/profile', [
-                'full_name' => 'Test User',
                 'username' => 'test-user',
             ]);
 
@@ -38,7 +37,7 @@ class ProfileTest extends TestCase
 
         $user->refresh();
 
-        $this->assertSame('Test User', $user->full_name);
+        $this->assertSame('test-user', $user->name);
         $this->assertSame('test-user', $user->username);
     }
 
@@ -51,7 +50,6 @@ class ProfileTest extends TestCase
             ->actingAs($user)
             ->from('/profile')
             ->patch('/profile', [
-                'full_name' => 'Test User',
                 'username' => 'taken',
             ])
             ->assertSessionHasErrors('username')

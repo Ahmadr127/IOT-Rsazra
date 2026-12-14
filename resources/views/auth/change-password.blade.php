@@ -1,6 +1,6 @@
 <x-guest-layout>
     <h1 class="text-base font-semibold text-zinc-900">Ganti kata sandi</h1>
-    <p class="mt-1 text-xs text-zinc-500">Admin telah mengatur ulang kata sandi akun <b>{{ Auth::user()->display_name }}</b>. Buat kata sandi baru sebelum melanjutkan.</p>
+    <p class="mt-1 text-xs text-zinc-500">Admin telah mengatur ulang kata sandi akun <b>{{ Auth::user()->username }}</b>. Buat kata sandi baru sebelum melanjutkan.</p>
 
     <form method="POST" action="{{ route('password.change.update') }}" class="mt-5 space-y-4">
         @csrf

@@ -50,8 +50,8 @@
                         <x-dropdown align="right" width="48">
                             <x-slot name="trigger">
                                 <button class="inline-flex items-center gap-2 text-sm text-zinc-700 hover:text-zinc-900">
-                                    <span class="flex h-6 w-6 items-center justify-center rounded bg-zinc-200 text-[0.6875rem] font-semibold text-zinc-700">{{ mb_strtoupper(mb_substr(Auth::user()->display_name, 0, 1)) }}</span>
-                                    <span class="hidden sm:inline">{{ Auth::user()->display_name }}</span>
+                                    <span class="flex h-6 w-6 items-center justify-center rounded bg-zinc-200 text-[0.6875rem] font-semibold text-zinc-700">{{ mb_strtoupper(mb_substr(Auth::user()->username, 0, 1)) }}</span>
+                                    <span class="hidden sm:inline">{{ Auth::user()->username }}</span>
                                     <span class="tag hidden sm:inline-flex">{{ Auth::user()->role }}</span>
                                 </button>
                             </x-slot>

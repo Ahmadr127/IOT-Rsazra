@@ -61,18 +61,18 @@ class AlarmBannerTest extends TestCase
     {
         $device = $this->alarmingDevice('dev-a', 'Ruang Server');
         $event = DeviceEvent::query()->firstOrFail();
-        $operator = User::factory()->create(['role' => User::ROLE_OPERATOR, 'full_name' => 'Budi']);
+        $operator = User::factory()->create(['role' => User::ROLE_OPERATOR, 'username' => 'budi']);
 
         $this->actingAs($operator)->get(route('dashboard'))->assertSee('Sudah ditangani');
         $this->actingAs($operator)->postJson(route('alarms.acknowledge', $event))->assertOk();
 
         $event->refresh();
         $this->assertSame($operator->id, $event->acknowledged_by);
-        $this->assertSame('Budi', $event->acknowledged_by_name);
+        $this->assertSame('budi', $event->acknowledged_by_name);
         $this->assertNotNull($event->acknowledged_at);
 
         $this->actingAs($operator)->get(route('dashboard'))->assertSee('data-count="0"', false);
-        $this->actingAs($operator)->get(route('devices.show', $device))->assertSee('Ditangani Budi');
+        $this->actingAs($operator)->get(route('devices.show', $device))->assertSee('Ditangani budi');
     }
 
     public function test_second_acknowledge_keeps_the_first_record(): void

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Admin\UserAccessController;
+use App\Models\DeviceEvent;
 use App\Models\Device;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -11,96 +12,39 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
-// Pengguna: full name shown in the UI, admin password reset with forced
-// change at next login, disable/enable accounts, last-active-admin guard.
+// Pengguna: usernames only, admin password reset with forced change at the
+// next login, deleting accounts (not self, not the last admin).
 class UserManagementTest extends TestCase
 {
     use RefreshDatabase;
 
-    // --- Nama lengkap ---------------------------------------------------
+    // --- Usernames only ----------------------------------------------------
 
-    public function test_display_name_falls_back_to_username(): void
+    public function test_ui_shows_usernames(): void
     {
-        $user = User::factory()->create(['username' => 'budi', 'full_name' => null]);
-        $this->assertSame('budi', $user->display_name);
-
-        $user->full_name = '  ';
-        $this->assertSame('budi', $user->display_name);
-
-        $user->full_name = 'Budi Santoso';
-        $this->assertSame('Budi Santoso', $user->display_name);
-    }
-
-    public function test_admin_creates_user_with_full_name(): void
-    {
-        $admin = $this->user(User::ROLE_ADMIN);
-
-        $this->actingAs($admin)->post(route('admin.users.store'), [
-            'full_name' => 'Siti Aminah',
-            'username' => 'siti',
-            'password' => 'rahasia123',
-            'role' => User::ROLE_OPERATOR,
-        ])->assertSessionHasNoErrors();
-
-        $user = User::query()->where('username', 'siti')->firstOrFail();
-        $this->assertSame('Siti Aminah', $user->full_name);
-        $this->assertTrue($user->isActive());
-        $this->assertFalse($user->must_change_password);
-    }
-
-    public function test_admin_edits_full_name(): void
-    {
-        $admin = $this->user(User::ROLE_ADMIN);
-        $user = User::factory()->create(['username' => 'budi', 'full_name' => null]);
-
-        $this->actingAs($admin)->get(route('admin.users.edit', $user))->assertOk()
-            ->assertSee('Nama lengkap')
-            ->assertSee('Atur ulang kata sandi')
-            ->assertSee('Wajib ganti kata sandi saat login berikutnya');
-
-        $this->actingAs($admin)->patch(route('admin.users.update', $user), ['full_name' => ' Budi Santoso '])
-            ->assertRedirect(route('admin.users.edit', $user));
-        $this->assertSame('Budi Santoso', $user->fresh()->full_name);
-
-        // Emptying it goes back to the username.
-        $this->actingAs($admin)->patch(route('admin.users.update', $user), ['full_name' => '']);
-        $this->assertNull($user->fresh()->full_name);
-    }
-
-    public function test_full_name_shows_in_users_list_and_top_bar(): void
-    {
-        $admin = $this->user(User::ROLE_ADMIN, ['username' => 'admin', 'full_name' => 'Dewi Lestari']);
-        User::factory()->create(['username' => 'budi', 'full_name' => 'Budi Santoso']);
+        $admin = $this->user(User::ROLE_ADMIN, ['username' => 'admin', 'name' => 'Nama Lama']);
+        User::factory()->create(['username' => 'budi', 'name' => 'Budi Lama']);
 
         $this->actingAs($admin)->get(route('admin.users.index'))->assertOk()
-            ->assertSee('Budi Santoso')
-            ->assertSee('@budi')
-            ->assertSee('<span class="hidden sm:inline">Dewi Lestari</span>', false);
+            ->assertSee('budi')
+            ->assertSee('<span class="hidden sm:inline">admin</span>', false)
+            ->assertDontSee('Nama Lama')
+            ->assertDontSee('Budi Lama')
+            ->assertDontSee('Nama lengkap');
+
+        $this->actingAs($admin)->get('/profile')->assertOk()->assertDontSee('Nama lengkap');
     }
 
-    public function test_alarm_acknowledge_stores_full_name(): void
+    public function test_alarm_acknowledge_stores_username(): void
     {
-        $operator = $this->user(User::ROLE_OPERATOR, ['username' => 'budi', 'full_name' => 'Budi Santoso']);
+        $operator = $this->user(User::ROLE_OPERATOR, ['username' => 'budi', 'name' => 'Budi Lama']);
         $device = $this->makeDevice('dev-a');
-        $event = $device->events()->create([
-            'event_type' => 'ALARM', 'state' => 'ALARM', 'details' => 'INLET 31.20 °C',
-            'values' => ['in' => 31.2], 'received_at' => now(),
-        ]);
+        $event = $this->alarmEvent($device);
 
         $this->actingAs($operator)->postJson(route('alarms.acknowledge', $event))->assertOk();
 
-        $this->assertSame('Budi Santoso', $event->fresh()->acknowledged_by_name);
-        $this->actingAs($operator)->get(route('devices.show', $device))->assertSee('Ditangani Budi Santoso');
-    }
-
-    public function test_user_edits_own_full_name_on_profile(): void
-    {
-        $user = $this->user(User::ROLE_VIEWER, ['username' => 'budi']);
-
-        $this->actingAs($user)->patch('/profile', ['full_name' => 'Budi Santoso', 'username' => 'budi'])
-            ->assertSessionHasNoErrors();
-
-        $this->assertSame('Budi Santoso', $user->fresh()->display_name);
+        $this->assertSame('budi', $event->fresh()->acknowledged_by_name);
+        $this->actingAs($operator)->get(route('devices.show', $device))->assertSee('Ditangani budi');
     }
 
     public function test_only_admins_manage_users(): void
@@ -110,15 +54,14 @@ class UserManagementTest extends TestCase
         foreach ([User::ROLE_OPERATOR, User::ROLE_VIEWER] as $role) {
             $actor = $this->user($role);
             $this->actingAs($actor)->get(route('admin.users.edit', $target))->assertForbidden();
-            $this->actingAs($actor)->patch(route('admin.users.update', $target), ['full_name' => 'X'])->assertForbidden();
             $this->actingAs($actor)->put(route('admin.users.password.reset', $target), [
                 'password' => 'sementara1', 'password_confirmation' => 'sementara1', 'must_change_password' => '1',
             ])->assertForbidden();
-            $this->actingAs($actor)->patch(route('admin.users.status.update', $target), ['active' => '0'])->assertForbidden();
+            $this->actingAs($actor)->delete(route('admin.users.destroy', $target))->assertForbidden();
         }
 
-        $this->assertTrue($target->fresh()->isActive());
-        $this->assertNull($target->fresh()->full_name);
+        $this->assertNotNull($target->fresh());
+        $this->assertFalse($target->fresh()->must_change_password);
     }
 
     // --- Atur ulang kata sandi --------------------------------------------
@@ -232,157 +175,125 @@ class UserManagementTest extends TestCase
         $this->assertNotSame($token, $user->fresh()->remember_token);
     }
 
-    // --- Nonaktifkan / Aktifkan -----------------------------------------
+    // --- Hapus pengguna ---------------------------------------------------
 
-    public function test_disabled_user_cannot_log_in(): void
+    public function test_admin_deletes_user_from_list(): void
     {
-        $this->user(User::ROLE_VIEWER, ['username' => 'budi', 'disabled_at' => now()]);
-
-        $this->from('/login')->post('/login', ['username' => 'budi', 'password' => 'password'])
-            ->assertRedirect('/login')
-            ->assertSessionHasErrors(['username' => User::DISABLED_MESSAGE]);
-        $this->assertGuest();
-
-        // A wrong password still gets the generic message (no account hint).
-        $this->from('/login')->post('/login', ['username' => 'budi', 'password' => 'salah'])
-            ->assertSessionHasErrors(['username' => trans('auth.failed')]);
-    }
-
-    public function test_admin_disables_user_and_existing_session_ends(): void
-    {
-        config(['session.driver' => 'database']);
         $admin = $this->user(User::ROLE_ADMIN);
-        $user = $this->user(User::ROLE_OPERATOR, ['full_name' => 'Budi Santoso']);
-        $this->fakeSession('sess-budi', $user);
+        $user = $this->user(User::ROLE_OPERATOR, ['username' => 'budi']);
 
         $this->actingAs($admin)->get(route('admin.users.index'))->assertOk()
-            ->assertSee('Nonaktifkan')
-            ->assertSee('onsubmit="return confirm(', false);
+            ->assertSee('Hapus')
+            ->assertSee('onsubmit="return confirm(', false)
+            ->assertSee('Hapus pengguna budi? Tindakan ini tidak bisa dibatalkan.');
+        $this->actingAs($admin)->get(route('admin.users.edit', $user))->assertOk()
+            ->assertSee('Hapus pengguna</button>', false);
 
-        $this->actingAs($admin)->from(route('admin.users.index'))
-            ->patch(route('admin.users.status.update', $user), ['active' => '0'])
+        $this->actingAs($admin)->from(route('admin.users.edit', $user))
+            ->delete(route('admin.users.destroy', $user))
             ->assertSessionHasNoErrors()
             ->assertRedirect(route('admin.users.index'));
 
-        $user->refresh();
-        $this->assertFalse($user->isActive());
-        $this->assertSame(0, DB::table('sessions')->where('user_id', $user->id)->count());
+        $this->assertNull($user->fresh());
+        $this->actingAs($admin)->get(route('admin.users.index'))->assertSee('Pengguna budi berhasil dihapus.');
 
-        $this->actingAs($admin)->get(route('admin.users.index'))->assertSee('NONAKTIF')->assertSee('Aktifkan');
-    }
-
-    public function test_disabled_user_is_logged_out_on_next_request(): void
-    {
-        $user = $this->user(User::ROLE_VIEWER);
-        $this->actingAs($user)->get(route('dashboard'))->assertOk();
-
-        $user->forceFill(['disabled_at' => now()])->save();
-
-        $this->get(route('dashboard'))
-            ->assertRedirect(route('login'))
-            ->assertSessionHasErrors(['username' => User::DISABLED_MESSAGE]);
-        $this->assertGuest();
-    }
-
-    public function test_disabled_user_gets_401_on_json_requests(): void
-    {
-        $user = $this->user(User::ROLE_VIEWER, ['disabled_at' => now()]);
-
-        $this->actingAs($user)->getJson(route('alarms.banner'))
-            ->assertUnauthorized()
-            ->assertJson(['message' => User::DISABLED_MESSAGE]);
-        $this->assertGuest();
-    }
-
-    public function test_admin_enables_user_again(): void
-    {
-        $admin = $this->user(User::ROLE_ADMIN);
-        $user = $this->user(User::ROLE_VIEWER, ['username' => 'budi', 'disabled_at' => now()]);
-
-        $this->actingAs($admin)->patch(route('admin.users.status.update', $user), ['active' => '1'])
-            ->assertSessionHasNoErrors();
-        $this->assertTrue($user->fresh()->isActive());
-
+        // The deleted account cannot log in.
         $this->post('/logout');
-        $this->post('/login', ['username' => 'budi', 'password' => 'password'])->assertRedirect('/dashboard');
-        $this->assertAuthenticatedAs($user->fresh());
+        $this->post('/login', ['username' => 'budi', 'password' => 'password']);
+        $this->assertGuest();
     }
 
-    public function test_admin_cannot_disable_self(): void
+    public function test_admin_cannot_delete_self(): void
     {
         $admin = $this->user(User::ROLE_ADMIN);
         $this->user(User::ROLE_ADMIN);
 
         $this->actingAs($admin)->from(route('admin.users.index'))
-            ->patch(route('admin.users.status.update', $admin), ['active' => '0'])
-            ->assertSessionHasErrors(['status' => UserAccessController::CANNOT_DISABLE_SELF_MESSAGE]);
+            ->delete(route('admin.users.destroy', $admin))
+            ->assertRedirect(route('admin.users.index'))
+            ->assertSessionHasErrors(['delete' => UserAccessController::CANNOT_DELETE_SELF_MESSAGE]);
 
-        $this->assertTrue($admin->fresh()->isActive());
+        $this->assertNotNull($admin->fresh());
         $this->assertAuthenticatedAs($admin);
 
-        // No button for one's own account.
+        // No delete button for one's own account.
         $this->actingAs($admin)->get(route('admin.users.edit', $admin))->assertOk()
-            ->assertSee('Anda tidak dapat menonaktifkan akun Anda sendiri.')
-            ->assertDontSee('Nonaktifkan akun');
+            ->assertSee('Anda tidak dapat menghapus akun Anda sendiri.')
+            ->assertDontSee('Hapus pengguna</button>', false);
     }
 
-    // --- Last active admin -----------------------------------------------
-
-    public function test_admin_can_disable_another_admin_while_one_active_admin_remains(): void
+    public function test_last_admin_cannot_be_deleted(): void
     {
-        $actor = $this->user(User::ROLE_ADMIN);
-        $other = $this->user(User::ROLE_ADMIN);
-
-        $this->actingAs($actor)->patch(route('admin.users.status.update', $other), ['active' => '0'])
-            ->assertSessionHasNoErrors();
-        $this->assertFalse($other->fresh()->isActive());
-    }
-
-    public function test_guard_counts_only_active_admins(): void
-    {
-        $active = $this->user(User::ROLE_ADMIN);
-        $this->user(User::ROLE_ADMIN, ['disabled_at' => now()]);
-
-        // A disabled admin does not count: $active is the last active admin.
-        $this->actingAs($active)->from(route('admin.users.index'))
-            ->patch(route('admin.users.role.update', $active), ['role' => User::ROLE_VIEWER])
-            ->assertSessionHasErrors(['role' => User::LAST_ADMIN_MESSAGE]);
-        $this->assertSame(User::ROLE_ADMIN, $active->fresh()->role);
-
-        $this->actingAs($active)->from('/profile')
-            ->delete('/profile', ['password' => 'password'])
-            ->assertSessionHasErrorsIn('userDeletion', ['password' => User::LAST_ADMIN_MESSAGE]);
-        $this->assertNotNull($active->fresh());
-    }
-
-    public function test_disabling_the_last_active_admin_is_refused(): void
-    {
-        // Through the page the acting admin is always a second active admin,
-        // so check the guard itself: only $target is active, the rest disabled.
+        // Through the page the acting admin is always a second admin, so check
+        // the guard the delete uses: $target is the only admin.
         $target = $this->user(User::ROLE_ADMIN);
-        $this->user(User::ROLE_ADMIN, ['disabled_at' => now()]);
+        $this->user(User::ROLE_OPERATOR);
 
         try {
-            DB::transaction(fn () => User::ensureNotLastAdmin($target->fresh(), 'status'));
-            $this->fail('Disabling the last active admin was allowed.');
+            DB::transaction(fn () => User::ensureNotLastAdmin($target->fresh(), 'delete'));
+            $this->fail('Deleting the last admin was allowed.');
         } catch (ValidationException $e) {
-            $this->assertSame([User::LAST_ADMIN_MESSAGE], $e->errors()['status']);
+            $this->assertSame([User::LAST_ADMIN_MESSAGE], $e->errors()['delete']);
         }
 
-        // With a second active admin it passes.
-        $this->user(User::ROLE_ADMIN);
-        DB::transaction(fn () => User::ensureNotLastAdmin($target->fresh(), 'status'));
-        $this->addToAssertionCount(1);
+        // With a second admin, that admin can delete $target.
+        $other = $this->user(User::ROLE_ADMIN);
+        $this->actingAs($other)->delete(route('admin.users.destroy', $target))->assertSessionHasNoErrors();
+        $this->assertNull($target->fresh());
+
+        // $other is now the last admin: the guard refuses again.
+        $this->expectException(ValidationException::class);
+        DB::transaction(fn () => User::ensureNotLastAdmin($other->fresh(), 'delete'));
     }
 
-    public function test_disabled_admin_can_lose_admin_role(): void
+    public function test_deleted_users_sessions_end(): void
     {
-        $active = $this->user(User::ROLE_ADMIN);
-        $disabled = $this->user(User::ROLE_ADMIN, ['disabled_at' => now()]);
+        config(['session.driver' => 'database']);
+        $admin = $this->user(User::ROLE_ADMIN);
+        $user = $this->user(User::ROLE_VIEWER);
+        $other = $this->user(User::ROLE_VIEWER);
+        $this->fakeSession('sess-user-1', $user);
+        $this->fakeSession('sess-user-2', $user);
+        $this->fakeSession('sess-other', $other);
 
-        $this->actingAs($active)->patch(route('admin.users.role.update', $disabled), ['role' => User::ROLE_VIEWER])
-            ->assertSessionHasNoErrors();
-        $this->assertSame(User::ROLE_VIEWER, $disabled->fresh()->role);
+        $this->actingAs($admin)->delete(route('admin.users.destroy', $user))->assertSessionHasNoErrors();
+
+        $this->assertSame(0, DB::table('sessions')->where('user_id', $user->id)->count());
+        $this->assertSame(1, DB::table('sessions')->where('user_id', $other->id)->count());
+    }
+
+    public function test_alarm_history_keeps_name_of_deleted_user(): void
+    {
+        $admin = $this->user(User::ROLE_ADMIN);
+        $operator = $this->user(User::ROLE_OPERATOR, ['username' => 'budi']);
+        $device = $this->makeDevice('dev-a');
+        $event = $this->alarmEvent($device);
+        $this->actingAs($operator)->postJson(route('alarms.acknowledge', $event))->assertOk();
+
+        $this->actingAs($admin)->delete(route('admin.users.destroy', $operator))->assertSessionHasNoErrors();
+
+        $event->refresh();
+        $this->assertNull($event->acknowledged_by);
+        $this->assertSame('budi', $event->acknowledged_by_name);
+        $this->assertNotNull($event->acknowledged_at);
+        $this->actingAs($admin)->get(route('devices.show', $device))->assertSee('Ditangani budi');
+    }
+
+    public function test_user_with_usb_install_history_can_be_deleted(): void
+    {
+        $admin = $this->user(User::ROLE_ADMIN);
+        $user = $this->user(User::ROLE_OPERATOR);
+        $agentId = DB::table('usb_agents')->insertGetId(array_merge(
+            $this->usbAgentRow(), ['created_at' => now(), 'updated_at' => now()],
+        ));
+        $intentId = DB::table('usb_install_intents')->insertGetId(array_merge(
+            $this->usbIntentRow(), ['usb_agent_id' => $agentId, 'user_id' => $user->id, 'created_at' => now(), 'updated_at' => now()],
+        ));
+
+        $this->actingAs($admin)->delete(route('admin.users.destroy', $user))->assertSessionHasNoErrors();
+
+        $this->assertNull($user->fresh());
+        $this->assertNull(DB::table('usb_install_intents')->where('id', $intentId)->value('user_id'));
     }
 
     // --- helpers --------------------------------------------------------
@@ -402,6 +313,26 @@ class UserManagementTest extends TestCase
             'user_agent' => 'test',
             'payload' => base64_encode(serialize([])),
             'last_activity' => now()->getTimestamp(),
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function usbAgentRow(): array
+    {
+        return ['identifier' => 'agent-test', 'name' => 'PC test', 'token_hash' => str_repeat('a', 64)];
+    }
+
+    /** @return array<string, mixed> */
+    private function usbIntentRow(): array
+    {
+        return ['port' => 'COM3', 'name' => 'Ruang server', 'status' => 'done', 'expires_at' => now()->addHour()];
+    }
+
+    private function alarmEvent(Device $device): DeviceEvent
+    {
+        return $device->events()->create([
+            'event_type' => 'ALARM', 'state' => 'ALARM', 'details' => 'INLET 31.20 °C',
+            'values' => ['in' => 31.2], 'received_at' => now(),
         ]);
     }
 

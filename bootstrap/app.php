@@ -16,7 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->encryptCookies(except: [App\Http\Middleware\UseViewerTimezone::COOKIE]);
         $middleware->web(append: [
             App\Http\Middleware\UseViewerTimezone::class,
-            // Disabled accounts and admin-reset passwords (forced change).
+            // Admin-reset passwords: forced change at the next login.
             App\Http\Middleware\EnsureAccountUsable::class,
         ]);
         $middleware->alias([

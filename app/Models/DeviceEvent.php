@@ -55,7 +55,7 @@ class DeviceEvent extends Model
         $this->forceFill([
             'acknowledged_at' => now(),
             'acknowledged_by' => $user->id,
-            'acknowledged_by_name' => $user->display_name,
+            'acknowledged_by_name' => $user->username,
         ])->save();
     }
 }
