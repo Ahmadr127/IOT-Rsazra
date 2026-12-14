@@ -28,10 +28,14 @@ class DeviceController extends Controller
         // would hide matches on other pages.
         $devices = Device::query()->with(['channels', 'latestEvent'])->orderBy('name')->get();
 
+        $pending = PendingDevice::query()->orderByDesc('last_seen_at')->get();
+
         return view('devices.index', [
             'devices' => $devices,
             'locations' => $devices->pluck('location')->filter()->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->values(),
-            'pending' => PendingDevice::query()->orderByDesc('last_seen_at')->get(),
+            'pending' => $pending,
+            // Boards a Pasang & daftarkan is registering right now: no Daftarkan for those.
+            'autoPending' => app(\App\Services\Usb\UsbInstalls::class)->autoRegisteringPendingIds($pending),
         ]);
     }
 

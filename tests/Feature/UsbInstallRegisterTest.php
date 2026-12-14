@@ -232,6 +232,37 @@ class UsbInstallRegisterTest extends TestCase
             ->assertSee('Lihat perangkat')->assertSee(route('devices.edit', $device))->assertSee('2× DS18B20');
     }
 
+    public function test_running_click_hides_daftarkan_and_brings_it_back_when_it_fails(): void
+    {
+        $this->click();
+        $this->flashDone();
+        $installs = app(UsbInstalls::class);
+        $installs->advance();
+        // The board is in the lobby, no sensor report yet: the website will register it by itself.
+        $this->hello(probes: []);
+        $installs->advance();
+        $this->assertSame('detecting', $this->intent()->status);
+        $pending = PendingDevice::query()->sole();
+        $form = route('devices.register.create', $pending);
+
+        foreach (['usb.index', 'devices.index'] as $page) {
+            $this->actingAs($this->admin())->get(route($page))->assertOk()
+                ->assertSee('Sedang didaftarkan otomatis')->assertDontSee($form);
+        }
+        $this->actingAs($this->admin())->get(route('usb.index'))->assertDontSee('Kirim setting saja')
+            ->assertDontSee('>Pasang</button>', false);
+
+        // No sensor within the wait: the click fails and manual registration is offered again.
+        $this->travel(UsbInstalls::SETTLE_SECONDS + 1)->seconds();
+        $this->hello(probes: []);
+        $installs->advance();
+        $this->assertSame('failed', $this->intent()->status);
+        foreach (['usb.index', 'devices.index'] as $page) {
+            $this->actingAs($this->admin())->get(route($page))->assertOk()
+                ->assertDontSee('Sedang didaftarkan otomatis')->assertSee($form);
+        }
+    }
+
     public function test_dht_board_gets_temperature_and_humidity_rows(): void
     {
         $this->click('Gudang obat');

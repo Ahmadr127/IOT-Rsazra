@@ -52,6 +52,13 @@ class UsbInstalls
     /** Finished clicks stay visible in their row this long. */
     public const SHOW_MINUTES = 60;
 
+    /**
+     * The website registers the board by itself in these states, so the row
+     * hides Daftarkan / Pasang / Kirim setting (each would race or cancel it).
+     * A failed or expired click brings them back for manual registration.
+     */
+    public const AUTO = ['flashing', 'waiting', 'detecting', 'registering'];
+
     public const STEPS = [
         'flash' => 'Menulis firmware',
         'wifi' => 'Tersambung Wi-Fi',
@@ -371,6 +378,33 @@ class UsbInstalls
         }
 
         return $message.'.';
+    }
+
+    public function isAutoRegistering(?UsbInstallIntent $intent): bool
+    {
+        return $intent !== null && in_array($intent->status, self::AUTO, true);
+    }
+
+    /**
+     * Lobby entries a running Pasang & daftarkan is about to register, for the
+     * "Perangkat baru menunggu" list. Same match as matchingLobbyEntry().
+     *
+     * @param  \Illuminate\Support\Collection<int, PendingDevice>  $pending
+     * @return list<int>
+     */
+    public function autoRegisteringPendingIds(\Illuminate\Support\Collection $pending): array
+    {
+        $intents = UsbInstallIntent::query()->whereIn('status', ['waiting', 'detecting', 'registering'])
+            ->whereNotNull('mac_address')->get();
+        if ($intents->isEmpty()) {
+            return [];
+        }
+
+        return $pending->filter(fn (PendingDevice $p) => $intents->contains(fn (UsbInstallIntent $i) => ($i->claim && $i->claim === $p->claim)
+            || (strcasecmp($i->mac_address, (string) $p->mac_address) === 0
+                && (! $i->code || strcasecmp($i->code, (string) $p->code) === 0)
+                && $p->first_seen_at?->gte($i->created_at))))
+            ->pluck('id')->values()->all();
     }
 
     /** Latest click per port of an agent, open or recently finished. @return array<string, UsbInstallIntent> */

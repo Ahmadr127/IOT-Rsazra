@@ -79,6 +79,8 @@
                             $locationId = 'install-location-'.$portSlug;
                             $panelId = 'install-panel-'.$portSlug;
                             $oneClick = $canSend && $info['can_install'] && $firmware && ! $intent?->isOpen() && $info['kind'] !== 'adopted';
+                            // Pasang & daftarkan running: the website registers this board itself.
+                            $auto = $installs->isAutoRegistering($intent);
                         @endphp
                         <tr data-port-row="{{ $panelId }}">
                             <td class="whitespace-nowrap font-mono text-sm font-semibold">{{ $port['port'] }}<span class="block text-[0.625rem] font-normal text-zinc-500">{{ $port['chip'] ?? '' }}</span></td>
@@ -166,10 +168,15 @@
                                         {{-- Opens the name + location panel under this row; nothing is flashed until "Mulai pasang". --}}
                                         <button type="button" class="btn-primary whitespace-nowrap" data-install-toggle="{{ $panelId }}" aria-controls="{{ $panelId }}">Pasang &amp; daftarkan</button>
                                     @endif
-                                    @if ($info['pending']?->isActive())
+                                    @if ($auto)
+                                        {{-- Daftarkan would race the automatic registration; Pasang / Kirim setting would cancel it.
+                                             They come back if the click fails or expires. --}}
+                                        <span class="whitespace-nowrap text-azra-700" data-auto-registering>Sedang didaftarkan otomatis…</span>
+                                    @endif
+                                    @if ($info['pending']?->isActive() && ! $auto)
                                         <a href="{{ route('devices.register.create', $info['pending']) }}" class="btn-primary">Daftarkan</a>
                                     @endif
-                                    @if ($canSend && $info['can_install'] && $firmware)
+                                    @if ($canSend && $info['can_install'] && $firmware && ! $auto)
                                         {{-- "Pasang ulang" only for a board that is really registered; anything else is a fresh install. --}}
                                         <form method="POST" action="{{ route('usb.install', $agent) }}" class="m-0 inline-flex"
                                               @if ($info['needs_confirm']) onsubmit="return confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')" @endif>
@@ -181,7 +188,7 @@
                                             <button type="submit" class="{{ ! $oneClick && in_array($info['kind'], ['unknown', 'orphaned'], true) ? 'btn-primary' : 'btn-secondary' }}">{{ $info['kind'] === 'adopted' ? 'Pasang ulang' : 'Pasang' }}</button>
                                         </form>
                                     @endif
-                                    @if ($canSend && $port['state'] === 'azra')
+                                    @if ($canSend && $port['state'] === 'azra' && ! $auto)
                                         <form method="POST" action="{{ route('usb.install', $agent) }}" class="m-0 inline-flex">
                                             @csrf
                                             <input type="hidden" name="port" value="{{ $port['port'] }}">
