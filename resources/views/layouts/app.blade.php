@@ -86,6 +86,10 @@
             </div>
         </div>
         @include('partials.alarm-alert')
+        {{-- Gear button on sensor cards (Dashboard, device page). --}}
+        @if (Auth::user()->hasPermission('charts.manage'))
+            @include('partials.sensor-card-settings-modal')
+        @endif
         <script>
             // Header clock in the viewer's timezone.
             (() => {

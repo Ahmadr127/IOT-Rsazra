@@ -123,6 +123,8 @@ class DeviceController extends Controller
     public function updateChartSettings(Request $request, Device $device): JsonResponse
     {
         $device->load('channels');
+        // The sensor cards' own looks ("Atur tampilan kartu") stay as they are.
+        $cards = $device->savedCardSettings();
         $keys = $device->chartedChannels()->pluck('key')->all();
         if (is_array($request->input('colors'))) {
             $request->merge(['colors' => array_map(fn ($c) => is_string($c) ? strtolower($c) : $c, $request->input('colors'))]);
@@ -168,7 +170,7 @@ class DeviceController extends Controller
             'show_limits' => (bool) $data['show_limits'],
             'hidden' => array_values($data['hidden']),
             'colors' => $colors,
-        ]])->save();
+        ] + ($cards !== [] ? ['cards' => $cards] : [])])->save();
 
         return response()->json(['settings' => $device->chartSettings()]);
     }
@@ -176,7 +178,9 @@ class DeviceController extends Controller
     /** "Kembalikan bawaan": back to the default chart settings. */
     public function resetChartSettings(Device $device): JsonResponse
     {
-        $device->forceFill(['chart_settings' => null])->save();
+        // The sensor cards' own looks ("Atur tampilan kartu") stay as they are.
+        $cards = $device->savedCardSettings();
+        $device->forceFill(['chart_settings' => $cards !== [] ? ['cards' => $cards] : null])->save();
 
         return response()->json(['settings' => $device->load('channels')->chartSettings()]);
     }

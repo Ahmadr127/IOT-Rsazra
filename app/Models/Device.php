@@ -199,6 +199,58 @@ class Device extends Model
         return $s;
     }
 
+    /**
+     * "Atur tampilan kartu" defaults: the look of one sensor card (gauge or
+     * small chart) on the Dashboard and the device page. Saved per sensor key
+     * under chart_settings['cards'], next to (and apart from) the Riwayat
+     * settings above; only cards that differ from these are stored.
+     */
+    public const CARD_DEFAULTS = [
+        'y_mode' => 'auto',      // auto (from the ALARM limits) | fixed
+        'y_min' => null,
+        'y_max' => null,
+        'show_limits' => true,   // dashed ALARM lines on a small chart
+    ];
+
+    /** Saved card looks, sensor key => raw settings. */
+    public function savedCardSettings(): array
+    {
+        $cards = is_array($this->chart_settings) ? ($this->chart_settings['cards'] ?? []) : [];
+
+        return is_array($cards) ? $cards : [];
+    }
+
+    /**
+     * Card look in effect for one sensor: saved values over the defaults.
+     *
+     * @return array{y_mode: string, y_min: ?float, y_max: ?float, show_limits: bool}
+     */
+    public function cardSettings(string $key): array
+    {
+        $saved = $this->savedCardSettings()[$key] ?? [];
+        $s = array_merge(self::CARD_DEFAULTS, is_array($saved) ? array_intersect_key($saved, self::CARD_DEFAULTS) : []);
+        $fixed = $s['y_mode'] === 'fixed' && is_numeric($s['y_min']) && is_numeric($s['y_max']) && (float) $s['y_min'] < (float) $s['y_max'];
+
+        return [
+            'y_mode' => $fixed ? 'fixed' : 'auto',
+            'y_min' => $fixed ? (float) $s['y_min'] : null,
+            'y_max' => $fixed ? (float) $s['y_max'] : null,
+            'show_limits' => (bool) $s['show_limits'],
+        ];
+    }
+
+    /** chart_settings with the card looks replaced (null when nothing is left). */
+    public function chartSettingsWithCards(array $cards): ?array
+    {
+        $all = is_array($this->chart_settings) ? $this->chart_settings : [];
+        unset($all['cards']);
+        if ($cards !== []) {
+            $all['cards'] = $cards;
+        }
+
+        return $all === [] ? null : $all;
+    }
+
     /** What the "Atur grafik" dialog needs to open for this device. */
     public function chartSettingsPayload(): array
     {

@@ -63,6 +63,8 @@ const limitLines = {
 // gauge range, widened for every card of the group together when a reading
 // anywhere in it goes beyond (a spike stays visible). Labels sit on the
 // limits only (or the ends when there are none), never rounded "nice" ticks.
+// A card with a fixed scale ("Atur tampilan kartu", data-fixed) is its own
+// group and keeps exactly its min/max: readings beyond it are cut off.
 function syncScales() {
     const groups = new Map();
     charts.forEach((chart, canvas) => {
@@ -81,7 +83,9 @@ function syncScales() {
         }));
         let min = baseLo;
         let max = baseHi;
-        if (min === null || max === null) {
+        if (canvas.dataset.fixed === '1' && min !== null && max !== null) {
+            // exact, never widened
+        } else if (min === null || max === null) {
             if (lo > hi) return; // no limits and no data yet: leave it automatic
             const pad = Math.max((hi - lo) * 0.1, Math.abs(hi) * 0.01, 0.5);
             min = lo - pad;

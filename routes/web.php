@@ -6,6 +6,7 @@ use App\Http\Controllers\AgentFirmwareController;
 use App\Http\Controllers\AlarmController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
+use App\Http\Controllers\SensorCardController;
 use App\Http\Controllers\SensorTypeController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\UsbController;
@@ -34,6 +35,8 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
     Route::get('/devices/{device}', [DeviceController::class, 'show'])->middleware('permission:devices.view')->name('devices.show');
     Route::put('/devices/{device}/chart-settings', [DeviceController::class, 'updateChartSettings'])->middleware('permission:charts.manage')->name('devices.chart-settings.update');
     Route::delete('/devices/{device}/chart-settings', [DeviceController::class, 'resetChartSettings'])->middleware('permission:charts.manage')->name('devices.chart-settings.reset');
+    Route::put('/devices/{device}/cards/{key}', [SensorCardController::class, 'update'])->middleware('permission:charts.manage')->name('devices.card-settings.update');
+    Route::delete('/devices/{device}/cards/{key}', [SensorCardController::class, 'reset'])->middleware('permission:charts.manage')->name('devices.card-settings.reset');
     Route::get('/devices/{device}/detection', [DeviceController::class, 'detection'])->middleware('permission:devices.manage')->name('devices.detection');
     Route::get('/devices/{device}/edit', [DeviceController::class, 'edit'])->middleware('permission:devices.manage')->name('devices.edit');
     Route::put('/devices/{device}', [DeviceController::class, 'update'])->middleware('permission:devices.manage')->name('devices.update');

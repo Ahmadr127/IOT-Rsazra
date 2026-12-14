@@ -9,7 +9,8 @@
      Options: 'only' => [identifiers] limits messages to those devices (default:
      any device on the page plus events from others, which change summaries).
      Changes in the adoption lobby only reload a page that shows #pending-devices.
-     Pages can listen for "live-refresh:swapped" to re-initialise widgets. --}}
+     Pages can listen for "live-refresh:swapped" to re-initialise widgets.
+     window.liveRefreshNow() refreshes at once (returns a promise). --}}
 {{-- type="module": runs after the app bundle (resources/js/bootstrap.js), which provides window.Pusher. --}}
 <script type="module">
     (() => {
@@ -65,6 +66,10 @@
                 if (again) { again = false; refresh(); }
             }
         }
+
+        // Other parts of the page can ask for a refresh now (e.g. after saving
+        // "Atur tampilan kartu", so the card is drawn anew by the server).
+        window.liveRefreshNow = refresh;
 
         function format(value, style, el) {
             if (value === null || value === undefined) return '—';

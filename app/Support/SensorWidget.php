@@ -48,10 +48,15 @@ class SensorWidget
 
     private const DAY_MS = 86400000;
 
-    /** @return list<array{from: float, to: float, color: string}> coloured bands of a gauge, low to high */
-    public static function zones(DeviceChannel $channel): array
+    /**
+     * Coloured bands of a gauge, low to high. $range is the gauge's scale:
+     * the sensor's gaugeRange() unless the card has a fixed scale.
+     *
+     * @return list<array{from: float, to: float, color: string}>
+     */
+    public static function zones(DeviceChannel $channel, ?array $range = null): array
     {
-        [$a, $b] = $channel->gaugeRange();
+        [$a, $b] = $range ?? $channel->gaugeRange();
         $warn = ($b - $a) * self::WARNING_SHARE;
         [$lo, $hi] = $channel->alarmLimits();
         $c = self::ZONE_COLORS;
