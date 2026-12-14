@@ -1,13 +1,23 @@
 // Live updates of the sensor widgets (x-sensor.widget) on the Dashboard and
 // the device page. The server draws each widget; a live reading
 // ("live-refresh:reading", see partials/live-refresh) moves the gauge needle,
-// switches the lamp, extends the small chart and recolours the card by the
+// switches the lamp, adds a point to the small chart (every reading) and recolours the card by the
 // sensor's own status. The number text itself is filled by live-refresh (data-live).
 // The same status rule as DeviceChannel::status().
 
 const COLORS = { NORMAL: '#047857', ALARM: '#DC2626', SENSOR_FAULT: '#D97706', OFFLINE: '#A1A1AA' };
 const DAY = 86400000;
 const MIN_SPAN = 600000; // the small chart shows at least 10 minutes
+// Every live reading (about every 2 s) is drawn as its own point. Points older
+// than RAW_MS are folded into buckets like the server's history (SensorWidget::spark:
+// span / 144, between 1 and 10 minutes), so an open page stays light all day.
+const RAW_MS = 600000;
+const BUCKET_MIN = 60000;
+const BUCKET_MAX = 600000;
+const BUCKET_POINTS = 144;
+const COMPACT_EVERY = 60000;
+const MAX_POINTS = 3000; // safety cap, never reached in normal use
+const lastCompact = new WeakMap(); // chart -> time of its last fold
 const mono = { family: '"IBM Plex Mono", ui-monospace, monospace', size: 10 };
 const charts = new Map(); // canvas -> Chart
 
@@ -96,8 +106,10 @@ function syncScales() {
             if (hi > max) max = hi + pad;
         }
         members.forEach(([chart]) => {
-            chart.options.scales.y.min = min;
-            chart.options.scales.y.max = max;
+            const y = chart.options.scales.y;
+            if (y.min === min && y.max === max) return;
+            y.min = min;
+            y.max = max;
             chart.update('none');
         });
     });
@@ -150,18 +162,49 @@ function update(el, v, at) {
     if (chart) paintChart(chart, color);
     if (chart && v !== null && Number.isFinite(at)) {
         const data = chart.data.datasets[0].data;
-        // At most one point a minute, so an open page does not pile up points.
         const last = data[data.length - 1];
-        if (last && at - last.x < 60000) last.y = v;
+        if (last && at <= last.x) last.y = v; // same or out-of-order message
         else data.push({ x: at, y: v });
         while (data.length && data[0].x < at - DAY) data.shift();
+        if (at - (lastCompact.get(chart) ?? 0) >= COMPACT_EVERY) {
+            compact(data, at);
+            lastCompact.set(chart, at);
+        }
+        if (data.length > MAX_POINTS) data.splice(0, data.length - MAX_POINTS);
         setRange(chart, at);
         const empty = el.querySelector('[data-spark-empty]');
         if (empty) empty.style.display = 'none';
         syncScales();
-    } else if (chart) {
-        chart.update('none');
     }
+    if (chart) chart.update('none');
+}
+
+// Folds points older than RAW_MS into buckets of span/144 (1 to 10 minutes),
+// the same rule as the server's history: each bucket becomes one point, the
+// average of its readings, at the time of its newest one. A bucket the server
+// already made stays as it is (one point per bucket).
+function compact(data, now) {
+    if (data.length < 2) return;
+    const size = Math.max(BUCKET_MIN, Math.min(BUCKET_MAX, Math.floor((now - data[0].x) / BUCKET_POINTS)));
+    const cut = now - RAW_MS;
+    const out = [];
+    let i = 0;
+    while (i < data.length && data[i].x < cut) {
+        const key = Math.floor(data[i].x / size);
+        let sum = 0;
+        let n = 0;
+        let x = data[i].x;
+        while (i < data.length && data[i].x < cut && Math.floor(data[i].x / size) === key) {
+            const w = data[i].n ?? 1;
+            sum += data[i].y * w;
+            n += w;
+            x = data[i].x;
+            i++;
+        }
+        out.push({ x, y: Math.round((sum / n) * 1000) / 1000, n });
+    }
+    if (out.length === i) return; // nothing to fold
+    data.splice(0, i, ...out);
 }
 
 function initCharts() {
