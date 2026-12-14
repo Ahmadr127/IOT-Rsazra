@@ -123,7 +123,7 @@
             if (event.key === KEY_MUTED) { muted = event.newValue === '1'; render(); }
         });
 
-        // "Sudah ditangani" without leaving the page; a plain form post if that fails.
+        // Acknowledge button: send without leaving the page; a plain form post if that fails.
         document.addEventListener('submit', async (event) => {
             const form = event.target.closest('form[data-alarm-ack]');
             if (!form) return;
