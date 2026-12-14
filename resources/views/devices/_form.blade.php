@@ -115,7 +115,7 @@
                             <div class="flex max-w-xs flex-wrap gap-x-3 gap-y-1">
                                 <label class="w-28 text-xs text-zinc-600">ALARM di bawah<input type="number" step="any" :name="`channels[${i}][rule_min]`" x-model="ch.rule_min" data-step-from-placeholder :placeholder="limitHint(ch, 'rule_min')" class="{{ $field }}"></label>
                                 <label class="w-28 text-xs text-zinc-600">ALARM di atas<input type="number" step="any" :name="`channels[${i}][rule_max]`" x-model="ch.rule_max" data-step-from-placeholder :placeholder="limitHint(ch, 'rule_max')" class="{{ $field }}"></label>
-                                <p class="w-full text-[0.6875rem] text-zinc-500" x-show="(ch.rule_min ?? '') === '' || (ch.rule_max ?? '') === ''">Kosong = ikut batas jenis sensor<span x-show="typeOf(ch)?.rule_min != null || typeOf(ch)?.rule_max != null" x-text="' (' + limitHint(ch, 'rule_min') + ' – ' + limitHint(ch, 'rule_max') + ')'"></span>.</p>
+                                <p class="w-full text-[0.6875rem] text-zinc-500"><span x-show="(ch.rule_min ?? '') === '' || (ch.rule_max ?? '') === ''">Kosong = ikut batas jenis sensor</span><span x-show="(ch.rule_min ?? '') !== '' &amp;&amp; (ch.rule_max ?? '') !== ''">Batas sendiri, jenis sensor</span><span x-show="typeOf(ch)?.rule_min != null || typeOf(ch)?.rule_max != null" x-text="' (' + limitHint(ch, 'rule_min') + ' – ' + limitHint(ch, 'rule_max') + ')'"></span>.</p>
                             </div>
                         </template>
                         <button type="button" class="pb-2 text-xs text-red-600 hover:underline" x-show="channels.length > 1" @click="channels.splice(i, 1)">Hapus</button>
