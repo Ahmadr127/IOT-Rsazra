@@ -8,7 +8,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class UserAccessController extends Controller
@@ -48,17 +47,8 @@ class UserAccessController extends Controller
         DB::transaction(function () use ($user, $validated): void {
             $target = User::query()->lockForUpdate()->findOrFail($user->id);
 
-            if ($target->role === User::ROLE_ADMIN && $validated['role'] !== User::ROLE_ADMIN) {
-                $admins = User::query()
-                    ->where('role', User::ROLE_ADMIN)
-                    ->lockForUpdate()
-                    ->get(['id']);
-
-                if ($admins->count() <= 1) {
-                    throw ValidationException::withMessages([
-                        'role' => __('Minimal harus ada satu akun admin.'),
-                    ]);
-                }
+            if ($validated['role'] !== User::ROLE_ADMIN) {
+                User::ensureNotLastAdmin($target, 'role');
             }
 
             $target->role = $validated['role'];

@@ -171,7 +171,7 @@
                                 @unless ($device->release_pending)
                                     <form method="POST" action="{{ route('devices.release', $device) }}" onsubmit="return confirm('Lepas papan dari perangkat {{ addslashes($device->name) }}? Papan berhenti mengirim data sampai didaftarkan lagi.');">@csrf<button type="submit" class="btn-secondary">Lepas perangkat</button></form>
                                 @endunless
-                                <form method="POST" action="{{ route('devices.status.update', $device) }}">@csrf @method('PATCH')<input type="hidden" name="is_enabled" value="{{ $device->is_enabled ? '0' : '1' }}"><button type="submit" class="{{ $device->is_enabled ? 'btn-danger' : 'btn-primary' }}">{{ $device->is_enabled ? 'Nonaktifkan' : 'Aktifkan' }}</button></form>
+                                <form method="POST" action="{{ route('devices.status.update', $device) }}"@if ($device->is_enabled) onsubmit="return confirm(@js("Nonaktifkan perangkat \"{$device->name}\"? Perangkat berhenti dipantau."));"@endif>@csrf @method('PATCH')<input type="hidden" name="is_enabled" value="{{ $device->is_enabled ? '0' : '1' }}"><button type="submit" class="{{ $device->is_enabled ? 'btn-danger' : 'btn-primary' }}">{{ $device->is_enabled ? 'Nonaktifkan' : 'Aktifkan' }}</button></form>
                             </div>
                         </div>
                     </section>

@@ -82,7 +82,7 @@
             </section>
         @endif
 
-        <section class="panel overflow-hidden">
+        <section id="device-list" class="panel overflow-hidden">
             <div class="panel-head">
                 <h2 class="panel-title">{{ $devices->total() }} perangkat terdaftar</h2>
             </div>

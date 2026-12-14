@@ -6,6 +6,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Validation\ValidationException;
 
 class User extends Authenticatable
 {
@@ -16,6 +17,8 @@ class User extends Authenticatable
     public const ROLE_VIEWER = 'viewer';
 
     public const ROLES = [self::ROLE_ADMIN, self::ROLE_OPERATOR, self::ROLE_VIEWER];
+
+    public const LAST_ADMIN_MESSAGE = 'Minimal harus ada satu akun admin.';
 
     private const PERMISSIONS = [
         'users.manage' => [self::ROLE_ADMIN],
@@ -76,5 +79,29 @@ class User extends Authenticatable
     {
         return isset(self::PERMISSIONS[$permission])
             && $this->hasRole(self::PERMISSIONS[$permission]);
+    }
+
+    /**
+     * Refuses to let the last admin account lose its admin role or be deleted.
+     * Call inside a DB transaction: the admin rows stay locked until it ends.
+     *
+     * @throws ValidationException with LAST_ADMIN_MESSAGE on $field in $errorBag
+     */
+    public static function ensureNotLastAdmin(self $user, string $field, string $errorBag = 'default'): void
+    {
+        if ($user->role !== self::ROLE_ADMIN) {
+            return;
+        }
+
+        $admins = self::query()
+            ->where('role', self::ROLE_ADMIN)
+            ->lockForUpdate()
+            ->get(['id']);
+
+        if ($admins->count() <= 1) {
+            throw ValidationException::withMessages([
+                $field => __(self::LAST_ADMIN_MESSAGE),
+            ])->errorBag($errorBag);
+        }
     }
 }

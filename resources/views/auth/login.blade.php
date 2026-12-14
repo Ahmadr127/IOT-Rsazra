@@ -37,4 +37,6 @@
             <x-primary-button>{{ __('Log in') }}</x-primary-button>
         </div>
     </form>
+
+    <p class="mt-4 text-xs text-zinc-500">Lupa kata sandi? Hubungi Admin.</p>
 </x-guest-layout>

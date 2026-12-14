@@ -86,7 +86,7 @@ class ConnectionDiagnosticsTest extends TestCase
         $this->travel(10)->minutes();
         $viewer = User::factory()->create(['role' => User::ROLE_VIEWER]);
         $this->actingAs($viewer)->get(route('dashboard'))
-            ->assertOk()->assertSee('Server penerima data mati')->assertSee('TIDAK DIKETAHUI');
+            ->assertOk()->assertSee('Server data mati, hubungi IT.')->assertDontSee('Cek terminal')->assertSee('TIDAK DIKETAHUI');
 
         // It comes back: the device's gap was the server's.
         ListenerHealth::connected();
