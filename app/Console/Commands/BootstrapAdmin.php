@@ -41,6 +41,9 @@ class BootstrapAdmin extends Command
 
             $user->password = Hash::make($password);
             $user->role = User::ROLE_ADMIN;
+            // Recovery path: also re-enables the account and skips the forced change.
+            $user->disabled_at = null;
+            $user->must_change_password = false;
             $user->save();
         });
 

@@ -14,7 +14,11 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         // Plain cookie set by the browser (layouts/partials/viewer-timezone).
         $middleware->encryptCookies(except: [App\Http\Middleware\UseViewerTimezone::COOKIE]);
-        $middleware->web(append: [App\Http\Middleware\UseViewerTimezone::class]);
+        $middleware->web(append: [
+            App\Http\Middleware\UseViewerTimezone::class,
+            // Disabled accounts and admin-reset passwords (forced change).
+            App\Http\Middleware\EnsureAccountUsable::class,
+        ]);
         $middleware->alias([
             'permission' => App\Http\Middleware\RequirePermission::class,
         ]);

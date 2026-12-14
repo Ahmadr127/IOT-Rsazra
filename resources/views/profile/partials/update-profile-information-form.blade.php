@@ -5,7 +5,7 @@
         </h2>
 
         <p class="mt-1 text-sm text-gray-600">
-            Perbarui nama dan nama pengguna untuk akun Anda.
+            Perbarui nama lengkap dan nama pengguna untuk akun Anda.
         </p>
     </header>
 
@@ -14,9 +14,9 @@
         @method('patch')
 
         <div>
-            <x-input-label for="name" :value="__('Name')" />
-            <x-text-input id="name" name="name" type="text" class="mt-1 block w-full" :value="old('name', $user->name)" required autofocus autocomplete="name" />
-            <x-input-error class="mt-2" :messages="$errors->get('name')" />
+            <x-input-label for="full_name" value="Nama lengkap" />
+            <x-text-input id="full_name" name="full_name" type="text" class="mt-1 block w-full" :value="old('full_name', $user->full_name)" maxlength="255" autofocus autocomplete="name" />
+            <x-input-error class="mt-2" :messages="$errors->get('full_name')" />
         </div>
 
         <div>

@@ -61,7 +61,7 @@ class AlarmBannerTest extends TestCase
     {
         $device = $this->alarmingDevice('dev-a', 'Ruang Server');
         $event = DeviceEvent::query()->firstOrFail();
-        $operator = User::factory()->create(['role' => User::ROLE_OPERATOR, 'name' => 'Budi']);
+        $operator = User::factory()->create(['role' => User::ROLE_OPERATOR, 'full_name' => 'Budi']);
 
         $this->actingAs($operator)->get(route('dashboard'))->assertSee('Sudah ditangani');
         $this->actingAs($operator)->postJson(route('alarms.acknowledge', $event))->assertOk();

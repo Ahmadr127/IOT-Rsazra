@@ -5,7 +5,10 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class User extends Authenticatable
@@ -19,6 +22,8 @@ class User extends Authenticatable
     public const ROLES = [self::ROLE_ADMIN, self::ROLE_OPERATOR, self::ROLE_VIEWER];
 
     public const LAST_ADMIN_MESSAGE = 'Minimal harus ada satu akun admin.';
+
+    public const DISABLED_MESSAGE = 'Akun dinonaktifkan. Hubungi admin.';
 
     private const PERMISSIONS = [
         'users.manage' => [self::ROLE_ADMIN],
@@ -43,6 +48,7 @@ class User extends Authenticatable
      */
     protected $fillable = [
         'name',
+        'full_name',
         'username',
         'email',
         'password',
@@ -68,7 +74,48 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'must_change_password' => 'boolean',
+            'disabled_at' => 'datetime',
         ];
+    }
+
+    /** Name shown in the UI: "Nama lengkap", or the username when none is set. */
+    public function getDisplayNameAttribute(): string
+    {
+        $fullName = trim((string) $this->full_name);
+
+        return $fullName !== '' ? $fullName : (string) $this->username;
+    }
+
+    public function isActive(): bool
+    {
+        return $this->disabled_at === null;
+    }
+
+    /** @param Builder<self> $query */
+    public function scopeActive(Builder $query): void
+    {
+        $query->whereNull('disabled_at');
+    }
+
+    /**
+     * Ends the user's logins elsewhere: rotates the "remember me" token and,
+     * with the database session driver, deletes their session rows.
+     * $keepSessionId (the caller's own session) is left alone.
+     */
+    public function endSessions(?string $keepSessionId = null): void
+    {
+        $this->forceFill(['remember_token' => Str::random(60)])->saveQuietly();
+
+        if (config('session.driver') !== 'database') {
+            return;
+        }
+
+        DB::connection(config('session.connection'))
+            ->table(config('session.table', 'sessions'))
+            ->where('user_id', $this->getKey())
+            ->when($keepSessionId, fn ($query) => $query->where('id', '<>', $keepSessionId))
+            ->delete();
     }
 
     /** @param string|list<string> $roles */
@@ -84,19 +131,21 @@ class User extends Authenticatable
     }
 
     /**
-     * Refuses to let the last admin account lose its admin role or be deleted.
+     * Refuses to let the last active admin account lose its admin role, be
+     * disabled or be deleted. A disabled admin does not count: it cannot log in.
      * Call inside a DB transaction: the admin rows stay locked until it ends.
      *
      * @throws ValidationException with LAST_ADMIN_MESSAGE on $field in $errorBag
      */
     public static function ensureNotLastAdmin(self $user, string $field, string $errorBag = 'default'): void
     {
-        if ($user->role !== self::ROLE_ADMIN) {
+        if ($user->role !== self::ROLE_ADMIN || ! $user->isActive()) {
             return;
         }
 
         $admins = self::query()
             ->where('role', self::ROLE_ADMIN)
+            ->active()
             ->lockForUpdate()
             ->get(['id']);
 

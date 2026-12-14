@@ -28,7 +28,15 @@ class ProfileController extends Controller
      */
     public function update(ProfileUpdateRequest $request): RedirectResponse
     {
-        $request->user()->fill($request->validated());
+        $validated = $request->validated();
+        $fullName = trim((string) ($validated['full_name'] ?? ''));
+
+        $request->user()->fill([
+            'full_name' => $fullName === '' ? null : $fullName,
+            'username' => $validated['username'],
+            // Legacy column, mirrors the username (the UI shows display_name).
+            'name' => $validated['username'],
+        ]);
 
         $request->user()->save();
 

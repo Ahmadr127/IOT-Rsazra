@@ -69,7 +69,11 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
 Route::middleware(['auth', 'permission:users.manage'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/users', [UserAccessController::class, 'index'])->name('users.index');
     Route::post('/users', [UserAccessController::class, 'store'])->name('users.store');
+    Route::get('/users/{user}/edit', [UserAccessController::class, 'edit'])->name('users.edit');
+    Route::patch('/users/{user}', [UserAccessController::class, 'update'])->name('users.update');
     Route::patch('/users/{user}/role', [UserAccessController::class, 'updateRole'])->name('users.role.update');
+    Route::put('/users/{user}/password', [UserAccessController::class, 'resetPassword'])->name('users.password.reset');
+    Route::patch('/users/{user}/status', [UserAccessController::class, 'updateStatus'])->name('users.status.update');
 });
 
 // USB agents download the firmware with their own token (no browser login).
