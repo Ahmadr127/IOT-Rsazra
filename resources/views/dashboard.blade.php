@@ -10,24 +10,27 @@
     <div class="space-y-4">
         {{-- Summary strip --}}
         <section id="ops-summary" class="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-zinc-200 bg-zinc-200 md:grid-cols-5">
-            <div class="bg-white px-4 py-3"><p class="metric-label">Perangkat online</p><p class="metric-value">{{ $summary['online'] }}<span class="metric-unit">/ {{ $summary['total'] }}</span></p></div>
-            <div class="bg-white px-4 py-3"><p class="metric-label">Alarm aktif</p><p class="metric-value {{ $summary['alarm'] ? 'text-red-600' : '' }}">{{ $summary['alarm'] }}</p></div>
-            <div class="bg-white px-4 py-3"><p class="metric-label">Sensor fault</p><p class="metric-value {{ $summary['fault'] ? 'text-amber-600' : '' }}">{{ $summary['fault'] }}</p></div>
-            <div class="bg-white px-4 py-3"><p class="metric-label">Event 24 jam</p><p class="metric-value">{{ $summary['events24h'] }}</p></div>
+            {{-- Tiles jump to what they count: data-wall-filter filters the sensor wall, data-jump scrolls (script below). --}}
+            <button type="button" data-jump="ops-devices" class="ops-tile" title="Lihat daftar perangkat"><span class="metric-label block">Perangkat online</span><span class="metric-value block">{{ $summary['online'] }}<span class="metric-unit">/ {{ $summary['total'] }}</span></span></button>
+            <button type="button" data-wall-filter="ALARM" class="ops-tile" aria-pressed="false" title="Tampilkan hanya sensor ALARM"><span class="metric-label block">Alarm aktif</span><span class="metric-value block {{ $summary['alarm'] ? 'text-red-600' : '' }}">{{ $summary['alarm'] }}</span></button>
+            <button type="button" data-wall-filter="SENSOR_FAULT" class="ops-tile" aria-pressed="false" title="Tampilkan hanya sensor SENSOR_FAULT"><span class="metric-label block">Sensor fault</span><span class="metric-value block {{ $summary['fault'] ? 'text-amber-600' : '' }}">{{ $summary['fault'] }}</span></button>
+            <button type="button" data-jump="ops-events" class="ops-tile" title="Lihat event terbaru"><span class="metric-label block">Event 24 jam</span><span class="metric-value block">{{ $summary['events24h'] }}</span></button>
             <div class="col-span-2 bg-white px-4 py-3 md:col-span-1"><p class="metric-label">Diperbarui</p><p class="font-mono text-sm tabular-nums text-zinc-700">{{ now()->inDisplayTz()->format('H:i:s') }} {{ $tz }}</p></div>
         </section>
 
         {{-- Sensor wall: every sensor as a big card, readable from a distance. --}}
-        <section id="ops-sensors" aria-label="Sensor">
+        <section id="ops-sensors" style="scroll-margin-top: 5rem" aria-label="Sensor">
             @if ($sensorDevices->isEmpty())
                 <p class="panel panel-body text-sm text-zinc-500">Belum ada sensor. <a href="{{ route('devices.index') }}" class="text-azra-500 hover:underline">Kelola perangkat</a>.</p>
             @else
-                <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                    @foreach ($sensorDevices as $d)
-                        @php $online = $d->isOnline(); @endphp
-                        @foreach ($d->channels as $ch)
-                            <x-sensor.widget size="wall" :device="$d" :channel="$ch" :online="$online" :history="$sensorHistory[$d->id] ?? []" />
-                        @endforeach
+                <div data-wall-filter-bar class="mb-3 hidden items-center justify-between gap-3 rounded-md border border-zinc-200 bg-white px-4 py-2 text-sm">
+                    <span>Menampilkan sensor <span data-wall-filter-name class="font-semibold"></span> saja<span data-wall-filter-empty class="hidden text-zinc-500"> · tidak ada saat ini</span></span>
+                    <button type="button" data-wall-filter="" class="text-azra-500 hover:underline">Tampilkan semua</button>
+                </div>
+                {{-- Sorted by the server (DashboardController::STATUS_RANK); live status changes re-sort in the browser. data-order = the order within a status group. --}}
+                <div data-sensor-wall class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                    @foreach ($sensorCards as $card)
+                        <x-sensor.widget size="wall" :device="$card['device']" :channel="$card['channel']" :online="$card['online']" :history="$sensorHistory[$card['device']->id] ?? []" data-order="{{ $card['order'] }}" />
                     @endforeach
                 </div>
             @endif
@@ -35,7 +38,7 @@
 
         <div class="grid gap-4 xl:grid-cols-3">
             {{-- Devices --}}
-            <section id="ops-devices" class="panel overflow-hidden xl:col-span-2">
+            <section id="ops-devices" style="scroll-margin-top: 5rem" class="panel overflow-hidden xl:col-span-2">
                 <div class="panel-head">
                     <h2 class="panel-title">Perangkat</h2>
                     <a href="{{ route('devices.index') }}" class="text-xs text-azra-500 hover:underline">Kelola perangkat</a>
@@ -71,7 +74,7 @@
             </section>
 
             {{-- Event log --}}
-            <section id="ops-events" class="panel">
+            <section id="ops-events" style="scroll-margin-top: 5rem" class="panel">
                 <div class="panel-head"><h2 class="panel-title">Event terbaru</h2><span class="font-mono text-[0.6875rem] text-zinc-500">{{ $tz }}</span></div>
                 @if ($recentEvents->isEmpty())
                     <p class="panel-body text-sm text-zinc-500">Belum ada event.</p>
@@ -95,4 +98,5 @@
     </div>
 
     @include('partials.live-refresh', ['ids' => ['ops-summary', 'ops-devices', 'ops-sensors', 'ops-events']])
+    @include('partials.sensor-wall-sort')
 </x-app-layout>

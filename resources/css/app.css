@@ -82,6 +82,10 @@
     .metric-value { @apply font-mono text-2xl font-semibold tabular-nums text-zinc-900; }
     .metric-unit { @apply ml-0.5 text-xs font-normal text-zinc-500; }
 
+    /* Dashboard summary tiles: buttons that filter the sensor wall or scroll to a panel. */
+    .ops-tile { @apply block w-full bg-white px-4 py-3 text-left transition-colors hover:bg-zinc-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-azra-500; }
+    .ops-tile[aria-pressed="true"] { @apply bg-azra-50 shadow-[inset_0_-3px_0_0_#007774]; }
+
     /* Sensor cards (x-sensor.widget): border and background follow the sensor's
        own status (data-status, kept current by resources/js/sensor-widgets.js),
        so an ALARM stands out at a glance. */

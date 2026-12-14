@@ -9,6 +9,9 @@ use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
+    /** Sort rank of a sensor card on the wall; anything else (unknown) ranks as OFFLINE. Mirrored in dashboard.blade.php. */
+    public const STATUS_RANK = ['ALARM' => 0, 'SENSOR_FAULT' => 1, 'OFFLINE' => 2, 'NORMAL' => 3];
+
     public function __invoke(): View
     {
         $allDevices = Device::query()->with(['latestEvent', 'channels'])->orderBy('name')->get();
@@ -30,8 +33,25 @@ class DashboardController extends Controller
         // Sensor widgets: devices with sensors, and their last 24 hours.
         $sensorDevices = $allDevices->filter(fn (Device $d) => $d->channels->isNotEmpty())->values();
 
+        // The wall, most urgent first: ALARM, SENSOR_FAULT, OFFLINE, NORMAL.
+        // Within a group the order stays by device name, then sensor order
+        // (stable sort), so cards only move when their status changes.
+        $sensorCards = $sensorDevices
+            ->flatMap(function (Device $d) {
+                $online = $d->isOnline();
+
+                return $d->channels->map(fn ($ch) => [
+                    'device' => $d, 'channel' => $ch, 'online' => $online, 'status' => $ch->status($online),
+                ]);
+            })
+            ->values()
+            ->map(fn (array $card, int $i) => $card + ['order' => $i])
+            ->sortBy(fn (array $card) => [self::STATUS_RANK[$card['status']] ?? 2, $card['order']])
+            ->values();
+
         return view('dashboard', [
             'sensorDevices' => $sensorDevices,
+            'sensorCards' => $sensorCards,
             'sensorHistory' => SensorWidget::history($sensorDevices),
             'allDevices' => $allDevices,
             'conditions' => $conditions,
