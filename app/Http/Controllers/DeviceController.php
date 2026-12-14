@@ -23,8 +23,14 @@ class DeviceController extends Controller
 {
     public function index(): View
     {
+        // All devices on one page (a hospital has tens, not thousands): the search
+        // and filters on the page work in the browser over every row, so paging
+        // would hide matches on other pages.
+        $devices = Device::query()->with(['channels', 'latestEvent'])->orderBy('name')->get();
+
         return view('devices.index', [
-            'devices' => Device::query()->with(['channels', 'latestEvent'])->orderBy('name')->paginate(15),
+            'devices' => $devices,
+            'locations' => $devices->pluck('location')->filter()->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->values(),
             'pending' => PendingDevice::query()->orderByDesc('last_seen_at')->get(),
         ]);
     }

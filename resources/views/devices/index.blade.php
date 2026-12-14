@@ -82,9 +82,40 @@
             </section>
         @endif
 
+        {{-- Search + filters. Outside #device-list so live refresh never swaps the
+             inputs (typing keeps focus); the rows are filtered in the browser and
+             the choice is kept in the URL (?q=&lokasi=&status=). --}}
+        @if ($devices->isNotEmpty())
+            <form id="device-filter" class="flex flex-wrap items-end gap-3" role="search" onsubmit="return false;">
+                <label class="min-w-[14rem] flex-1">
+                    <span class="text-xs font-medium text-zinc-600">Cari perangkat</span>
+                    <input type="search" name="q" value="{{ request('q') }}" class="field mt-1" placeholder="Nama, lokasi, atau ID perangkat" autocomplete="off">
+                </label>
+                <label>
+                    <span class="text-xs font-medium text-zinc-600">Lokasi</span>
+                    <select name="lokasi" class="field mt-1 w-auto">
+                        <option value="">Semua lokasi</option>
+                        @foreach ($locations as $location)
+                            <option value="{{ $location }}" @selected(request('lokasi') === $location)>{{ $location }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label>
+                    <span class="text-xs font-medium text-zinc-600">Status</span>
+                    <select name="status" class="field mt-1 w-auto">
+                        <option value="">Semua status</option>
+                        @foreach (['NORMAL', 'ALARM', 'SENSOR_FAULT', 'OFFLINE'] as $status)
+                            <option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <button type="button" class="btn-secondary" data-filter-reset hidden>Hapus filter</button>
+            </form>
+        @endif
+
         <section id="device-list" class="panel overflow-hidden">
             <div class="panel-head">
-                <h2 class="panel-title">{{ $devices->total() }} perangkat terdaftar</h2>
+                <h2 class="panel-title">{{ $devices->count() }} perangkat terdaftar<span data-filter-count></span></h2>
             </div>
             <div class="overflow-x-auto">
                 <table class="table-ops">
@@ -93,12 +124,23 @@
                     </thead>
                     <tbody>
                         @forelse ($devices as $device)
-                            <tr>
+                            @php
+                                // Status for the filter: OFFLINE when the device is not sending
+                                // (offline, disabled, released, server down), otherwise its current
+                                // condition. A state change makes live refresh re-render the row.
+                                $condition = $device->currentCondition();
+                                $filterStatus = (! $device->release_pending && $device->connectionState() === 'online')
+                                    ? ($condition['state'] ?? '') : 'OFFLINE';
+                            @endphp
+                            <tr data-device-row
+                                data-search="{{ \Illuminate\Support\Str::lower($device->name.' '.$device->location.' '.$device->identifier) }}"
+                                data-location="{{ $device->location }}"
+                                data-status="{{ $filterStatus }}">
                                 <td><a href="{{ route('devices.show', $device) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $device->name }}</a><span class="ml-2 font-mono text-[0.625rem] text-zinc-400">{{ $device->identifier }}</span>@if ($device->onProbation())<span class="block text-xs text-amber-700" title="Bila dalam {{ \App\Services\RegistrationProbation::seconds() }} detik setelah papan tersambung tidak ada sensor yang terbaca stabil {{ \App\Services\RegistrationProbation::STEADY_SECONDS }} detik, pendaftaran dibatalkan otomatis.">Baru terdaftar · menunggu sensor terbaca stabil</span>@endif @if ($device->description)<p class="max-w-xs truncate text-xs text-zinc-500">{{ $device->description }}</p>@endif</td>
                                 <td><span class="tag">{{ $device->sensorSummary() }}</span></td>
                                 <td class="text-zinc-600">{{ $device->location ?: '—' }}</td>
                                 <td>@if ($device->release_pending)<span class="status status-offline">DILEPAS</span>@else<x-device.connection-badge :device="$device" live />@endif</td>
-                                <td><x-device.condition :device="$device" live /></td>
+                                <td><x-device.condition :device="$device" :condition="$condition" live /></td>
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->last_seen_at?->inDisplayTz()->format('d/m/Y H:i:s') ?? '—' }}</td>
                                 <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-600">{{ $device->adopted_at?->inDisplayTz()->format('d/m/Y') ?? '—' }}</td>
                                 @if ($canManage)
@@ -124,11 +166,14 @@
                         @empty
                             <tr><td colspan="{{ $canManage ? 8 : 7 }}" class="py-10 text-center text-sm text-zinc-500">Belum ada perangkat. Papan baru muncul di "Perangkat baru menunggu" untuk didaftarkan.</td></tr>
                         @endforelse
+                        @if ($devices->isNotEmpty())
+                            <tr data-filter-empty hidden><td colspan="{{ $canManage ? 8 : 7 }}" class="py-10 text-center text-sm text-zinc-500">Tidak ada perangkat yang cocok.</td></tr>
+                        @endif
                     </tbody>
                 </table>
             </div>
-            @if ($devices->hasPages())<div class="border-t border-zinc-200 px-4 py-2">{{ $devices->links() }}</div>@endif
         </section>
     </div>
     @include('partials.live-refresh', ['ids' => ['pending-devices', 'device-list']])
+    @include('partials.device-filter')
 </x-app-layout>
