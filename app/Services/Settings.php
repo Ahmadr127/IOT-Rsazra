@@ -25,6 +25,12 @@ class Settings
             // password is stored encrypted (see newDeviceWifiPassword()).
             'new_device_wifi_ssid' => '',
             'new_device_wifi_password' => '',
+            // "Integrasi SIMS" (App\Services\SimsIntegration): boards send their
+            // readings to SIMS themselves at these two WIB times.
+            'sims_enabled' => false,
+            'sims_base_url' => '',
+            'sims_time_pagi' => '09:00',
+            'sims_time_sore' => '15:00',
         ];
     }
 

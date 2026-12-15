@@ -292,6 +292,14 @@ class UsbAgentTest extends TestCase
         $this->assertNull($store->current());
     }
 
+    public function test_password_inside_a_longer_text_is_not_a_leak(): void
+    {
+        // Every firmware has "0123456789abcdef"; a Wi-Fi password "12345678" is part of it.
+        $this->assertFalse(FirmwareStore::containsAsString("x0123456789abcdef\0", '12345678'));
+        $this->assertTrue(FirmwareStore::containsAsString("\0abc\0".'12345678'."\0", '12345678'));
+        $this->assertTrue(FirmwareStore::containsAsString('0123456789'."\0".'12345678', '12345678'));
+    }
+
     public function test_unanswered_install_shows_an_error_instead_of_waiting_forever(): void
     {
         $this->configureSettings();

@@ -9,6 +9,7 @@ use App\Http\Controllers\DeviceController;
 use App\Http\Controllers\SensorCardController;
 use App\Http\Controllers\SensorTypeController;
 use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\SimsController;
 use App\Http\Controllers\UsbController;
 use Illuminate\Support\Facades\Route;
 
@@ -43,6 +44,9 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
     Route::patch('/devices/{device}/status', [DeviceController::class, 'updateStatus'])->middleware('permission:devices.manage')->name('devices.status.update');
     Route::delete('/devices/{device}', [DeviceController::class, 'destroy'])->middleware('permission:devices.manage')->name('devices.destroy');
     Route::post('/devices/{device}/release', [DeviceController::class, 'release'])->middleware('permission:devices.manage')->name('devices.release');
+    Route::get('/devices/{device}/sims', [SimsController::class, 'edit'])->middleware('permission:devices.manage')->name('devices.sims.edit');
+    Route::put('/devices/{device}/sims', [SimsController::class, 'update'])->middleware('permission:devices.manage')->name('devices.sims.update');
+    Route::post('/devices/{device}/sims/test', [SimsController::class, 'test'])->middleware(['permission:devices.manage', 'throttle:6,1'])->name('devices.sims.test');
 
     Route::middleware('permission:devices.manage')->prefix('usb')->name('usb.')->group(function () {
         Route::get('/', [UsbController::class, 'index'])->name('index');

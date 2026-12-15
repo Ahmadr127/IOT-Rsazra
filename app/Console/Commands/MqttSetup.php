@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Device;
 use App\Services\DeviceAdoption;
 use App\Services\Mqtt\BrokerAccounts;
+use App\Services\SimsIntegration;
 use Illuminate\Console\Command;
 
 class MqttSetup extends Command
@@ -15,7 +16,7 @@ class MqttSetup extends Command
 
     protected $description = 'Prepare broker permissions for the website, the adoption lobby, and optionally a device account';
 
-    public function handle(BrokerAccounts $broker, DeviceAdoption $adoption): int
+    public function handle(BrokerAccounts $broker, DeviceAdoption $adoption, SimsIntegration $sims): int
     {
         $broker->ensureBackendRole();
         $this->info('Website account can now read all device topics and the adoption lobby.');
@@ -32,6 +33,8 @@ class MqttSetup extends Command
             $adoption->publishConfig($existing);
         }
         $this->info('Device permissions refreshed and sensor setups sent.');
+        $count = $sims->publishAll();
+        $this->info("SIMS setup sent to {$count} device(s) with a SIMS account.");
 
         if (! $identifier = $this->option('device')) {
             return self::SUCCESS;

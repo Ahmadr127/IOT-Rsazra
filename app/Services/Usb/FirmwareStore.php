@@ -57,7 +57,7 @@ class FirmwareStore
             throw new RuntimeException('This does not look like a merged ESP32 image (write at 0x0). Use tools/build-generic.ps1.');
         }
         foreach ($this->secrets() as $label => $secret) {
-            if (str_contains($bytes, $secret)) {
+            if (self::containsAsString($bytes, $secret)) {
                 throw new RuntimeException("Refused: the file contains the {$label}. Build it with the \"generic\" environment (tools/build-generic.ps1).");
             }
         }
@@ -77,6 +77,24 @@ class FirmwareStore
         file_put_contents($this->metaPath(), json_encode($meta, JSON_PRETTY_PRINT));
 
         return $meta;
+    }
+
+    /**
+     * True when $secret is in the image as a string of its own (a compiled-in
+     * C string sits between non-text bytes, e.g. its terminating \0). A short
+     * password such as "12345678" is also part of the digit tables every
+     * firmware has ("0123456789abcdef"); that is not a leak.
+     */
+    public static function containsAsString(string $bytes, string $secret): bool
+    {
+        $isText = fn (int $offset) => $offset >= 0 && $offset < strlen($bytes) && ($c = ord($bytes[$offset])) >= 0x20 && $c <= 0x7E;
+        for ($at = strpos($bytes, $secret); $at !== false; $at = strpos($bytes, $secret, $at + 1)) {
+            if (! $isText($at - 1) && ! $isText($at + strlen($secret))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, string> passwords that must never be inside a firmware file */

@@ -8,6 +8,7 @@ use App\Services\DeviceIngest;
 use App\Services\ListenerHealth;
 use App\Services\ReadingSummaries;
 use App\Services\RegistrationProbation;
+use App\Services\SimsIntegration;
 use App\Services\Usb\UsbAgents;
 use App\Services\Usb\UsbInstalls;
 use Illuminate\Console\Command;
@@ -28,7 +29,7 @@ class MqttListen extends Command
     /** "Pasang & daftarkan" timeouts are checked this often (and on every related message). */
     private const INSTALLS_EVERY_SECONDS = 3;
 
-    public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries, UsbAgents $agents, UsbInstalls $installs, RegistrationProbation $probation): int
+    public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries, UsbAgents $agents, UsbInstalls $installs, RegistrationProbation $probation, SimsIntegration $sims): int
     {
         $prefix = config('mqtt.topic_prefix');
         $lobby = config('mqtt.lobby_prefix');
@@ -48,7 +49,7 @@ class MqttListen extends Command
 
                 // Devices only send raw readings; ALARM/NORMAL/SENSOR_FAULT are
                 // decided here. Events from older firmware are not subscribed.
-                $handle = fn ($topic, $message) => $this->handleMessage($ingest, $adoption, $topic, $message);
+                $handle = fn ($topic, $message) => $this->handleMessage($ingest, $adoption, $sims, $topic, $message);
                 $client->subscribe("{$prefix}/+/reading", $handle, 0);
                 $client->subscribe("{$prefix}/+/status", $handle, 1);
                 $client->subscribe("{$prefix}/+/info", $handle, 1);
@@ -142,7 +143,7 @@ class MqttListen extends Command
         }
     }
 
-    private function handleMessage(DeviceIngest $ingest, DeviceAdoption $adoption, string $topic, string $message): void
+    private function handleMessage(DeviceIngest $ingest, DeviceAdoption $adoption, SimsIntegration $sims, string $topic, string $message): void
     {
         // The broker only lets a device publish under its own identifier, so
         // the topic identifies the sender.
@@ -170,6 +171,8 @@ class MqttListen extends Command
 
             if ($kind === 'info') {
                 $adoption->recordInfo($device, $message);
+                // Firmware 2.5.0: SIMS setup version and last SIMS attempt.
+                $sims->recordInfo($device, $message);
 
                 return;
             }

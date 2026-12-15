@@ -33,8 +33,9 @@ class ListenerHealth
      * 5 = registration probation.
      * 6 = "Pasang & daftarkan" registers with the location typed on the click.
      * 7 = unstable analog sensors are SENSOR_FAULT; probation needs a steady sensor.
+     * 8 = SIMS integration (setup sent again from /info, last attempt stored).
      */
-    public const CODE_VERSION = 7;
+    public const CODE_VERSION = 8;
 
     /** The listener (re)connected; remember when it was last heard before. */
     public static function connected(): void

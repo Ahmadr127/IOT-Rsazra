@@ -41,6 +41,26 @@
 // while running. The generic build holds no Wi-Fi or lobby password; the
 // agent sends them with AZRA-SET after flashing.
 //
+// SIMS (2.5.0): the board sends its readings to SIMS by itself.
+//   The website sends the SIMS setup (not retained, so the password is not
+//   kept by the broker) on rsazra/devices/<id>/sims:
+//     {"v":crc,"on":true,"url":"http://host:port","user":..,"pass":..,
+//      "titik":1,"lokasi":48,"pagi":"09:00","sore":"15:00",
+//      "map":[{"k":"s1","p":1},{"k":"s2","p":2}]}     or {"v":crc,"on":false}
+//   The board keeps it in NVS and reports the version in /info ("sims"); the
+//   website sends it again when the version differs.
+//   Clock: NTP (WIB). If NTP is blocked, the Date header of the SIMS server.
+//   At the "pagi" and "sore" times: POST {url}/api/login {username,password,
+//   device_name} when it has no token or the token expires within a day
+//   (token kept in NVS), then POST {url}/api/data-suhu {tanggal,waktu,
+//   titik_pantau_id,lokasi_id,readings:[{parameter_suhu_id,nilai}]} with the
+//   latest value of each mapped sensor. 401 = log in again and retry once.
+//   A failed send is retried after 1, 2, 5, 10 and 15 min, at most until 2 h
+//   after the slot time. {"cmd":"sims_test"} on /cmd sends now (pagi before
+//   the afternoon time, else sore) without touching the schedule.
+//   Every attempt is reported in /info "sims":{"v","on","clock","last":{
+//   "at","slot","date","ok","code","msg","test","try"}}. No secret is logged.
+//
 // Sensor detection (2.4.0), so the website can fill in the sensors itself:
 //   - DS18B20 (One-Wire): every probe on the One-Wire pin (default GPIO4),
 //     found by its ROM address.
@@ -61,7 +81,11 @@
 #include <DallasTemperature.h>
 #include <dhtnew.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
 #include <ESPmDNS.h>
+#include <time.h>
+#include <sys/time.h>
 #include <MQTT.h>
 #include <Preferences.h>
 #include <WiFiManager.h>
@@ -88,7 +112,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.4.1"
+#define FW_VERSION "2.5.0"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -117,7 +141,7 @@ static const uint8_t DHT_PROBE_PINS[] = {25, 26, 27};
 #define LOGIN_CHECK_WAIT_MS 20000UL        // wait this long in the lobby for the answer
 #define LOGIN_CHECK_INTERVAL_MS 300000UL   // ask again at most every 5 min
 #define MQTT_TIMEOUT_MS   4000
-#define MQTT_BUFFER       1024
+#define MQTT_BUFFER       2048   // /info with probes, DHT and the SIMS report
 
 #define SETUP_AP_NAME "AZRA-SETUP"
 #define SETUP_BUTTON_PIN 0             // BOOT button on the DevKit
@@ -202,6 +226,12 @@ void forgetAdoption() {
   prefs.remove("token");
   prefs.remove("config");
   prefs.remove("claim");
+  // SIMS account and token belong to the device, not to the board.
+  prefs.remove("sims");
+  prefs.remove("sims_tok");
+  prefs.remove("sims_exp");
+  prefs.remove("sims_dp");
+  prefs.remove("sims_ds");
   prefs.end();
 }
 
@@ -707,6 +737,8 @@ const char* bootReasonText() {
 // on the bus and the DHT sensors found (with live values), and why the board
 // was last offline. "dht_scan" lists the candidate pins that were searched
 // (2.4.0; older firmware sends no "dht" at all).
+void addSimsStatus(JsonDocument &doc);  // SIMS section below
+
 String buildAnnouncement() {
   JsonDocument doc;
   doc["mac"] = macText;
@@ -776,6 +808,8 @@ String buildAnnouncement() {
     }
   }
 
+  if (isAdopted()) addSimsStatus(doc);
+
   String out;
   serializeJson(doc, out);
   return out;
@@ -785,8 +819,19 @@ String buildAnnouncement() {
 // The loop task reads sensors; the network task owns Wi-Fi and MQTT. Each
 // outgoing message is a single slot that the newest one overwrites.
 SemaphoreHandle_t slotLock;
-String outReading, outAnnouncement, inConfig;
-bool hasOutReading = false, hasOutAnnouncement = false, hasInConfig = false;
+String outReading, outAnnouncement, inConfig, inSims;
+bool hasOutReading = false, hasOutAnnouncement = false, hasInConfig = false, hasInSims = false;
+std::atomic<bool> simsTestRequested(false);  // "Kirim tes ke SIMS"
+std::atomic<bool> simsAnnounce(false);       // SIMS state changed: send /info now
+
+// Latest value of every channel, for SIMS (written by the loop task).
+struct LatestValue {
+  char key[13];
+  float value;    // NAN = unreadable
+  uint32_t at;    // millis()
+};
+LatestValue latestValues[MAX_CHANNELS];
+uint8_t latestCount = 0;
 
 void putSlot(String &slot, bool &flag, const String &value) {
   xSemaphoreTake(slotLock, portMAX_DELAY);
@@ -820,7 +865,7 @@ uint32_t loginCheckStarted = 0;
 uint32_t lastLoginCheck = 0;
 bool loginCheckedBefore = false;
 
-char topicReading[96], topicStatus[96], topicCmd[96], topicConfig[96], topicInfo[96];
+char topicReading[96], topicStatus[96], topicCmd[96], topicConfig[96], topicInfo[96], topicSims[96];
 char topicHello[96], topicReply[96];
 
 void buildTopics() {
@@ -829,6 +874,7 @@ void buildTopics() {
   snprintf(topicCmd, sizeof(topicCmd), "%s/%s/cmd", DEVICE_TOPIC_PREFIX, net.deviceId);
   snprintf(topicConfig, sizeof(topicConfig), "%s/%s/config", DEVICE_TOPIC_PREFIX, net.deviceId);
   snprintf(topicInfo, sizeof(topicInfo), "%s/%s/info", DEVICE_TOPIC_PREFIX, net.deviceId);
+  snprintf(topicSims, sizeof(topicSims), "%s/%s/sims", DEVICE_TOPIC_PREFIX, net.deviceId);
   snprintf(topicHello, sizeof(topicHello), "%s/hello/%s", LOBBY_TOPIC_PREFIX, net.claim);
   snprintf(topicReply, sizeof(topicReply), "%s/reply/%s", LOBBY_TOPIC_PREFIX, net.claim);
 }
@@ -863,6 +909,8 @@ void onMqttMessage(String &topic, String &payload) {
     restartRequested = true;
   } else if (topic == topicConfig) {
     putSlot(inConfig, hasInConfig, payload);
+  } else if (topic == topicSims) {
+    putSlot(inSims, hasInSims, payload);
   } else if (topic == topicCmd) {
     JsonDocument doc;
     if (deserializeJson(doc, payload)) return;
@@ -874,6 +922,9 @@ void onMqttMessage(String &topic, String &payload) {
     } else if (strcmp(cmd, "reboot") == 0) {
       Serial.println("[CMD] Restart diminta dari website.");
       restartRequested = true;
+    } else if (strcmp(cmd, "sims_test") == 0) {
+      Serial.println("[SIMS] Tes kirim diminta dari website.");
+      simsTestRequested = true;
     }
   }
 }
@@ -1006,6 +1057,7 @@ bool ensureMqtt() {
     mqtt.publish(topicStatus, "online", true, 1);
     mqtt.subscribe(topicCmd, 1);
     mqtt.subscribe(topicConfig, 1);
+    mqtt.subscribe(topicSims, 1);
     Serial.printf("[MQTT] Terhubung ke %s:%u sebagai %s\n", net.mqttHost, net.mqttPort, net.deviceId);
   } else {
     mqtt.subscribe(topicReply, 1);
@@ -1093,6 +1145,560 @@ void networkWorker(void *parameter) {
   }
 }
 
+// ================= SIMS (see the header) =================
+#define SIMS_TZ               "WIB-7"          // POSIX: UTC+7, no DST
+#define SIMS_TASK_STACK       12288            // HTTPClient + TLS handshake
+#define SIMS_CATCHUP_MIN      120              // send at most 2 h after the slot time
+#define SIMS_MAX_TRIES        6
+#define SIMS_VALUE_MAX_AGE_MS 60000UL          // older sensor values are not sent
+#define SIMS_HTTP_TIMEOUT_MS  10000
+#define SIMS_RELOGIN_BEFORE_S (24UL * 3600UL)  // log in again when the token expires within a day
+#define SIMS_DATE_RETRY_MS    600000UL         // clock from the SIMS Date header: at most every 10 min
+static const uint16_t SIMS_RETRY_MIN[] = {1, 2, 5, 10, 15};
+
+struct SimsMap {
+  char key[13];
+  uint32_t param;
+};
+
+struct SimsConfig {
+  uint32_t v;
+  bool on;
+  char url[129];
+  char user[65];
+  char pass[129];
+  uint32_t titik, lokasi;
+  uint16_t pagiMin, soreMin;  // minutes after midnight, WIB
+  uint8_t mapCount;
+  SimsMap map[MAX_CHANNELS];
+};
+
+struct SimsResult {
+  bool has;
+  uint32_t at;     // epoch, 0 = clock not set
+  char slot[5];    // "pagi" / "sore"
+  char date[11];   // YYYY-MM-DD, empty = SIMS takes today
+  bool ok;
+  int code;        // HTTP status, 0 = not sent, < 0 = network error
+  char msg[81];
+  bool test;
+  uint8_t tries;
+};
+
+SimsConfig sims = {};             // sims task only (copy for /info under simsLock)
+SemaphoreHandle_t simsLock;
+uint32_t simsReportedV = 0;       // under simsLock
+bool simsReportedOn = false;      // under simsLock
+SimsResult simsLast = {};         // under simsLock
+char simsToken[129] = "";         // sims task only
+uint32_t simsTokenExp = 0;        // epoch, 0 = unknown
+Preferences simsPrefs;            // own handle: Preferences objects are not shared between tasks
+
+bool clockSynced() { return time(nullptr) > 1700000000; }
+
+// Stored by the loop task after every read.
+void storeLatestValues(const float *values) {
+  xSemaphoreTake(slotLock, portMAX_DELAY);
+  latestCount = cfg.count;
+  for (uint8_t i = 0; i < cfg.count; i++) {
+    copyText(latestValues[i].key, sizeof(latestValues[i].key), cfg.channels[i].key);
+    latestValues[i].value = values[i];
+    latestValues[i].at = millis();
+  }
+  xSemaphoreGive(slotLock);
+}
+
+// "HH:MM" -> minutes after midnight, -1 when invalid.
+int parseClock(const char *text) {
+  int h, m;
+  if (!text || sscanf(text, "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return -1;
+  return h * 60 + m;
+}
+
+int64_t daysFromCivil(int y, unsigned m, unsigned d) {
+  y -= m <= 2;
+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = (unsigned)(y - era * 400);
+  const unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + (int64_t)doe - 719468;
+}
+
+int64_t epochFromUtc(int y, int mo, int d, int h, int mi, int s) {
+  return daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s;
+}
+
+// "2027-01-14T14:03:00+07:00" (also "...Z" or with fractions) -> epoch, 0 when invalid.
+uint32_t parseIsoTime(const char *text) {
+  int y, mo, d, h, mi, s;
+  if (!text || sscanf(text, "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s) != 6) return 0;
+  int64_t epoch = epochFromUtc(y, mo, d, h, mi, s);
+  const char *tail = text + 19;
+  while (*tail == '.' || (*tail >= '0' && *tail <= '9')) tail++;
+  int oh = 0, om = 0;
+  if ((*tail == '+' || *tail == '-') && sscanf(tail + 1, "%d:%d", &oh, &om) >= 1) {
+    int64_t offset = oh * 3600 + om * 60;
+    epoch += *tail == '+' ? -offset : offset;
+  }
+  return epoch > 0 ? (uint32_t)epoch : 0;
+}
+
+// "Mon, 15 Dec 2026 07:03:45 GMT" -> epoch, 0 when invalid.
+uint32_t parseHttpDate(const String &text) {
+  static const char *months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  int d, y, h, mi, s;
+  char mon[4] = "";
+  if (sscanf(text.c_str(), "%*[^,], %d %3s %d %d:%d:%d", &d, mon, &y, &h, &mi, &s) != 6) return 0;
+  const char *at = strstr(months, mon);
+  if (!at || strlen(mon) != 3) return 0;
+  return (uint32_t)epochFromUtc(y, (at - months) / 3 + 1, d, h, mi, s);
+}
+
+// Collects at most `limit` bytes of a response body (chunked or not), so a
+// big error page cannot use up the memory.
+class BoundedSink : public Stream {
+ public:
+  explicit BoundedSink(size_t limit) : limit_(limit) {}
+  String text;
+  size_t write(uint8_t c) override {
+    if (text.length() < limit_) text += (char)c;
+    return 1;
+  }
+  size_t write(const uint8_t *buffer, size_t size) override {
+    for (size_t i = 0; i < size && text.length() < limit_; i++) text += (char)buffer[i];
+    return size;
+  }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+
+ private:
+  size_t limit_;
+};
+
+// One request to SIMS. Returns the HTTP status or a negative HTTPClient error.
+int simsHttp(const String &url, const String &body, const char *bearer, String &response, String *dateHeader = nullptr) {
+  WiFiClient plain;
+  WiFiClientSecure secure;
+  bool tls = url.startsWith("https://");
+  // No certificate check: SIMS runs on the hospital LAN, often with a
+  // self-signed certificate. The token and password still travel encrypted.
+  if (tls) secure.setInsecure();
+  HTTPClient http;
+  http.setConnectTimeout(SIMS_HTTP_TIMEOUT_MS);
+  http.setTimeout(SIMS_HTTP_TIMEOUT_MS);
+  http.setReuse(false);
+  if (!http.begin(tls ? (WiFiClient &)secure : plain, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
+  http.addHeader("Accept", "application/json");
+  if (bearer) http.addHeader("Authorization", String("Bearer ") + bearer);
+  const char *headerKeys[] = {"Date"};
+  if (dateHeader) http.collectHeaders(headerKeys, 1);
+  int code;
+  if (body.length() > 0) {
+    http.addHeader("Content-Type", "application/json");
+    code = http.POST(body);
+  } else {
+    code = http.sendRequest("HEAD");
+  }
+  if (code > 0) {
+    if (body.length() > 0) {
+      BoundedSink sink(1024);
+      http.writeToStream(&sink);
+      response = sink.text;
+    }
+    if (dateHeader) *dateHeader = http.header("Date");
+  }
+  http.end();
+  return code;
+}
+
+// Short reason for a failed request: SIMS's own "message", else the status.
+String simsReason(int code, const String &response) {
+  if (code < 0) return String("jaringan: ") + HTTPClient::errorToString(code);
+  JsonDocument doc;
+  if (!deserializeJson(doc, response)) {
+    const char *message = doc["message"] | "";
+    if (message[0] != '\0') return String(message);
+  }
+  switch (code) {
+    case 301: case 302: case 307: case 308: return "dialihkan (alamat SIMS salah?)";
+    case 401: return "login ditolak";
+    case 403: return "akun tidak punya akses";
+    case 404: return "alamat API tidak ditemukan (alamat SIMS salah?)";
+    case 419: case 422: return "data ditolak SIMS";
+    case 429: return "terlalu sering, dibatasi SIMS";
+    default:  return code >= 500 ? "kesalahan server SIMS" : "jawaban tidak dikenal";
+  }
+}
+
+void simsForgetToken() {
+  simsToken[0] = '\0';
+  simsTokenExp = 0;
+  simsPrefs.begin("azra", false);
+  simsPrefs.remove("sims_tok");
+  simsPrefs.remove("sims_exp");
+  simsPrefs.end();
+}
+
+bool simsLogin(int &code, String &error) {
+  JsonDocument doc;
+  doc["username"] = sims.user;
+  doc["password"] = sims.pass;
+  doc["device_name"] = net.deviceId;
+  String body, response;
+  serializeJson(doc, body);
+  code = simsHttp(String(sims.url) + "/api/login", body, nullptr, response);
+  if (code != 200) {
+    error = "login: " + simsReason(code, response);
+    return false;
+  }
+  JsonDocument answer;
+  const char *token = "";
+  if (!deserializeJson(answer, response)) token = answer["token"] | "";
+  if (token[0] == '\0' || strlen(token) >= sizeof(simsToken)) {
+    error = "login: jawaban SIMS tidak dikenal";
+    return false;
+  }
+  copyText(simsToken, sizeof(simsToken), token);
+  simsTokenExp = parseIsoTime(answer["expires_at"] | "");
+  simsPrefs.begin("azra", false);
+  simsPrefs.putString("sims_tok", simsToken);
+  simsPrefs.putULong("sims_exp", simsTokenExp);
+  simsPrefs.end();
+  Serial.println("[SIMS] Login berhasil (token disimpan, tidak ditampilkan).");
+  return true;
+}
+
+bool simsTokenUsable() {
+  if (simsToken[0] == '\0') return false;
+  if (simsTokenExp == 0 || !clockSynced()) return true;  // unknown: SIMS answers 401 when it is not
+  return (uint32_t)time(nullptr) + SIMS_RELOGIN_BEFORE_S < simsTokenExp;
+}
+
+void simsReport(const SimsResult &result) {
+  xSemaphoreTake(simsLock, portMAX_DELAY);
+  simsLast = result;
+  xSemaphoreGive(simsLock);
+  simsAnnounce = true;
+  if (result.ok) {
+    Serial.printf("[SIMS] Terkirim: %s %s%s\n", result.slot, result.date[0] ? result.date : "(hari ini)", result.test ? " (tes)" : "");
+  } else {
+    Serial.printf("[SIMS] Gagal (%d): %s\n", result.code, result.msg);
+  }
+}
+
+// One send to SIMS. True when SIMS stored it.
+bool simsSend(bool morning, bool test, uint8_t tries) {
+  SimsResult result = {};
+  result.has = true;
+  result.test = test;
+  result.tries = tries;
+  copyText(result.slot, sizeof(result.slot), morning ? "pagi" : "sore");
+  if (clockSynced()) {
+    time_t now = time(nullptr);
+    struct tm local;
+    localtime_r(&now, &local);
+    result.at = (uint32_t)now;
+    strftime(result.date, sizeof(result.date), "%Y-%m-%d", &local);
+  }
+
+  JsonDocument doc;
+  if (result.date[0]) doc["tanggal"] = result.date;
+  doc["waktu"] = result.slot;
+  doc["titik_pantau_id"] = sims.titik;
+  doc["lokasi_id"] = sims.lokasi;
+  JsonArray readings = doc["readings"].to<JsonArray>();
+  uint8_t wanted = sims.mapCount;
+  xSemaphoreTake(slotLock, portMAX_DELAY);
+  for (uint8_t i = 0; i < sims.mapCount; i++) {
+    for (uint8_t j = 0; j < latestCount; j++) {
+      const LatestValue &lv = latestValues[j];
+      if (strcmp(lv.key, sims.map[i].key) != 0) continue;
+      if (!isnan(lv.value) && millis() - lv.at < SIMS_VALUE_MAX_AGE_MS) {
+        JsonObject r = readings.add<JsonObject>();
+        r["parameter_suhu_id"] = sims.map[i].param;
+        r["nilai"] = serialized(String(lv.value, 1));
+      }
+      break;
+    }
+  }
+  xSemaphoreGive(slotLock);
+
+  if (readings.size() == 0) {
+    copyText(result.msg, sizeof(result.msg), "tidak ada nilai sensor yang terbaca");
+    simsReport(result);
+    return false;
+  }
+
+  String body, response, error;
+  serializeJson(doc, body);
+  int code = 0;
+  if (!simsTokenUsable() && !simsLogin(code, error)) {
+    result.code = code;
+    copyText(result.msg, sizeof(result.msg), error.c_str());
+    simsReport(result);
+    return false;
+  }
+  String url = String(sims.url) + "/api/data-suhu";
+  code = simsHttp(url, body, simsToken, response);
+  if (code == 401) {
+    // Token expired or replaced: log in again and retry once.
+    simsForgetToken();
+    if (!simsLogin(code, error)) {
+      result.code = code;
+      copyText(result.msg, sizeof(result.msg), error.c_str());
+      simsReport(result);
+      return false;
+    }
+    code = simsHttp(url, body, simsToken, response);
+  }
+
+  result.code = code;
+  result.ok = code == 200;
+  if (!result.ok) {
+    copyText(result.msg, sizeof(result.msg), simsReason(code, response).c_str());
+  } else if (readings.size() < wanted) {
+    snprintf(result.msg, sizeof(result.msg), "sebagian: %u dari %u sensor terbaca", (unsigned)readings.size(), (unsigned)wanted);
+  }
+  simsReport(result);
+  return result.ok;
+}
+
+// Parses a /sims message; leaves `out` untouched when it is not valid.
+bool parseSimsConfig(const char *json, SimsConfig &out, String &error) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json)) { error = "JSON tidak valid"; return false; }
+  SimsConfig next = {};
+  next.v = doc["v"] | 0;
+  next.on = doc["on"] | false;
+  if (!next.on) { out = next; return true; }
+
+  const char *url = doc["url"] | "";
+  const char *user = doc["user"] | "";
+  const char *pass = doc["pass"] | "";
+  if ((strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) || strlen(url) >= sizeof(next.url)) { error = "alamat SIMS tidak valid"; return false; }
+  if (user[0] == '\0' || strlen(user) >= sizeof(next.user)) { error = "username SIMS tidak valid"; return false; }
+  if (pass[0] == '\0' || strlen(pass) >= sizeof(next.pass)) { error = "kata sandi SIMS tidak valid"; return false; }
+  copyText(next.url, sizeof(next.url), url);
+  size_t len = strlen(next.url);
+  while (len > 0 && next.url[len - 1] == '/') next.url[--len] = '\0';
+  copyText(next.user, sizeof(next.user), user);
+  copyText(next.pass, sizeof(next.pass), pass);
+  next.titik = doc["titik"] | 0;
+  next.lokasi = doc["lokasi"] | 0;
+  if (next.titik == 0 || next.lokasi == 0) { error = "titik pantau / lokasi kosong"; return false; }
+  int pagi = parseClock(doc["pagi"] | "");
+  int sore = parseClock(doc["sore"] | "");
+  if (pagi < 0 || sore <= pagi) { error = "jadwal tidak valid"; return false; }
+  next.pagiMin = pagi;
+  next.soreMin = sore;
+  for (JsonObjectConst m : doc["map"].as<JsonArrayConst>()) {
+    if (next.mapCount >= MAX_CHANNELS) break;
+    const char *key = m["k"] | "";
+    uint32_t param = m["p"] | 0;
+    if (key[0] == '\0' || strlen(key) >= sizeof(next.map[0].key) || param == 0) continue;
+    copyText(next.map[next.mapCount].key, sizeof(next.map[0].key), key);
+    next.map[next.mapCount].param = param;
+    next.mapCount++;
+  }
+  if (next.mapCount == 0) { error = "tidak ada sensor untuk SIMS"; return false; }
+  out = next;
+  return true;
+}
+
+void simsPublishState() {
+  xSemaphoreTake(simsLock, portMAX_DELAY);
+  simsReportedV = sims.v;
+  simsReportedOn = sims.on;
+  xSemaphoreGive(simsLock);
+  simsAnnounce = true;
+}
+
+// /info "sims" (loop task).
+void addSimsStatus(JsonDocument &doc) {
+  JsonObject s = doc["sims"].to<JsonObject>();
+  xSemaphoreTake(simsLock, portMAX_DELAY);
+  s["v"] = simsReportedV;
+  s["on"] = simsReportedOn;
+  s["clock"] = clockSynced();
+  if (simsLast.has) {
+    JsonObject last = s["last"].to<JsonObject>();
+    last["at"] = simsLast.at;
+    last["slot"] = simsLast.slot;
+    last["date"] = simsLast.date;
+    last["ok"] = simsLast.ok;
+    last["code"] = simsLast.code;
+    last["msg"] = simsLast.msg;
+    last["test"] = simsLast.test;
+    last["try"] = simsLast.tries;
+  }
+  xSemaphoreGive(simsLock);
+}
+
+void loadSimsConfig() {
+  simsPrefs.begin("azra", true);
+  String json = simsPrefs.getString("sims", "");
+  copyText(simsToken, sizeof(simsToken), simsPrefs.getString("sims_tok", "").c_str());
+  simsTokenExp = simsPrefs.getULong("sims_exp", 0);
+  simsPrefs.end();
+  String error;
+  if (json.length() > 0 && !parseSimsConfig(json.c_str(), sims, error)) {
+    Serial.printf("[SIMS] Pengaturan tersimpan tidak valid (%s); diabaikan.\n", error.c_str());
+  }
+  simsReportedV = sims.v;
+  simsReportedOn = sims.on;
+  if (sims.on) {
+    Serial.printf("[SIMS] Aktif: %s, user %s (kata sandi disembunyikan), pagi %02u:%02u, sore %02u:%02u\n",
+                  sims.url, sims.user, sims.pagiMin / 60, sims.pagiMin % 60, sims.soreMin / 60, sims.soreMin % 60);
+  }
+}
+
+// Schedule state (sims task). doneDate = YYYYMMDD of the last stored send.
+uint32_t simsDoneDate[2] = {0, 0};
+uint32_t simsTriesDate[2] = {0, 0};
+uint8_t simsTries[2] = {0, 0};
+uint32_t simsNextTryMs[2] = {0, 0};
+
+void simsResetTries() {
+  for (int i = 0; i < 2; i++) {
+    simsTriesDate[i] = 0;
+    simsTries[i] = 0;
+    simsNextTryMs[i] = 0;
+  }
+}
+
+void handleIncomingSims() {
+  String json;
+  if (!takeSlot(inSims, hasInSims, json)) return;
+  SimsConfig next;
+  String error;
+  if (!parseSimsConfig(json.c_str(), next, error)) {
+    Serial.printf("[SIMS] Pengaturan dari website ditolak: %s\n", error.c_str());
+    return;
+  }
+  if (next.v == sims.v && next.v != 0) return;
+  bool accountChanged = strcmp(next.url, sims.url) != 0 || strcmp(next.user, sims.user) != 0 || strcmp(next.pass, sims.pass) != 0;
+  sims = next;
+  simsPrefs.begin("azra", false);
+  if (sims.on) simsPrefs.putString("sims", json);
+  else simsPrefs.remove("sims");
+  simsPrefs.end();
+  if (accountChanged || !sims.on) simsForgetToken();
+  simsResetTries();
+  if (sims.on) {
+    Serial.printf("[SIMS] Pengaturan baru: %s, user %s (kata sandi disembunyikan), pagi %02u:%02u, sore %02u:%02u\n",
+                  sims.url, sims.user, sims.pagiMin / 60, sims.pagiMin % 60, sims.soreMin / 60, sims.soreMin % 60);
+  } else {
+    Serial.println("[SIMS] Pengiriman ke SIMS dimatikan dari website.");
+  }
+  simsPublishState();
+}
+
+// No NTP answer (port 123 blocked on some networks): take the time from the
+// SIMS server's Date header.
+void simsClockFromServer() {
+  static uint32_t lastTry = 0;
+  static bool tried = false;
+  if (tried && millis() - lastTry < SIMS_DATE_RETRY_MS) return;
+  if (millis() < 60000UL) return;  // give NTP its chance first
+  tried = true;
+  lastTry = millis();
+  String response, date;
+  int code = simsHttp(String(sims.url) + "/", "", nullptr, response, &date);
+  uint32_t epoch = code > 0 ? parseHttpDate(date) : 0;
+  if (epoch == 0) {
+    Serial.printf("[SIMS] Jam belum tersinkron (NTP diam, jam server SIMS tidak terbaca: %d)\n", code);
+    return;
+  }
+  struct timeval tv = {(time_t)epoch, 0};
+  settimeofday(&tv, nullptr);
+  Serial.println("[SIMS] Jam disetel dari server SIMS.");
+  simsAnnounce = true;
+}
+
+void simsCheckSchedule() {
+  time_t now = time(nullptr);
+  struct tm local;
+  localtime_r(&now, &local);
+  uint32_t today = (local.tm_year + 1900) * 10000 + (local.tm_mon + 1) * 100 + local.tm_mday;
+  int nowMin = local.tm_hour * 60 + local.tm_min;
+
+  for (int slot = 0; slot < 2; slot++) {
+    int at = slot == 0 ? sims.pagiMin : sims.soreMin;
+    int window = SIMS_CATCHUP_MIN;
+    if (slot == 0) window = min(window, (int)sims.soreMin - (int)sims.pagiMin);
+    if (nowMin < at || nowMin >= at + window || simsDoneDate[slot] == today) continue;
+    if (simsTriesDate[slot] != today) {
+      simsTriesDate[slot] = today;
+      simsTries[slot] = 0;
+      simsNextTryMs[slot] = 0;
+    }
+    if (simsTries[slot] >= SIMS_MAX_TRIES) continue;
+    if (simsTries[slot] > 0 && (int32_t)(millis() - simsNextTryMs[slot]) < 0) continue;
+    simsTries[slot]++;
+    if (simsSend(slot == 0, false, simsTries[slot])) {
+      simsDoneDate[slot] = today;
+      simsPrefs.begin("azra", false);
+      simsPrefs.putULong(slot == 0 ? "sims_dp" : "sims_ds", today);
+      simsPrefs.end();
+    } else if (simsTries[slot] < SIMS_MAX_TRIES) {
+      simsNextTryMs[slot] = millis() + SIMS_RETRY_MIN[simsTries[slot] - 1] * 60000UL;
+      Serial.printf("[SIMS] Dicoba lagi dalam %u menit.\n", SIMS_RETRY_MIN[simsTries[slot] - 1]);
+    }
+  }
+}
+
+// Own task: a slow SIMS server never holds up MQTT or the sensors.
+void simsWorker(void *parameter) {
+  (void)parameter;
+  simsPrefs.begin("azra", true);
+  simsDoneDate[0] = simsPrefs.getULong("sims_dp", 0);
+  simsDoneDate[1] = simsPrefs.getULong("sims_ds", 0);
+  simsPrefs.end();
+  bool wasSynced = false;
+
+  for (;;) {
+    handleIncomingSims();
+    bool wifi = WiFi.status() == WL_CONNECTED;
+    bool synced = clockSynced();
+    if (synced && !wasSynced) {
+      time_t now = time(nullptr);
+      struct tm local;
+      localtime_r(&now, &local);
+      char text[24];
+      strftime(text, sizeof(text), "%Y-%m-%d %H:%M", &local);
+      Serial.printf("[SIMS] Jam papan: %s WIB\n", text);
+      simsAnnounce = true;
+    }
+    wasSynced = synced;
+
+    if (simsTestRequested.exchange(false)) {
+      if (!sims.on) {
+        SimsResult result = {};
+        result.has = true;
+        result.test = true;
+        copyText(result.msg, sizeof(result.msg), "SIMS tidak aktif di papan (pengaturan belum diterima?)");
+        simsReport(result);
+      } else {
+        bool morning = true;
+        if (synced) {
+          time_t now = time(nullptr);
+          struct tm local;
+          localtime_r(&now, &local);
+          morning = local.tm_hour * 60 + local.tm_min < sims.soreMin;
+        }
+        simsSend(morning, true, 1);
+      }
+    }
+
+    if (sims.on && wifi && isAdopted()) {
+      if (!synced) simsClockFromServer();
+      else simsCheckSchedule();
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+}
+
 // ================= SETUP / LOOP =================
 uint32_t lastRead = 0;
 uint32_t lastAnnounce = 0;
@@ -1162,6 +1768,7 @@ void setup() {
   Serial.printf("\n=== RS Azra IoT sensor node %s ===\n", FW_VERSION);
   Serial.println("Serial: f=simulasi sensor fault");
   slotLock = xSemaphoreCreateMutex();
+  simsLock = xSemaphoreCreateMutex();
 
   // MAC from eFuse (works before Wi-Fi starts; WiFi.macAddress() would
   // return zeros), needed early for the USB agent's AZRA? answer.
@@ -1186,6 +1793,8 @@ void setup() {
   pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
 
   WiFi.mode(WIFI_STA);
+  // Clock for the SIMS schedule (WIB). SNTP keeps retrying in the background.
+  configTzTime(SIMS_TZ, "pool.ntp.org", "time.google.com", "id.pool.ntp.org");
   buildTopics();
 
   if (isAdopted()) {
@@ -1202,7 +1811,11 @@ void setup() {
   applyConfig();
   bootDhtProbe();
 
+  if (isAdopted()) loadSimsConfig();
+
   xTaskCreatePinnedToCore(networkWorker, "iot-network", NETWORK_TASK_STACK,
+                          nullptr, NETWORK_TASK_PRIORITY, nullptr, 0);
+  xTaskCreatePinnedToCore(simsWorker, "iot-sims", SIMS_TASK_STACK,
                           nullptr, NETWORK_TASK_PRIORITY, nullptr, 0);
 }
 
@@ -1214,6 +1827,7 @@ void loop() {
   // Announce on every (re)connect and then every ANNOUNCE_INTERVAL_MS.
   bool up = mqttUp;
   if (up && !lastMqttUp) announceNow = true;
+  if (simsAnnounce.exchange(false)) announceNow = true;
   lastMqttUp = up;
   if (announceNow || millis() - lastAnnounce >= ANNOUNCE_INTERVAL_MS) {
     announceNow = false;
@@ -1229,6 +1843,7 @@ void loop() {
 
   float values[MAX_CHANNELS];
   readChannels(values);
+  storeLatestValues(values);
   putSlot(outReading, hasOutReading, buildReading(values));
 
   for (uint8_t i = 0; i < cfg.count; i++) {

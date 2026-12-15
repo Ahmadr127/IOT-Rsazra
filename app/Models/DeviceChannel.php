@@ -45,6 +45,7 @@ class DeviceChannel extends Model
             'live_at' => 'datetime',
             'valid_since' => 'datetime',
             'invalid_at' => 'datetime',
+            'sims_parameter_id' => 'integer',
         ];
     }
 

@@ -11,7 +11,8 @@ use RuntimeException;
 
 // Manages accounts on Mosquitto through its dynamic-security plugin.
 // - Each adopted device may only publish its own /reading, /status and /info
-//   and read its own /cmd and /config.
+//   and read its own /cmd, /config and /sims (its SIMS account, see
+//   App\Services\SimsIntegration).
 // - The shared "lobby" account (used by boards that are not adopted yet) may
 //   only publish <lobby>/hello/<client id> and read <lobby>/reply/<client id>.
 //   A board's client ID is a random claim ID, so one board cannot read the
@@ -47,6 +48,7 @@ class BrokerAccounts
                 ['acltype' => 'subscribePattern', 'topic' => "{$prefix}/#", 'allow' => true],
                 ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/cmd", 'allow' => true],
                 ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/config", 'allow' => true],
+                ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/sims", 'allow' => true],
                 // Only to clear a released device's retained status and info.
                 ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/status", 'allow' => true],
                 ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/+/info", 'allow' => true],
@@ -107,6 +109,7 @@ class BrokerAccounts
                 ['acltype' => 'publishClientSend', 'topic' => "{$prefix}/{$id}/info", 'allow' => true],
                 ['acltype' => 'subscribeLiteral', 'topic' => "{$prefix}/{$id}/cmd", 'allow' => true],
                 ['acltype' => 'subscribeLiteral', 'topic' => "{$prefix}/{$id}/config", 'allow' => true],
+                ['acltype' => 'subscribeLiteral', 'topic' => "{$prefix}/{$id}/sims", 'allow' => true],
             ]],
             ['command' => 'addClientRole', 'username' => $id, 'rolename' => $role],
         ], ignoreErrors: true);

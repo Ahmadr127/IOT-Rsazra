@@ -19,6 +19,9 @@
         @if (session('status') === 'settings-saved')
             <div class="notice-ok">Pengaturan sistem tersimpan.</div>
         @endif
+        @if (session('mqttWarning'))
+            <div class="notice-err">{{ session('mqttWarning') }}</div>
+        @endif
 
         <p class="text-sm text-zinc-600">Aturan deteksi (batas suhu, ΔT, waktu konfirmasi, batas offline) diatur per perangkat di halaman <a href="{{ route('devices.index') }}" class="text-azra-500 hover:underline">Perangkat</a>.</p>
 
@@ -86,6 +89,34 @@
                     @endif
                 </div>
                 <p class="hint sm:col-span-2">Dikirim ke papan lewat kabel USB saat "Pasang via USB", bersama alamat server di atas. Kata sandi disimpan terenkripsi; admin bisa melihatnya dengan tombol Tampilkan. Kosongkan kolom kata sandi bila tidak diganti.</p>
+            </div>
+        </section>
+
+        <section class="panel" id="sims-settings">
+            <div class="panel-head"><h2 class="panel-title">Integrasi SIMS</h2></div>
+            <div class="panel-body grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <label class="flex items-center gap-2 text-sm text-zinc-700 sm:col-span-2 lg:col-span-3">
+                    <input type="hidden" name="sims_enabled" value="0">
+                    <input type="checkbox" name="sims_enabled" value="1" class="rounded border-zinc-300" @checked(old('sims_enabled', $values['sims_enabled']))>
+                    Kirim data sensor ke SIMS
+                </label>
+                <div class="sm:col-span-2 lg:col-span-3">
+                    <label for="sims_base_url" class="label">Alamat SIMS</label>
+                    <input id="sims_base_url" name="sims_base_url" type="url" maxlength="120" value="{{ old('sims_base_url', $values['sims_base_url']) }}" class="field mt-1 font-mono" placeholder="http://192.168.1.10:8000">
+                    <p class="hint">Alamat yang dibuka papan sendiri (bukan laptop ini), tanpa <code class="font-mono">/api</code>. Papan memanggil <code class="font-mono">/api/login</code> dan <code class="font-mono">/api/data-suhu</code>.</p>
+                    @error('sims_base_url')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                </div>
+                <div>
+                    <label for="sims_time_pagi" class="label">Jam kirim pagi (WIB)</label>
+                    <input id="sims_time_pagi" name="sims_time_pagi" type="time" value="{{ old('sims_time_pagi', $values['sims_time_pagi']) }}" class="field mt-1 font-mono">
+                    @error('sims_time_pagi')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                </div>
+                <div>
+                    <label for="sims_time_sore" class="label">Jam kirim sore (WIB)</label>
+                    <input id="sims_time_sore" name="sims_time_sore" type="time" value="{{ old('sims_time_sore', $values['sims_time_sore']) }}" class="field mt-1 font-mono">
+                    @error('sims_time_sore')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                </div>
+                <p class="hint sm:col-span-2 lg:col-span-3">Akun SIMS dan pemetaan sensor diatur per perangkat (halaman perangkat &rsaquo; Akun SIMS). Papan mengirim nilai sensor terakhir pada jam di atas sebagai slot "pagi" dan "sore"; gagal = dicoba lagi beberapa kali sampai 2 jam setelahnya. Perubahan dikirim ke papan otomatis.</p>
             </div>
         </section>
 

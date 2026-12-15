@@ -25,6 +25,12 @@
             <div class="notice-ok">Perangkat diaktifkan.</div>
         @elseif (session('status') === 'device-disabled')
             <div class="notice-warn">Perangkat dinonaktifkan. Perangkat tidak dapat mengirim data.</div>
+        @elseif (session('status') === 'sims-saved')
+            <div class="notice-ok">Akun SIMS tersimpan dan dikirim ke papan.</div>
+        @elseif (session('status') === 'sims-removed')
+            <div class="notice-warn">Akun SIMS dihapus. Papan berhenti mengirim ke SIMS.</div>
+        @elseif (session('status') === 'sims-test-sent')
+            <div class="notice-ok">Permintaan tes dikirim ke papan. Hasilnya muncul di panel SIMS dalam beberapa detik.</div>
         @endif
         @if (session('mqttWarning'))
             <div class="notice-err">{{ session('mqttWarning') }}</div>
@@ -173,6 +179,45 @@
                     </dl>
                 </section>
 
+
+                {{-- SIMS: the board sends its readings to SIMS itself (App\Services\SimsIntegration). --}}
+                @php
+                    $simsState = app(\App\Services\SimsIntegration::class)->state($device);
+                    $simsLast = $device->sims_board['last'] ?? null;
+                    $simsTone = match ($simsState['state']) { 'active' => 'text-emerald-700', 'none', 'off' => 'text-zinc-500', default => 'text-amber-700' };
+                @endphp
+                <section id="device-sims" class="panel">
+                    <div class="panel-head">
+                        <h2 class="panel-title">SIMS</h2>
+                        @if ($canManage)<a href="{{ route('devices.sims.edit', $device) }}" class="text-xs text-azra-500 hover:underline">{{ filled($device->sims_username) ? 'Ubah akun SIMS' : 'Atur akun SIMS' }}</a>@endif
+                    </div>
+                    <dl class="divide-y divide-zinc-100 text-sm">
+                        <div class="px-4 py-2"><dt class="sr-only">Status</dt><dd class="text-xs {{ $simsTone }}" data-testid="sims-state">{{ $simsState['text'] }}</dd></div>
+                        @if (filled($device->sims_username))
+                            @if ($canManage)<div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Akun</dt><dd class="font-mono text-xs text-zinc-700">{{ $device->sims_username }}</dd></div>@endif
+                            <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Tujuan</dt><dd class="text-right font-mono text-xs text-zinc-700">titik {{ $device->sims_titik_pantau_id ?? '—' }} · lokasi {{ $device->sims_lokasi_id ?? '—' }}</dd></div>
+                            <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Sensor dikirim</dt><dd class="text-right text-xs text-zinc-700">
+                                @forelse ($device->channels->whereNotNull('sims_parameter_id') as $channel)
+                                    <span class="block">{{ $channel->label }} → <span class="font-mono">{{ $channel->sims_parameter_id }}</span></span>
+                                @empty — @endforelse
+                            </dd></div>
+                            <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Terakhir kirim ke SIMS</dt><dd class="text-right text-xs text-zinc-700" data-testid="sims-last">
+                                @if ($simsLast)
+                                    <span class="font-semibold {{ $simsLast['ok'] ? 'text-emerald-700' : 'text-red-600' }}">{{ $simsLast['ok'] ? 'Berhasil' : 'Gagal' }}@if ($simsLast['code']) ({{ $simsLast['code'] }})@endif</span>@if ($simsLast['test']) <span class="tag">tes</span>@endif
+                                    <span class="block font-mono text-[0.6875rem] tabular-nums text-zinc-500">{{ $simsLast['at'] ? \Illuminate\Support\Carbon::createFromTimestamp($simsLast['at'])->inDisplayTz()->format('d/m H:i') : 'jam papan belum tersinkron' }}@if ($simsLast['slot']) · slot {{ $simsLast['slot'] }}{{ $simsLast['date'] ? ' '.\Illuminate\Support\Carbon::parse($simsLast['date'])->format('d/m') : '' }}@endif @if ($simsLast['try'] > 1)· percobaan {{ $simsLast['try'] }}@endif</span>
+                                    @if (! $simsLast['ok'] && $simsLast['msg'] !== '')<span class="block text-[0.6875rem] text-red-600">{{ $simsLast['msg'] }}</span>@endif
+                                @else — @endif
+                            </dd></div>
+                            <div class="flex justify-between gap-4 px-4 py-2"><dt class="text-zinc-500">Terakhir berhasil</dt><dd class="font-mono text-xs tabular-nums text-zinc-700">{{ $device->sims_last_success_at?->inDisplayTz()->format('d/m/Y H:i') ?? '—' }}</dd></div>
+                        @endif
+                    </dl>
+                    @if ($canManage && in_array($simsState['state'], ['active', 'clock', 'waiting'], true))
+                        <div class="border-t border-zinc-200 px-4 py-3">
+                            <form method="POST" action="{{ route('devices.sims.test', $device) }}" onsubmit="return confirm('Kirim tes ke SIMS? Papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS (jadwal tetap berjalan seperti biasa).');">@csrf<button type="submit" class="btn-secondary">Kirim tes ke SIMS</button></form>
+                        </div>
+                    @endif
+                </section>
+
                 @if ($canManage)
                     {{-- Access --}}
                     <section class="panel">
@@ -254,7 +299,7 @@
             window.showHistory('24h');
         })();
     </script>
-    @include('partials.live-refresh', ['ids' => ['device-monitoring', 'device-sensors', 'device-events'], 'only' => [$device->identifier]])
+    @include('partials.live-refresh', ['ids' => ['device-monitoring', 'device-sensors', 'device-events', 'device-sims'], 'only' => [$device->identifier]])
     @if ($canManageCharts)
         @include('partials.chart-settings-modal')
     @endif

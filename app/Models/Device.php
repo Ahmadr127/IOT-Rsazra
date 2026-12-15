@@ -27,6 +27,7 @@ class Device extends Model
     protected $hidden = [
         'api_token_hash',
         'adoption_claim',
+        'sims_password',
     ];
 
     /** Same as the column defaults, so a new model knows them before it is reloaded. */
@@ -35,6 +36,7 @@ class Device extends Model
         'reading_interval_ms' => 2000,
         'onewire_pin' => 4,
         'release_pending' => false,
+        'sims_enabled' => false,
     ];
 
     /**
@@ -90,6 +92,12 @@ class Device extends Model
             'chart_settings' => 'array',
             'probation_started_at' => 'datetime',
             'probation_until' => 'datetime',
+            'sims_enabled' => 'boolean',
+            'sims_titik_pantau_id' => 'integer',
+            'sims_lokasi_id' => 'integer',
+            'sims_board' => 'array',
+            'sims_board_at' => 'datetime',
+            'sims_last_success_at' => 'datetime',
         ];
     }
 
