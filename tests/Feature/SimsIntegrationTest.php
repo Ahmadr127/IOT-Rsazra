@@ -169,6 +169,36 @@ class SimsIntegrationTest extends TestCase
         $this->saveAccount($device, ['parameters' => [$s1 => 1, $s2 => 1]])->assertSessionHasErrors();
     }
 
+    public function test_temperature_sensor_cannot_be_sent_as_humidity(): void
+    {
+        $device = $this->makeDevice();
+        [$s1, $s2] = $device->channels->pluck('id')->all();
+
+        $this->saveAccount($device, ['parameters' => [$s1 => 2, $s2 => 1]])
+            ->assertSessionHasErrors(["parameters.{$s1}", "parameters.{$s2}"]);
+    }
+
+    public function test_loopback_sims_address_is_refused(): void
+    {
+        $operator = User::factory()->create(['role' => User::ROLE_OPERATOR]);
+
+        foreach (['http://127.0.0.1:8000', 'http://localhost:8000'] as $url) {
+            $this->actingAs($operator)->put(route('settings.update'), [
+                'broker_port' => 1883, 'sims_enabled' => '1', 'sims_base_url' => $url,
+                'sims_time_pagi' => '09:00', 'sims_time_sore' => '15:00',
+            ])->assertSessionHasErrors('sims_base_url');
+        }
+    }
+
+    public function test_version_fits_a_signed_32_bit_int(): void
+    {
+        for ($i = 0; $i < 200; $i++) {
+            $v = SimsIntegration::version(['on' => true, 'user' => "u{$i}", 'pass' => "p{$i}"]);
+            $this->assertGreaterThan(0, $v);
+            $this->assertLessThanOrEqual(0x7FFFFFFF, $v);
+        }
+    }
+
     public function test_board_is_switched_off_when_integration_is_off(): void
     {
         $device = $this->makeDevice();

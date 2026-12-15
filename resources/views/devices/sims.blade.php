@@ -47,7 +47,7 @@
 
                 <div>
                     <p class="label">Sensor ke parameter SIMS</p>
-                    <p class="hint">Isi <code class="font-mono">parameter_suhu_id</code> SIMS untuk tiap sensor yang dikirim (mis. 1 = Suhu Ruangan, 2 = Kelembapan). Kosong = tidak dikirim.</p>
+                    <p class="hint">Isi <code class="font-mono">parameter_suhu_id</code> SIMS untuk tiap sensor yang dikirim: @foreach (\App\Services\SimsIntegration::KNOWN_PARAMETERS as $id => $p)<span class="font-mono">{{ $id }}</span> = {{ $p['name'] }} ({{ implode('/', $p['units']) }})@if (! $loop->last), @endif @endforeach. Kosong = tidak dikirim. SIMS punya satu nilai per parameter, jadi dari dua sensor suhu pilih satu yang mewakili ruangan.</p>
                     @error('parameters')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                     <table class="table-ops mt-2">
                         <thead><tr><th>Sensor</th><th>Jenis</th><th>Parameter SIMS</th></tr></thead>

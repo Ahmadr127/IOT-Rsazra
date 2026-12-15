@@ -74,6 +74,10 @@ class SettingsController extends Controller
         unset($data['new_device_wifi_open']);
         $data['sims_enabled'] = $request->boolean('sims_enabled');
         $data['sims_base_url'] = rtrim((string) ($data['sims_base_url'] ?? ''), '/');
+        if ($data['sims_base_url'] !== '' && SimsIntegration::isLoopback($data['sims_base_url'])) {
+            // On the board, 127.0.0.1 is the board itself, not this PC.
+            throw \Illuminate\Validation\ValidationException::withMessages(['sims_base_url' => 'Alamat ini dibuka oleh papan, jadi 127.0.0.1/localhost menunjuk ke papan itu sendiri. Pakai IP PC SIMS di jaringan, mis. http://192.168.1.10:8000.']);
+        }
 
         $simsKeys = ['sims_enabled', 'sims_base_url', 'sims_time_pagi', 'sims_time_sore'];
         $simsBefore = array_intersect_key($settings->all(), array_flip($simsKeys));

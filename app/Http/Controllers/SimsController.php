@@ -77,6 +77,16 @@ class SimsController extends Controller
             $value = $data['parameters'][$channel->id] ?? null;
             $parameters[$channel->id] = $value === null ? null : (int) $value;
         }
+        $wrong = [];
+        foreach ($device->channels as $channel) {
+            $known = SimsIntegration::KNOWN_PARAMETERS[$parameters[$channel->id] ?? 0] ?? null;
+            if ($known && ! in_array($channel->unit, $known['units'], true)) {
+                $wrong["parameters.{$channel->id}"] = "{$channel->label} ({$channel->unit}) tidak cocok dengan parameter {$parameters[$channel->id]} = {$known['name']}.";
+            }
+        }
+        if ($wrong !== []) {
+            throw ValidationException::withMessages($wrong);
+        }
         if ($enabled && array_filter($parameters) === []) {
             throw ValidationException::withMessages(['parameters' => 'Pilih parameter SIMS untuk minimal satu sensor.']);
         }

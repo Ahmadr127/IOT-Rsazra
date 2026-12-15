@@ -33,6 +33,24 @@ class SimsIntegration
 
     public const DEFAULT_SORE = '15:00';
 
+    /**
+     * SIMS parameter_suhu_id values this site knows, with the sensor units
+     * that fit them, so a temperature sensor cannot be sent as humidity.
+     * Other IDs are accepted as typed.
+     */
+    public const KNOWN_PARAMETERS = [
+        1 => ['name' => 'Suhu Ruangan', 'units' => ['°C']],
+        2 => ['name' => 'Kelembapan', 'units' => ['%RH', '%']],
+    ];
+
+    /** Base URL pointing at the board itself (127.0.0.1, localhost). */
+    public static function isLoopback(string $url): bool
+    {
+        $host = strtolower(trim((string) parse_url($url, PHP_URL_HOST), '[]'));
+
+        return $host === 'localhost' || str_ends_with($host, '.localhost') || str_starts_with($host, '127.') || $host === '::1' || $host === '0.0.0.0';
+    }
+
     public function __construct(private BrokerAccounts $broker, private Settings $settings) {}
 
     public function globallyEnabled(): bool
@@ -123,7 +141,9 @@ class SimsIntegration
             $payload['pass'] = hash('sha256', $payload['pass']);
         }
 
-        return crc32(json_encode($payload)) ?: 1;
+        // 31 bits: firmware 2.5.0 reads "v" as a signed int and gets 0 for
+        // anything larger, which made it look like a board that never applied it.
+        return (crc32(json_encode($payload)) & 0x7FFFFFFF) ?: 1;
     }
 
     /** @return array<string, mixed> the message for the board */

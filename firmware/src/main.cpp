@@ -112,7 +112,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.5.0"
+#define FW_VERSION "2.5.1"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -1375,7 +1375,9 @@ bool simsTokenUsable() {
   return (uint32_t)time(nullptr) + SIMS_RELOGIN_BEFORE_S < simsTokenExp;
 }
 
-void simsReport(const SimsResult &result) {
+void simsReport(const SimsResult &given) {
+  SimsResult result = given;
+  if (result.at == 0 && clockSynced()) result.at = (uint32_t)time(nullptr);
   xSemaphoreTake(simsLock, portMAX_DELAY);
   simsLast = result;
   xSemaphoreGive(simsLock);
@@ -1469,7 +1471,7 @@ bool parseSimsConfig(const char *json, SimsConfig &out, String &error) {
   JsonDocument doc;
   if (deserializeJson(doc, json)) { error = "JSON tidak valid"; return false; }
   SimsConfig next = {};
-  next.v = doc["v"] | 0;
+  next.v = doc["v"] | 0u;  // unsigned: "| 0" returns 0 for versions above INT32_MAX
   next.on = doc["on"] | false;
   if (!next.on) { out = next; return true; }
 
