@@ -65,16 +65,6 @@ class DeviceController extends Controller
     private function history(Device $device): array
     {
         $tz = config('app.display_timezone');
-        $rows = DB::table('device_channel_hourly')
-            ->where('device_id', $device->id)
-            ->where('hour', '>=', now()->subMonths(12)->startOfMonth())
-            ->orderBy('hour')
-            ->get(['channel_key', 'hour', 'value_avg', 'value_max', 'samples'])
-            ->map(function ($r) use ($tz) {
-                $r->at = Carbon::parse($r->hour)->setTimezone($tz);
-
-                return $r;
-            });
 
         // On/off inputs have no meaningful average; they show in the events.
         $charted = $device->channels->reject->isDigital()->values();
@@ -86,30 +76,46 @@ class DeviceController extends Controller
         // device's chart settings ("Atur grafik"), applied by the page.
         foreach ($charted as $channel) {
             $suffix = $unit === '' ? " ({$channel->unit})" : '';
-            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} rata-rata{$suffix}", 'col' => 'value_avg', 'dashed' => false];
-            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi{$suffix}", 'col' => 'value_max', 'dashed' => true];
+            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} rata-rata{$suffix}", 'col' => 'avg', 'dashed' => false];
+            $lines[] = ['key' => $channel->key, 'label' => "{$channel->label} tertinggi{$suffix}", 'col' => 'max', 'dashed' => true];
         }
 
-        $series = function ($rows, string $keyFormat, string $labelFormat) use ($lines, $unit) {
-            $groups = $rows->groupBy(fn ($r) => $r->at->format($keyFormat));
-            $value = function ($group, string $key, string $col) {
-                $g = $group->where('channel_key', $key)->whereNotNull($col);
-                if ($g->isEmpty()) {
-                    return null;
-                }
-                if ($col === 'value_max') {
-                    return (float) $g->max($col);
-                }
+        // The database groups the hourly rows into hours, days or months of
+        // the display timezone: the average weighted by samples, the highest
+        // of the maxima. (Done in PHP before, a year of rows took most of a second.)
+        $series = function ($since, string $bucketFormat, string $labelFormat) use ($device, $tz, $lines, $unit) {
+            $rows = DB::select(<<<'SQL'
+                SELECT channel_key, to_char(hour AT TIME ZONE ?, ?) AS bucket, MIN(hour) AS first_hour,
+                       ROUND(SUM(value_avg * samples) FILTER (WHERE value_avg IS NOT NULL)
+                             / NULLIF(SUM(samples) FILTER (WHERE value_avg IS NOT NULL), 0), 2) AS avg,
+                       MAX(value_max) AS max
+                FROM device_channel_hourly
+                WHERE device_id = ? AND hour >= ?
+                GROUP BY channel_key, bucket
+                SQL, [$tz, $bucketFormat, $device->id, $since]);
 
-                return $g->sum('samples') > 0 ? round($g->sum(fn ($r) => (float) $r->{$col} * $r->samples) / $g->sum('samples'), 2) : null;
-            };
+            // Buckets in time order; a bucket shows when any sensor has a row in it.
+            $buckets = [];
+            $values = [];
+            foreach ($rows as $r) {
+                $first = Carbon::parse($r->first_hour);
+                if (! isset($buckets[$r->bucket]) || $first->lt($buckets[$r->bucket])) {
+                    $buckets[$r->bucket] = $first;
+                }
+                $values[$r->bucket][$r->channel_key] = $r;
+            }
+            uasort($buckets, fn ($a, $b) => $a <=> $b);
 
             return [
-                'labels' => $groups->map(fn ($g) => $g->first()->at->format($labelFormat))->values()->all(),
+                'labels' => array_values(array_map(fn ($at) => $at->setTimezone($tz)->format($labelFormat), $buckets)),
                 'unit' => $unit,
                 'datasets' => array_map(fn ($line) => [
                     'key' => $line['key'], 'label' => $line['label'], 'dashed' => $line['dashed'],
-                    'data' => $groups->map(fn ($g) => $value($g, $line['key'], $line['col']))->values()->all(),
+                    'data' => array_values(array_map(function ($bucket) use ($values, $line) {
+                        $v = $values[$bucket][$line['key']]->{$line['col']} ?? null;
+
+                        return $v === null ? null : (float) $v;
+                    }, array_keys($buckets))),
                 ], $lines),
             ];
         };
@@ -117,9 +123,9 @@ class DeviceController extends Controller
         return [
             // Upper alarm limit per sensor, for the dashed limit lines.
             'limits' => $charted->map(fn ($c) => ['key' => $c->key, 'label' => $c->label, 'max' => $c->alarmLimits()[1]])->all(),
-            '24h' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDay()))->values(), 'Y-m-d H', 'H:00'),
-            '30d' => $series($rows->filter(fn ($r) => $r->at->gte(now()->subDays(30)))->values(), 'Y-m-d', 'd/m'),
-            '12m' => $series($rows, 'Y-m', 'M Y'),
+            '24h' => $series(now()->subDay(), 'YYYY-MM-DD HH24', 'H:00'),
+            '30d' => $series(now()->subDays(30), 'YYYY-MM-DD', 'd/m'),
+            '12m' => $series(now()->subMonths(12)->startOfMonth(), 'YYYY-MM', 'M Y'),
         ];
     }
 

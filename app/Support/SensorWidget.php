@@ -17,8 +17,8 @@ use Illuminate\Support\Facades\DB;
  *
  * history() gathers the last 24 hours from the raw readings (kept 3 days):
  * min / average / max per sensor, the on/off timeline of lamps and the
- * points of small charts. Two queries for all devices together, the second
- * only when a lamp or chart is shown.
+ * points of small charts. One query for all devices together (stats and
+ * chart buckets computed by the database), a second only when a lamp is shown.
  */
 class SensorWidget
 {
@@ -128,22 +128,87 @@ class SensorWidget
         $now = now();
         $since = $now->copy()->subDay();
 
-        // Min / average / max of every numeric value, all devices in one query.
+        // One pass over the readings, in the database, for all devices:
+        // min / average / max of every numeric value ('s' rows), and the small
+        // charts' points already averaged per bucket ('p' rows, see spark()).
+        // Doing this in PHP took most of a second with tens of devices.
+        // Sensors drawn as a small chart, with the time of their live value
+        // (it ends the chart, so it counts in the chart's span).
+        $sinceMs = $since->getTimestampMs();
+        $charts = [];
+        foreach ($devices as $d) {
+            foreach ($d->channels as $c) {
+                if ($c->display() === 'chart') {
+                    $liveMs = $c->live_at?->getTimestampMs();
+                    array_push($charts, $d->id, $c->key, $c->live_value !== null && $liveMs >= $sinceMs ? $liveMs : null);
+                }
+            }
+        }
         $ids = $devices->keys()->all();
         $marks = implode(',', array_fill(0, count($ids), '?'));
-        $rows = DB::select(
-            'select r.device_id, kv.key, min((kv.value #>> \'{}\')::float8) as vmin, avg((kv.value #>> \'{}\')::float8) as vavg, max((kv.value #>> \'{}\')::float8) as vmax
-               from device_readings r cross join lateral jsonb_each(r."values") kv
-              where r.device_id in ('.$marks.') and r.recorded_at >= ? and jsonb_typeof(kv.value) = \'number\'
-              group by r.device_id, kv.key',
-            [...$ids, $since]
+        $chartRows = $charts === []
+            ? 'select null::bigint, null::text, null::bigint where false'
+            : 'values '.implode(',', array_fill(0, count($charts) / 3, '(?::bigint, ?::text, ?::bigint)'));
+        $rows = DB::select(<<<SQL
+            with pts as (
+                select r.device_id, kv.key, (extract(epoch from r.recorded_at) * 1000)::bigint as ms, (kv.value #>> '{}')::float8 as v
+                  from device_readings r cross join lateral jsonb_each(r."values") kv
+                 where r.device_id in ({$marks}) and r.recorded_at >= ? and jsonb_typeof(kv.value) = 'number'
+            ), stats as (
+                select device_id, key, min(v) as vmin, avg(v) as vavg, max(v) as vmax, min(ms) as first_ms, max(ms) as last_ms
+                  from pts group by device_id, key
+            ), charts (device_id, key, live_ms) as (
+                {$chartRows}
+            ), size as (
+                select s.device_id, s.key,
+                       greatest(?::bigint, least(?::bigint, (greatest(s.last_ms, c.live_ms) - s.first_ms) / ?)) as size
+                  from stats s join charts c using (device_id, key)
+            )
+            select 's' as kind, device_id, key, null::bigint as at, vmin, vavg, vmax, null::bigint as n, null::bigint as size
+              from stats
+            union all
+            select 'p', p.device_id, p.key, max(p.ms), null, sum(p.v), null, count(*), min(z.size)
+              from pts p join size z using (device_id, key)
+             group by p.device_id, p.key, p.ms / z.size
+            order by 4
+            SQL,
+            [...$ids, $since, ...$charts, self::SPARK_BUCKET_MIN_MS, self::SPARK_BUCKET_MAX_MS, self::SPARK_POINTS]
         );
+        $buckets = [];
         foreach ($rows as $row) {
-            $out[$row->device_id]['stats'][$row->key] = ['min' => (float) $row->vmin, 'avg' => (float) $row->vavg, 'max' => (float) $row->vmax];
+            if ($row->kind === 's') {
+                $out[$row->device_id]['stats'][$row->key] = ['min' => (float) $row->vmin, 'avg' => (float) $row->vavg, 'max' => (float) $row->vmax];
+            } else {
+                $buckets[$row->device_id][$row->key][] = [(int) $row->at, (float) $row->vavg, (int) $row->n, (int) $row->size];
+            }
         }
 
-        // Lamps and charts need the readings themselves.
-        $wanted = $devices->map(fn (Device $d) => $d->channels->filter(fn (DeviceChannel $c) => in_array($c->display(), ['lamp', 'chart'], true)))
+        foreach ($devices as $deviceId => $device) {
+            foreach ($device->channels as $channel) {
+                if ($channel->display() !== 'chart') {
+                    continue;
+                }
+                $points = $buckets[$deviceId][$channel->key] ?? [];
+                // The newest live value ends the chart (history is thinned):
+                // part of the last bucket, or a point of its own.
+                $liveMs = $channel->live_at?->getTimestampMs();
+                if ($channel->live_value !== null && $liveMs !== null && $liveMs >= $since->getTimestampMs()
+                    && ($points === [] || $liveMs > end($points)[0])) {
+                    $live = (float) $channel->live_value;
+                    $last = array_key_last($points);
+                    // Same bucket size as the database used (live value included in the span).
+                    if ($last !== null && intdiv($points[$last][0], $points[$last][3]) === intdiv($liveMs, $points[$last][3])) {
+                        $points[$last] = [$liveMs, $points[$last][1] + $live, $points[$last][2] + 1, $points[$last][3]];
+                    } else {
+                        $points[] = [$liveMs, $live, 1, 0];
+                    }
+                }
+                $out[$deviceId]['spark'][$channel->key] = array_map(fn ($p) => [$p[0], round($p[1] / $p[2], 3)], $points);
+            }
+        }
+
+        // Lamps need every reading, for their on/off changes.
+        $wanted = $devices->map(fn (Device $d) => $d->channels->filter(fn (DeviceChannel $c) => $c->display() === 'lamp'))
             ->filter->isNotEmpty();
         if ($wanted->isEmpty()) {
             return $out;
@@ -152,13 +217,14 @@ class SensorWidget
             ->whereIn('device_id', $wanted->keys()->all())
             ->where('recorded_at', '>=', $since)
             ->orderBy('recorded_at')
-            ->get(['device_id', 'recorded_at', 'values'])
+            ->selectRaw('device_id, (extract(epoch from recorded_at) * 1000)::bigint as ms, "values"')
+            ->get()
             ->groupBy('device_id');
 
         foreach ($wanted as $deviceId => $channels) {
             $device = $devices[$deviceId];
             $points = ($readings[$deviceId] ?? collect())->map(fn ($r) => [
-                Carbon::parse($r->recorded_at)->getTimestampMs(),
+                (int) $r->ms,
                 json_decode((string) $r->values, true) ?: [],
             ])->all();
             foreach ($channels as $channel) {
@@ -169,23 +235,23 @@ class SensorWidget
                         $series[] = [$ms, (float) $v];
                     }
                 }
-                // The newest live value ends the series (history is thinned).
                 $liveMs = $channel->live_at?->getTimestampMs();
                 if ($channel->live_value !== null && $liveMs !== null && $liveMs >= $since->getTimestampMs()
                     && ($series === [] || $liveMs > end($series)[0])) {
                     $series[] = [$liveMs, (float) $channel->live_value];
                 }
-
-                if ($channel->display() === 'lamp') {
-                    $out[$deviceId]['timeline'][$channel->key] = self::timeline($series, $since->getTimestampMs(),
-                        $device->isOnline() ? $now->getTimestampMs() : null);
-                } else {
-                    $out[$deviceId]['spark'][$channel->key] = self::spark($series);
-                }
+                $out[$deviceId]['timeline'][$channel->key] = self::timeline($series, $since->getTimestampMs(),
+                    $device->isOnline() ? $now->getTimestampMs() : null);
             }
         }
 
         return $out;
+    }
+
+    /** Bucket of the small chart for a history spanning $spanMs (see SPARK_POINTS). */
+    private static function sparkBucketSize(int $spanMs): int
+    {
+        return max(self::SPARK_BUCKET_MIN_MS, min(self::SPARK_BUCKET_MAX_MS, intdiv($spanMs, self::SPARK_POINTS)));
     }
 
     /**
@@ -238,8 +304,7 @@ class SensorWidget
         if ($series === []) {
             return [];
         }
-        $span = end($series)[0] - $series[0][0];
-        $size = max(self::SPARK_BUCKET_MIN_MS, min(self::SPARK_BUCKET_MAX_MS, intdiv($span, self::SPARK_POINTS)));
+        $size = self::sparkBucketSize(end($series)[0] - $series[0][0]);
 
         // Each point sits at the time of the newest reading in its bucket.
         $buckets = [];
