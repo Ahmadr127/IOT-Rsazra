@@ -116,7 +116,7 @@
                     <input id="sims_time_sore" name="sims_time_sore" type="time" value="{{ old('sims_time_sore', $values['sims_time_sore']) }}" class="field mt-1 font-mono">
                     @error('sims_time_sore')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                 </div>
-                <p class="hint sm:col-span-2 lg:col-span-3">Akun SIMS dan pemetaan sensor diatur per perangkat (halaman perangkat &rsaquo; Akun SIMS). Papan mengirim nilai sensor terakhir pada jam di atas sebagai slot "pagi" dan "sore"; gagal = dicoba lagi beberapa kali sampai 2 jam setelahnya. Perubahan dikirim ke papan otomatis.</p>
+                <p class="hint sm:col-span-2 lg:col-span-3">Akun SIMS dan pemetaan sensor diatur per perangkat (daftar <a href="#sims-devices" class="text-azra-500 hover:underline">Perangkat di SIMS</a> di bawah, atau halaman perangkat). Papan mengirim nilai sensor terakhir pada jam di atas sebagai slot "pagi" dan "sore"; gagal = dicoba lagi beberapa kali sampai 2 jam setelahnya. Perubahan dikirim ke papan otomatis.</p>
             </div>
         </section>
 
@@ -124,6 +124,58 @@
             <button type="submit" class="btn-primary">Simpan pengaturan</button>
         </div>
     </form>
+
+    {{-- Outside the settings form: each row posts its own "Kirim tes" form. Live-refreshed. --}}
+    @php $sims = app(\App\Services\SimsIntegration::class); @endphp
+    <section class="panel mt-4 max-w-4xl scroll-mt-4" id="sims-devices">
+        <div class="panel-head">
+            <h2 class="panel-title">Perangkat di SIMS</h2>
+            @if ($simsDevices->whereNotNull('sims_username')->isNotEmpty())
+                <form method="POST" action="{{ route('settings.sims.test-all') }}" onsubmit="return confirm('Kirim tes ke SIMS dari semua perangkat yang tersambung? Setiap papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS (jadwal tetap berjalan seperti biasa).');">@csrf<button type="submit" class="btn-secondary">Tes semua</button></form>
+            @endif
+        </div>
+        @if (session('status') === 'sims-test-sent')
+            <div class="notice-ok mx-4 mt-3">Permintaan tes dikirim ke {{ implode(', ', session('simsTested', [])) }}. Hasilnya muncul di kolom "Terakhir kirim" dalam beberapa detik.</div>
+        @endif
+        @if (session('simsWarning'))
+            <div class="notice-err mx-4 mt-3">{{ session('simsWarning') }}</div>
+        @endif
+        @if ($simsDevices->isEmpty())
+            <p class="panel-body text-sm text-zinc-500">Belum ada perangkat.</p>
+        @else
+            <div class="overflow-x-auto">
+                <table class="table-ops">
+                    <thead><tr><th>Perangkat</th><th>Status</th><th>Terakhir kirim</th><th>Terakhir berhasil</th><th class="col-actions">Aksi</th></tr></thead>
+                    <tbody>
+                        @foreach ($simsDevices as $device)
+                            @php
+                                $state = $sims->state($device);
+                                $tone = match ($state['state']) { 'active' => 'text-emerald-700', 'none', 'off' => 'text-zinc-500', default => 'text-amber-700' };
+                            @endphp
+                            <tr data-testid="sims-row-{{ $device->identifier }}">
+                                <td>
+                                    <a href="{{ route('devices.show', $device) }}" class="font-medium text-zinc-900 hover:underline">{{ $device->name }}</a>
+                                    <span class="block text-[0.6875rem] text-zinc-500"><x-device.connection-badge :device="$device" /></span>
+                                </td>
+                                <td class="max-w-xs text-xs {{ $tone }}">{{ $state['text'] }}</td>
+                                <td class="text-xs text-zinc-700">@if (filled($device->sims_username))@include('devices._sims-last', ['device' => $device])@else — @endif</td>
+                                <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-700">{{ $device->sims_last_success_at?->inDisplayTz()->format('d/m/Y H:i') ?? '—' }}</td>
+                                <td class="col-actions">
+                                    <div class="flex items-center justify-end gap-3">
+                                        <a href="{{ route('devices.sims.edit', $device) }}" class="text-xs text-azra-500 hover:underline">{{ filled($device->sims_username) ? 'Ubah' : 'Atur' }}</a>
+                                        @if (in_array($state['state'], ['active', 'clock', 'waiting'], true))
+                                            <form method="POST" action="{{ route('devices.sims.test', $device) }}" onsubmit="return confirm('Kirim tes ke SIMS dari {{ addslashes($device->name) }}? Papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS.');">@csrf<input type="hidden" name="from" value="settings"><button type="submit" class="btn-secondary">Kirim tes</button></form>
+                                        @endif
+                                    </div>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+    </section>
+    @include('partials.live-refresh', ['ids' => ['sims-devices']])
 
     <script>
         function wifiReveal(url) {

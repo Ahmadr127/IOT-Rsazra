@@ -66,6 +66,7 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
 
     Route::get('/settings',[SettingsController::class, 'edit'])->middleware('permission:devices.manage')->name('settings.edit');
     Route::put('/settings', [SettingsController::class, 'update'])->middleware('permission:devices.manage')->name('settings.update');
+    Route::post('/settings/sims/test-all', [SimsController::class, 'testAll'])->middleware(['permission:devices.manage', 'throttle:6,1'])->name('settings.sims.test-all');
     Route::post('/settings/wifi/reveal-password', [SettingsController::class, 'revealWifiPassword'])->middleware('permission:users.manage')->name('settings.wifi.reveal');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Device;
 use App\Services\HostWifi;
 use App\Services\Settings;
 use App\Services\SimsIntegration;
@@ -24,6 +25,8 @@ class SettingsController extends Controller
             'values' => $values,
             'suggestedHost' => strtolower(gethostname()).'.local',
             'hostSsid' => $hostWifi->currentSsid(),
+            // "Perangkat di SIMS": status, last send and "Kirim tes" for every device.
+            'simsDevices' => Device::query()->with('channels')->orderBy('name')->get(),
         ]);
     }
 

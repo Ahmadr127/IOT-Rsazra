@@ -109,25 +109,67 @@ class SimsController extends Controller
         return $this->sendAndBack($device, $sims, 'sims-saved');
     }
 
-    public function test(Device $device, SimsIntegration $sims): RedirectResponse
+    public function test(Request $request, Device $device, SimsIntegration $sims): RedirectResponse
     {
         $device->load('channels');
+        // The button is on the device page and in Pengaturan sistem (list of all devices).
+        $fromSettings = $request->input('from') === 'settings';
+        $back = $fromSettings ? redirect()->to(route('settings.edit').'#sims-devices') : back();
+        $problem = $this->sendTest($device, $sims);
+        if ($problem !== null) {
+            return $back->with($fromSettings ? 'simsWarning' : 'mqttWarning', 'Tes tidak dikirim ke '.$device->name.': '.$problem);
+        }
+
+        return $back->with('status', 'sims-test-sent')->with('simsTested', [$device->name]);
+    }
+
+    // "Tes semua" in Pengaturan sistem: every device with a SIMS account.
+    public function testAll(SimsIntegration $sims): RedirectResponse
+    {
+        $sent = [];
+        $skipped = [];
+        $devices = Device::query()->whereNotNull('sims_username')->with('channels')->orderBy('name')->get();
+        foreach ($devices as $device) {
+            $problem = $this->sendTest($device, $sims);
+            if ($problem === null) {
+                $sent[] = $device->name;
+            } else {
+                $skipped[] = $device->name.' ('.$problem.')';
+            }
+        }
+
+        $redirect = redirect()->to(route('settings.edit').'#sims-devices');
+        if ($sent !== []) {
+            $redirect->with('status', 'sims-test-sent')->with('simsTested', $sent);
+        }
+        if ($skipped !== []) {
+            $redirect->with('simsWarning', 'Tidak dikirim: '.implode('; ', $skipped));
+        } elseif ($devices->isEmpty()) {
+            $redirect->with('simsWarning', 'Belum ada perangkat dengan akun SIMS.');
+        }
+
+        return $redirect;
+    }
+
+    /** Asks the board to send to SIMS now. Returns why not, or null when sent. */
+    private function sendTest(Device $device, SimsIntegration $sims): ?string
+    {
         $state = $sims->state($device);
         if (in_array($state['state'], ['none', 'off', 'incomplete', 'firmware'], true)) {
-            return back()->with('mqttWarning', 'Tes tidak dikirim: '.$state['text']);
+            return rtrim($state['text'], '.');
         }
         if (! $device->isOnline()) {
-            return back()->with('mqttWarning', 'Tes tidak dikirim: papan sedang tidak tersambung.');
+            return 'papan sedang tidak tersambung';
         }
         try {
             $sims->requestTest($device);
         } catch (Throwable $e) {
             Log::error("SIMS test for {$device->identifier} failed: ".$e->getMessage());
 
-            return back()->with('mqttWarning', 'Broker MQTT tidak terjangkau; tes tidak terkirim.');
+            return 'broker MQTT tidak terjangkau';
         }
 
-        return back()->with('status', 'sims-test-sent');
+        return null;
     }
 
     private function sendAndBack(Device $device, SimsIntegration $sims, string $status): RedirectResponse

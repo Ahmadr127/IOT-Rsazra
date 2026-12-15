@@ -51,14 +51,14 @@ class SimsIntegrationTest extends TestCase
         app(Settings::class)->save(['sims_enabled' => true, 'sims_base_url' => 'http://sims.test:8000', 'sims_time_pagi' => '09:00', 'sims_time_sore' => '15:00']);
     }
 
-    private function makeDevice(string $fw = '2.5.0'): Device
+    private function makeDevice(string $fw = '2.5.0', string $identifier = 'dev-5135', string $name = 'Server IT'): Device
     {
         $device = Device::query()->create([
-            'identifier' => 'dev-5135',
-            'name' => 'Server IT',
+            'identifier' => $identifier,
+            'name' => $name,
             'device_type' => 'sensors',
             'is_enabled' => true,
-            'api_token_hash' => hash('sha256', 'x'),
+            'api_token_hash' => hash('sha256', 'x'.$identifier),
         ]);
         $device->forceFill(['adopted_at' => now(), 'firmware_version' => $fw, 'connection_status' => 'online', 'last_seen_at' => now()])->save();
         $suhu = SensorType::query()->where('name', 'Suhu')->firstOrFail();
@@ -290,5 +290,60 @@ class SimsIntegrationTest extends TestCase
         $this->actingAs($viewer)->get(route('devices.sims.edit', $device))->assertForbidden();
         $this->actingAs($viewer)->post(route('devices.sims.test', $device))->assertForbidden();
         $this->actingAs($viewer)->get(route('devices.show', $device))->assertOk()->assertDontSee('Atur akun SIMS');
+    }
+
+    public function test_sims_panel_is_above_the_sensors_on_the_device_page(): void
+    {
+        $this->enableGlobally();
+        $device = $this->makeDevice();
+        $this->saveAccount($device);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->get(route('devices.show', $device))->assertOk()
+            ->assertSeeInOrder(['id="device-sims"', 'Kirim tes ke SIMS', 'id="device-sensors"'], false);
+    }
+
+    public function test_settings_list_every_device_with_a_test_button(): void
+    {
+        $this->enableGlobally();
+        $device = $this->makeDevice();
+        $this->saveAccount($device);
+        Device::query()->create(['identifier' => 'dev-0000', 'name' => 'Gudang', 'device_type' => 'sensors', 'is_enabled' => true, 'api_token_hash' => hash('sha256', 'y')]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $page = $this->actingAs($admin)->get(route('settings.edit'))->assertOk()
+            ->assertSee('Perangkat di SIMS')->assertSee('Tes semua')
+            ->assertSee('Server IT')->assertSee('Gudang')->assertSee('Belum diatur.');
+        $this->assertStringContainsString(route('devices.sims.test', $device), $page->getContent());
+
+        $this->actingAs($admin)->from(route('settings.edit'))->post(route('devices.sims.test', $device), ['from' => 'settings'])
+            ->assertRedirect(route('settings.edit').'#sims-devices')
+            ->assertSessionHas('status', 'sims-test-sent');
+        $this->assertCount(1, $this->published('rsazra/devices/dev-5135/cmd'));
+    }
+
+    public function test_test_all_sends_to_online_boards_and_names_the_skipped_ones(): void
+    {
+        $this->enableGlobally();
+        $online = $this->makeDevice();
+        $this->saveAccount($online);
+        $offline = $this->makeDevice('2.5.1', 'dev-0000', 'Gudang');
+        $this->saveAccount($offline);
+        $offline->forceFill(['connection_status' => 'offline'])->save();
+        $this->calls->exchangeArray([]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->post(route('settings.sims.test-all'))
+            ->assertRedirect(route('settings.edit').'#sims-devices')
+            ->assertSessionHas('simsTested', ['Server IT'])
+            ->assertSessionHas('simsWarning', fn ($w) => str_contains($w, 'Gudang (papan sedang tidak tersambung)'));
+        $this->assertCount(1, $this->published('rsazra/devices/dev-5135/cmd'));
+        $this->assertCount(0, $this->published('rsazra/devices/dev-0000/cmd'));
+    }
+
+    public function test_viewer_cannot_test_all(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_VIEWER]);
+        $this->actingAs($viewer)->post(route('settings.sims.test-all'))->assertForbidden();
     }
 }
