@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Device;
 use App\Models\DeviceEvent;
+use App\Services\SimsIntegration;
 use App\Support\SensorWidget;
 use Illuminate\View\View;
 
@@ -12,7 +13,7 @@ class DashboardController extends Controller
     /** Sort rank of a sensor card on the wall; anything else (unknown) ranks as OFFLINE. Mirrored in dashboard.blade.php. */
     public const STATUS_RANK = ['ALARM' => 0, 'SENSOR_FAULT' => 1, 'OFFLINE' => 2, 'NORMAL' => 3];
 
-    public function __invoke(): View
+    public function __invoke(SimsIntegration $sims): View
     {
         $allDevices = Device::query()->with(['latestEvent', 'channels'])->orderBy('name')->get();
 
@@ -49,7 +50,13 @@ class DashboardController extends Controller
             ->sortBy(fn (array $card) => [self::STATUS_RANK[$card['status']] ?? 2, $card['order']])
             ->values();
 
+        // "Kirim ke SIMS" panel: only when the integration is on, and only devices sending to SIMS.
+        $simsDevices = $sims->globallyEnabled()
+            ? $allDevices->filter(fn (Device $d) => filled($d->sims_username) && $d->sims_enabled)->values()
+            : collect();
+
         return view('dashboard', [
+            'simsDevices' => $simsDevices,
             'sensorDevices' => $sensorDevices,
             'sensorCards' => $sensorCards,
             'sensorHistory' => SensorWidget::history($sensorDevices),

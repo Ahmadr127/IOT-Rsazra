@@ -1,0 +1,2 @@
+{{-- "Kirim tes" for one device in a SIMS device list (Pengaturan sistem, Dashboard). $from = settings|dashboard: where SimsController::test sends the user back. --}}
+<form method="POST" action="{{ route('devices.sims.test', $device) }}" onsubmit="return confirm('Kirim tes ke SIMS dari {{ addslashes($device->name) }}? Papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS.');">@csrf<input type="hidden" name="from" value="{{ $from }}"><button type="submit" class="btn-secondary">Kirim tes</button></form>

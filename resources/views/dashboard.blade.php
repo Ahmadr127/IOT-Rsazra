@@ -95,8 +95,58 @@
                 @endif
             </section>
         </div>
+        {{-- SIMS: last send per device + "Kirim tes" (same as Pengaturan sistem > Perangkat di SIMS). Hidden when the integration is off or no device sends to SIMS. --}}
+        @if ($simsDevices->isNotEmpty())
+            @php
+                $sims = app(\App\Services\SimsIntegration::class);
+                $canTestSims = Auth::user()->hasPermission('devices.manage');
+            @endphp
+            <section id="ops-sims" style="scroll-margin-top: 5rem" class="panel overflow-hidden">
+                <div class="panel-head">
+                    <h2 class="panel-title">Kirim ke SIMS</h2>
+                    @if ($canTestSims)
+                        <form method="POST" action="{{ route('settings.sims.test-all') }}" onsubmit="return confirm('Kirim tes ke SIMS dari semua perangkat yang tersambung? Setiap papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS (jadwal tetap berjalan seperti biasa).');">@csrf<input type="hidden" name="from" value="dashboard"><button type="submit" class="btn-secondary">Tes semua</button></form>
+                    @endif
+                </div>
+                @if (session('status') === 'sims-test-sent')
+                    <div class="notice-ok mx-4 mt-3">Permintaan tes dikirim ke {{ implode(', ', session('simsTested', [])) }}. Hasilnya muncul di kolom "Terakhir kirim" dalam beberapa detik.</div>
+                @endif
+                @if (session('simsWarning'))
+                    <div class="notice-err mx-4 mt-3">{{ session('simsWarning') }}</div>
+                @endif
+                <div class="overflow-x-auto">
+                    <table class="table-ops">
+                        <thead><tr><th>Perangkat</th><th>Status</th><th>Terakhir kirim</th><th>Terakhir berhasil ({{ $tz }})</th>@if ($canTestSims)<th class="col-actions">Aksi</th>@endif</tr></thead>
+                        <tbody>
+                            @foreach ($simsDevices as $d)
+                                @php
+                                    $state = $sims->state($d);
+                                    $tone = match ($state['state']) { 'active' => 'text-emerald-700', 'none', 'off' => 'text-zinc-500', default => 'text-amber-700' };
+                                @endphp
+                                <tr data-testid="ops-sims-row-{{ $d->identifier }}">
+                                    <td>
+                                        <a href="{{ route('devices.show', $d) }}" class="font-semibold text-zinc-900 hover:text-azra-500">{{ $d->name }}</a>
+                                        <span class="block text-[0.6875rem] text-zinc-500"><x-device.connection-badge :device="$d" /></span>
+                                    </td>
+                                    <td class="max-w-xs text-xs {{ $tone }}">{{ $state['text'] }}</td>
+                                    <td class="text-xs text-zinc-700">@include('devices._sims-last', ['device' => $d])</td>
+                                    <td class="whitespace-nowrap font-mono text-xs tabular-nums text-zinc-700">{{ $d->sims_last_success_at?->inDisplayTz()->format('d/m/Y H:i') ?? '—' }}</td>
+                                    @if ($canTestSims)
+                                        <td class="col-actions">
+                                            @if (in_array($state['state'], ['active', 'clock', 'waiting'], true))
+                                                @include('devices._sims-test-form', ['device' => $d, 'from' => 'dashboard'])
+                                            @endif
+                                        </td>
+                                    @endif
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        @endif
     </div>
 
-    @include('partials.live-refresh', ['ids' => ['ops-summary', 'ops-devices', 'ops-sensors', 'ops-events']])
+    @include('partials.live-refresh', ['ids' => ['ops-summary', 'ops-devices', 'ops-sensors', 'ops-events', 'ops-sims']])
     @include('partials.sensor-wall-sort')
 </x-app-layout>

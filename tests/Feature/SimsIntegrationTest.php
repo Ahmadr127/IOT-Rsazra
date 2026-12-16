@@ -346,4 +346,53 @@ class SimsIntegrationTest extends TestCase
         $viewer = User::factory()->create(['role' => User::ROLE_VIEWER]);
         $this->actingAs($viewer)->post(route('settings.sims.test-all'))->assertForbidden();
     }
+
+    public function test_dashboard_shows_sims_devices_with_test_buttons(): void
+    {
+        $this->enableGlobally();
+        $device = $this->makeDevice();
+        $this->saveAccount($device);
+        $this->makeDevice('2.5.1', 'dev-0000', 'Gudang');
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $page = $this->actingAs($admin)->get(route('dashboard'))->assertOk()
+            ->assertSee('id="ops-sims"', false)->assertSee('Tes semua')
+            ->assertSee('data-testid="ops-sims-row-dev-5135"', false)
+            ->assertDontSee('data-testid="ops-sims-row-dev-0000"', false);
+        $this->assertStringContainsString(route('devices.sims.test', $device), $page->getContent());
+
+        $this->actingAs($admin)->post(route('devices.sims.test', $device), ['from' => 'dashboard'])
+            ->assertRedirect(route('dashboard').'#ops-sims')
+            ->assertSessionHas('status', 'sims-test-sent');
+        $this->assertCount(1, $this->published('rsazra/devices/dev-5135/cmd'));
+
+        $this->actingAs($admin)->post(route('settings.sims.test-all'), ['from' => 'dashboard'])
+            ->assertRedirect(route('dashboard').'#ops-sims')
+            ->assertSessionHas('simsTested', ['Server IT']);
+    }
+
+    public function test_dashboard_sims_panel_is_read_only_for_viewers(): void
+    {
+        $this->enableGlobally();
+        $device = $this->makeDevice();
+        $this->saveAccount($device);
+        $viewer = User::factory()->create(['role' => User::ROLE_VIEWER]);
+
+        $page = $this->actingAs($viewer)->get(route('dashboard'))->assertOk()
+            ->assertSee('id="ops-sims"', false)->assertDontSee('Tes semua');
+        $this->assertStringNotContainsString(route('devices.sims.test', $device), $page->getContent());
+    }
+
+    public function test_dashboard_hides_sims_panel_when_integration_is_off(): void
+    {
+        $device = $this->makeDevice();
+        $this->saveAccount($device);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk()->assertDontSee('id="ops-sims"', false);
+
+        $this->enableGlobally();
+        $device->refresh()->forceFill(['sims_enabled' => false])->save();
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk()->assertDontSee('id="ops-sims"', false);
+    }
 }

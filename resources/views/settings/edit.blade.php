@@ -164,7 +164,7 @@
                                     <div class="flex items-center justify-end gap-3">
                                         <a href="{{ route('devices.sims.edit', $device) }}" class="text-xs text-azra-500 hover:underline">{{ filled($device->sims_username) ? 'Ubah' : 'Atur' }}</a>
                                         @if (in_array($state['state'], ['active', 'clock', 'waiting'], true))
-                                            <form method="POST" action="{{ route('devices.sims.test', $device) }}" onsubmit="return confirm('Kirim tes ke SIMS dari {{ addslashes($device->name) }}? Papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS.');">@csrf<input type="hidden" name="from" value="settings"><button type="submit" class="btn-secondary">Kirim tes</button></form>
+                                            @include('devices._sims-test-form', ['device' => $device, 'from' => 'settings'])
                                         @endif
                                     </div>
                                 </td>

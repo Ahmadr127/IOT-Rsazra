@@ -112,19 +112,19 @@ class SimsController extends Controller
     public function test(Request $request, Device $device, SimsIntegration $sims): RedirectResponse
     {
         $device->load('channels');
-        // The button is on the device page and in Pengaturan sistem (list of all devices).
-        $fromSettings = $request->input('from') === 'settings';
-        $back = $fromSettings ? redirect()->to(route('settings.edit').'#sims-devices') : back();
+        // The button is on the device page, the Dashboard and in Pengaturan sistem (list of all devices).
+        $list = $this->listPage($request);
+        $back = $list ? redirect()->to($list) : back();
         $problem = $this->sendTest($device, $sims);
         if ($problem !== null) {
-            return $back->with($fromSettings ? 'simsWarning' : 'mqttWarning', 'Tes tidak dikirim ke '.$device->name.': '.$problem);
+            return $back->with($list ? 'simsWarning' : 'mqttWarning', 'Tes tidak dikirim ke '.$device->name.': '.$problem);
         }
 
         return $back->with('status', 'sims-test-sent')->with('simsTested', [$device->name]);
     }
 
-    // "Tes semua" in Pengaturan sistem: every device with a SIMS account.
-    public function testAll(SimsIntegration $sims): RedirectResponse
+    // "Tes semua" in Pengaturan sistem and on the Dashboard: every device with a SIMS account.
+    public function testAll(Request $request, SimsIntegration $sims): RedirectResponse
     {
         $sent = [];
         $skipped = [];
@@ -138,7 +138,7 @@ class SimsController extends Controller
             }
         }
 
-        $redirect = redirect()->to(route('settings.edit').'#sims-devices');
+        $redirect = redirect()->to($this->listPage($request) ?? route('settings.edit').'#sims-devices');
         if ($sent !== []) {
             $redirect->with('status', 'sims-test-sent')->with('simsTested', $sent);
         }
@@ -149,6 +149,16 @@ class SimsController extends Controller
         }
 
         return $redirect;
+    }
+
+    /** The SIMS device list the button was pressed in (form field "from"), or null for the device page. */
+    private function listPage(Request $request): ?string
+    {
+        return match ($request->input('from')) {
+            'settings' => route('settings.edit').'#sims-devices',
+            'dashboard' => route('dashboard').'#ops-sims',
+            default => null,
+        };
     }
 
     /** Asks the board to send to SIMS now. Returns why not, or null when sent. */
