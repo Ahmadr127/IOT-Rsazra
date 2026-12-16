@@ -85,19 +85,38 @@ usb-agent/               Program agent USB (Python)
    .venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 
-## Menjalankan (4 terminal)
+## Menjalankan
 
-Jalankan masing-masing di terminal sendiri, dari root repositori:
+### Cara cepat: satu jendela
+
+Double-click `start.bat` di root repositori, atau jalankan:
 
 ```sh
-php artisan serve --host=0.0.0.0 --port=8000
+composer dev
+```
+
+Keempat proses (`web`, `reverb`, `mqtt`, `usb`) berjalan di satu jendela, dengan awalan nama berwarna di setiap baris.
+
+- Sebelum mulai, skrip memeriksa Laragon, PostgreSQL (port `DB_PORT` di `.env`, sekarang 5433) dan broker MQTT. Kalau ada yang mati, muncul peringatan dan pertanyaan "Tetap lanjut?".
+- Kalau port website (8001) atau Reverb (8080) sudah dipakai, skrip berhenti: berarti server sudah berjalan di jendela lain.
+- **Ctrl+C** menghentikan semuanya. Di `start.bat`, jawab `Y` kalau muncul "Terminate batch job".
+- `mqtt:listen` **restart otomatis** kalau ada file berubah di `app/`, `config/`, `routes/`, `bootstrap/`, `database/` atau `.env`. Untuk restart manual, ketik `rs` lalu Enter.
+- `mqtt:listen` juga dijalankan lagi otomatis kalau berhenti karena error.
+- Pilihan tambahan: `--port=8002` (port website lain), `--no-usb` (tanpa `usb:watch`), `--vite` (ikut jalankan `npm run dev`), `--yes` (tanpa pertanyaan). Contoh: `start.bat --no-usb` atau `composer dev -- --vite`.
+
+### Cara manual: 4 terminal
+
+Perintah satu per satu tetap bisa dipakai. Jalankan masing-masing di terminal sendiri, dari root repositori:
+
+```sh
+php artisan serve --host=0.0.0.0 --port=8001
 php artisan reverb:start
 php artisan mqtt:listen
 php artisan usb:watch
 ```
 
 - `--host=0.0.0.0` wajib supaya website bisa dibuka dari perangkat lain di jaringan yang sama.
-- `mqtt:listen` berjalan terus; **restart setelah ada perubahan kode**.
+- Cara manual: `mqtt:listen` **harus di-restart sendiri setelah ada perubahan kode**.
 - `usb:watch` otomatis memakai `usb-agent/.venv`. Kalau agent ada di tempat lain, isi `USB_AGENT_DIR` atau `USB_AGENT_COMMAND` di `.env`.
 
 ## Mendaftarkan perangkat baru
