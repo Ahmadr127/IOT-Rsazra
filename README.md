@@ -20,11 +20,12 @@ Mosquitto (broker, di PC server)
 php artisan mqtt:listen  ──►  PostgreSQL
    │
    ▼
-Laravel Reverb (WebSocket, port 8080)  ──►  Dashboard di browser
+Website (port 8001): GET /live tiap 3 detik  ──►  Dashboard di browser
 ```
 
 - Papan hanya membaca sensor dan mengirim angka mentah ke topik `rsazra/devices/<id>/reading`. Semua keputusan (alarm, gangguan sensor, offline) dibuat di server.
 - Papan baru masuk ke "lobby" broker dulu (`rsazra/lobby/...`), lalu didaftarkan dari website. Setelah didaftarkan, papan mendapat akun broker sendiri.
+- Tidak ada WebSocket/Reverb dan tidak ada port tambahan: halaman yang terbuka menanyakan perubahan terbaru ke `GET /live` (JSON kecil) lewat port website biasa, tiap 3 detik (15 detik kalau tab tidak terlihat). `mqtt:listen` mencatat setiap perubahan di tabel `live_updates`.
 - `php artisan usb:watch` menjalankan USB agent di PC ini supaya papan yang dicolok lewat USB bisa langsung dipasang firmware dan diatur dari website.
 
 ## Struktur folder
@@ -95,22 +96,21 @@ Double-click `start.bat` di root repositori, atau jalankan:
 composer dev
 ```
 
-Keempat proses (`web`, `reverb`, `mqtt`, `usb`) berjalan di satu jendela, dengan awalan nama berwarna di setiap baris.
+Ketiga proses (`web`, `mqtt`, `usb`) berjalan di satu jendela, dengan awalan nama berwarna di setiap baris.
 
 - Sebelum mulai, skrip memeriksa Laragon, PostgreSQL (port `DB_PORT` di `.env`, sekarang 5433) dan broker MQTT. Kalau ada yang mati, muncul peringatan dan pertanyaan "Tetap lanjut?".
-- Kalau port website (8001) atau Reverb (8080) sudah dipakai, skrip berhenti: berarti server sudah berjalan di jendela lain.
+- Kalau port website (8001) sudah dipakai, skrip berhenti: berarti server sudah berjalan di jendela lain.
 - **Ctrl+C** menghentikan semuanya. Di `start.bat`, jawab `Y` kalau muncul "Terminate batch job".
 - `mqtt:listen` **restart otomatis** kalau ada file berubah di `app/`, `config/`, `routes/`, `bootstrap/`, `database/` atau `.env`. Untuk restart manual, ketik `rs` lalu Enter.
 - `mqtt:listen` juga dijalankan lagi otomatis kalau berhenti karena error.
 - Pilihan tambahan: `--port=8002` (port website lain), `--no-usb` (tanpa `usb:watch`), `--vite` (ikut jalankan `npm run dev`), `--yes` (tanpa pertanyaan). Contoh: `start.bat --no-usb` atau `composer dev -- --vite`.
 
-### Cara manual: 4 terminal
+### Cara manual: 3 terminal
 
 Perintah satu per satu tetap bisa dipakai. Jalankan masing-masing di terminal sendiri, dari root repositori:
 
 ```sh
 php artisan serve --host=0.0.0.0 --port=8001
-php artisan reverb:start
 php artisan mqtt:listen
 php artisan usb:watch
 ```

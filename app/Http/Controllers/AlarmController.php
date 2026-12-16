@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Events\DeviceUpdated;
+use App\Services\LiveFeed;
 use App\Models\DeviceEvent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -27,7 +27,7 @@ class AlarmController extends Controller
         $event->acknowledge($request->user());
         // Other open pages drop it from their banner and show who handled it.
         if ($event->device) {
-            DeviceUpdated::notify($event->device, 'alarm');
+            LiveFeed::notify($event->device, 'alarm');
         }
 
         if ($request->expectsJson()) {

@@ -1,8 +1,8 @@
-{{-- Live page updates. A WebSocket message from Reverb ("device.updated" on the
-     private "devices" channel) either fills a new reading into the page or
+{{-- Live page updates. A message from the live feed (layouts/partials/live-feed,
+     polled from GET /live) either fills a new reading into the page or
      triggers a re-fetch of this page, and the listed elements are swapped in
      place. Messages about devices not shown on the page are ignored.
-     While the WebSocket is down the page polls every 15 s. While it is up, the
+     While the feed is unreachable the page polls every 15 s. While it is up, the
      page only re-fetches when a device shown as ONLINE has been silent longer
      than the silence window, so a device timing out to OFFLINE still shows.
      Usage: @include('partials.live-refresh', ['ids' => [...]])
@@ -11,7 +11,7 @@
      Changes in the adoption lobby only reload a page that shows #pending-devices.
      Pages can listen for "live-refresh:swapped" to re-initialise widgets.
      window.liveRefreshNow() refreshes at once (returns a promise). --}}
-{{-- type="module": runs after the app bundle (resources/js/bootstrap.js), which provides window.Pusher. --}}
+{{-- type="module": runs after the app bundle (resources/js/bootstrap.js). --}}
 <script type="module">
     (() => {
         const ids = @json($ids);
@@ -125,10 +125,10 @@
         }, fallbackMs);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
-        // Shared with the ALARM banner (layouts/app: window.azraPusher).
-        const pusher = window.azraPusher?.();
-        if (pusher) {
-            pusher.subscribe('private-devices').bind('device.updated', (message) => {
+        // Shared with the ALARM banner (layouts/partials/live-feed).
+        const live = window.azraLive;
+        if (live) {
+            live.onMessage((message) => {
                 const identifier = message.identifier;
                 if (message.kind === 'lobby') {
                     if (document.getElementById('pending-devices')) refresh();
@@ -145,18 +145,19 @@
                 }
                 refresh();
             });
-            pusher.connection.bind('state_change', ({ current }) => {
+            live.onState((isConnected, resync) => {
                 const wasConnected = connected;
-                connected = current === 'connected';
-                document.documentElement.dataset.live = connected ? 'websocket' : 'polling';
-                // After a reconnect, messages sent while down were missed: catch up once.
-                if (connected && !wasConnected) {
+                connected = isConnected;
+                // Back after an outage, or messages were missed: catch up once.
+                if (connected && (!wasConnected || resync)) {
                     const now = Date.now();
                     document.querySelectorAll('[data-live]').forEach((el) => lastHeard.set(el.dataset.live, now));
-                    if (everConnected) refresh();
+                    if (everConnected || resync) refresh();
                     everConnected = true;
                 }
             });
+            connected = live.connected;
+            everConnected = connected;
         }
     })();
 </script>

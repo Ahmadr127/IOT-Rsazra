@@ -6,7 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-// Pages must not wait on the internet: fonts, Chart.js and pusher-js come
+// Pages must not wait on the internet: fonts and Chart.js come
 // from the Vite bundle, so a slow or offline hotspot cannot hold them up.
 class NoCdnAssetsTest extends TestCase
 {

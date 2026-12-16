@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Events\DeviceUpdated;
 use App\Models\Device;
 use App\Models\DeviceChannel;
 use Illuminate\Support\Facades\Validator;
@@ -147,7 +146,7 @@ class DeviceIngest
 
         // A state or online change also changes colours, so ask for a full refresh.
         if (! $wasOnline || $stateChanged) {
-            DeviceUpdated::notify($device, $stateChanged ? 'event' : 'status');
+            LiveFeed::notify($device, $stateChanged ? 'event' : 'status');
 
             return;
         }
@@ -160,7 +159,7 @@ class DeviceIngest
         foreach ($values as $key => $value) {
             $live["ch_{$key}"] = $value;
         }
-        DeviceUpdated::notify($device, 'reading', $live);
+        LiveFeed::notify($device, 'reading', $live);
     }
 
     /**
@@ -310,7 +309,7 @@ class DeviceIngest
             'connection_status' => $online ? 'online' : 'offline',
             'last_seen_at' => $online ? now() : null,
         ]))->save();
-        DeviceUpdated::notify($device, 'status');
+        LiveFeed::notify($device, 'status');
     }
 
     /**

@@ -1,5 +1,6 @@
 // Menjalankan semua proses server dalam satu jendela:
-//   web (php artisan serve), reverb, mqtt (mqtt:listen, restart otomatis), usb (usb:watch)
+//   web (php artisan serve), mqtt (mqtt:listen, restart otomatis), usb (usb:watch)
+// Tidak ada Reverb/WebSocket: browser mengambil data live lewat GET /live di port website.
 //
 //   node scripts/dev.mjs                 (atau: composer dev, atau double-click start.bat)
 //   node scripts/dev.mjs --port=8001     port website (bawaan 8001)
@@ -33,7 +34,6 @@ const dbHost = env.DB_HOST || '127.0.0.1';
 const dbPort = Number(env.DB_PORT || 5432);
 const mqttHost = env.MQTT_HOST || '127.0.0.1';
 const mqttPort = Number(env.MQTT_PORT || 1883);
-const reverbPort = Number(env.REVERB_SERVER_PORT || env.REVERB_PORT || 8080);
 
 function readEnv(file) {
     const values = {};
@@ -89,9 +89,6 @@ async function preflight() {
     if (await portOpen('127.0.0.1', webPort)) {
         blockers.push(`Port ${webPort} sudah dipakai. Website mungkin sudah berjalan di jendela lain; tutup dulu, atau pakai --port=<lain>.`);
     }
-    if (await portOpen('127.0.0.1', reverbPort)) {
-        blockers.push(`Port ${reverbPort} (Reverb) sudah dipakai. Reverb mungkin sudah berjalan di jendela lain; tutup dulu.`);
-    }
 
     for (const text of blockers) {
         console.error(`\x1b[31m[x] ${text}\x1b[0m`);
@@ -119,7 +116,6 @@ await preflight();
 
 const commands = [
     { name: 'web', command: `php artisan serve --host=0.0.0.0 --port=${webPort}`, prefixColor: '#93c5fd' },
-    { name: 'reverb', command: 'php artisan reverb:start', prefixColor: '#c4b5fd' },
     { name: 'mqtt', command: 'node scripts/restart-on-change.mjs php artisan mqtt:listen', prefixColor: '#fb7185' },
 ];
 if (!flag('no-usb')) {

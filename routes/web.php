@@ -3,6 +3,7 @@
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Admin\UserAccessController;
 use App\Http\Controllers\AgentFirmwareController;
+use App\Http\Controllers\LiveController;
 use App\Http\Controllers\AlarmController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
@@ -58,6 +59,8 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
         Route::post('/agents/{agent}/install-all', [UsbController::class, 'installAll'])->name('install-all');
         Route::post('/agents/{agent}/probe', [UsbController::class, 'probe'])->name('probe');
     });
+
+    Route::get('/live', LiveController::class)->middleware('permission:devices.view')->name('live');
 
     Route::get('/alarms/banner', [AlarmController::class, 'banner'])->middleware('permission:devices.view')->name('alarms.banner');
     Route::post('/alarms/{event}/acknowledge', [AlarmController::class, 'acknowledge'])->middleware('permission:alarms.acknowledge')->name('alarms.acknowledge');

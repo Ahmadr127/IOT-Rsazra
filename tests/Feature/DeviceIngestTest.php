@@ -2,12 +2,11 @@
 
 namespace Tests\Feature;
 
-use App\Events\DeviceUpdated;
 use App\Models\Device;
 use App\Models\User;
 use App\Services\DeviceIngest;
+use App\Services\LiveFeed;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Validator;
 use Tests\TestCase;
 
@@ -16,9 +15,8 @@ class DeviceIngestTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_reading_is_stored_broadcast_and_shown_as_current(): void
+    public function test_reading_is_stored_published_live_and_shown_as_current(): void
     {
-        Event::fake([DeviceUpdated::class]);
         $device = $this->makeDevice('AC-SERVER-01');
 
         $this->read($device, 24.25, 18.5);
@@ -26,8 +24,9 @@ class DeviceIngestTest extends TestCase
         $this->read($device, 24.25, 18.5);
 
         $this->assertSame(1, $device->readings()->count());
-        Event::assertDispatched(DeviceUpdated::class, fn ($e) => $e->identifier === 'AC-SERVER-01'
-            && $e->kind === 'reading' && $e->live['ch_in'] === 24.25);
+        $reading = collect(LiveFeed::since(0)['messages'])->firstWhere('kind', 'reading');
+        $this->assertSame('AC-SERVER-01', $reading['identifier']);
+        $this->assertEquals(24.25, $reading['live']['ch_in']);
         $current = $device->fresh()->currentCondition();
         $this->assertSame('NORMAL', $current['state']);
         $this->assertEquals(24.25, $device->channels()->where('key', 'in')->value('live_value'));
@@ -37,7 +36,7 @@ class DeviceIngestTest extends TestCase
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('24.25')
-            ->assertSee('private-devices');
+            ->assertSee(json_encode(route('live')), false);
     }
 
     public function test_reading_rules_accept_null_and_reject_bad_values(): void
@@ -112,13 +111,14 @@ class DeviceIngestTest extends TestCase
         $this->assertEquals(24.0, $device->channels()->where('key', 'in')->value('live_value'));
     }
 
-    public function test_broadcast_auth_route_accepts_signed_in_viewer(): void
+    public function test_live_feed_is_open_to_signed_in_viewer_only(): void
     {
-        $viewer = User::factory()->create(['role' => User::ROLE_VIEWER]);
+        $this->getJson(route('live'))->assertUnauthorized();
 
-        $this->actingAs($viewer)
-            ->post('/broadcasting/auth', ['channel_name' => 'private-devices', 'socket_id' => '1234.5678'])
-            ->assertOk();
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_VIEWER]))
+            ->getJson(route('live'))
+            ->assertOk()
+            ->assertJsonStructure(['seq', 'messages', 'resync']);
     }
 
     private function read(Device $device, ?float $in, ?float $out): void

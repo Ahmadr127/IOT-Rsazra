@@ -9,7 +9,7 @@ use Symfony\Component\Process\Process;
 use Throwable;
 
 // "Pasang via USB" for boards plugged into this PC: keeps the local USB agent
-// running. Run it next to serve, reverb:start and mqtt:listen. Ctrl+C stops
+// running. Run it next to serve and mqtt:listen. Ctrl+C stops
 // it and the agent.
 class UsbWatch extends Command
 {

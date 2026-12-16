@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Events\DeviceUpdated;
 use App\Models\Device;
 use App\Models\DeviceChannel;
 use App\Models\PendingDevice;
@@ -152,7 +151,7 @@ class DeviceAdoption
             'last_seen_at' => now(),
         ])->save();
 
-        DeviceUpdated::notifyLobby($isNew ? 'event' : 'status');
+        LiveFeed::notifyLobby($isNew ? 'event' : 'status');
 
         return $pending;
     }
@@ -220,7 +219,7 @@ class DeviceAdoption
         if ($info['cfg'] !== $device->config_version) {
             $this->publishConfig($device);
         }
-        DeviceUpdated::notify($device, 'status');
+        LiveFeed::notify($device, 'status');
     }
 
     // The device logged in with its own account: the adoption is complete.
@@ -284,7 +283,7 @@ class DeviceAdoption
         // The claim stays on the device until it logs in (see confirmOnline).
         $pending->delete();
 
-        DeviceUpdated::notifyLobby('event');
+        LiveFeed::notifyLobby('event');
 
         return $device;
     }
@@ -322,7 +321,7 @@ class DeviceAdoption
             'probation_started_at' => null,
             'probation_until' => null,
         ])->save();
-        DeviceUpdated::notify($device, 'event');
+        LiveFeed::notify($device, 'event');
     }
 
     // "Hapus": removes the device for good, as if the board had never been
@@ -370,7 +369,7 @@ class DeviceAdoption
             }
             $device->delete();
         });
-        DeviceUpdated::notifyLobby('event');
+        LiveFeed::notifyLobby('event');
     }
 
     private function finishRelease(Device $device): void

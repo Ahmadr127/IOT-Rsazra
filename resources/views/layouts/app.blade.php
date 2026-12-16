@@ -10,27 +10,7 @@
         <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
 
         @include('layouts.partials.viewer-timezone')
-        <script>
-            // One WebSocket (Reverb) per page, shared by the live page updates
-            // (partials/live-refresh) and the ALARM banner (partials/alarm-alert).
-            // Called from module scripts, which run after the bundle sets window.Pusher.
-            window.azraPusher = () => {
-                if (!window.Pusher) return null;
-                window.__azraPusher ??= new window.Pusher(@json(config('broadcasting.connections.reverb.key')), {
-                    cluster: 'mt1',
-                    wsHost: window.location.hostname,
-                    wsPort: {{ (int) config('broadcasting.connections.reverb.options.port', 8080) }},
-                    forceTLS: false,
-                    enabledTransports: ['ws'],
-                    channelAuthorization: {
-                        endpoint: '/broadcasting/auth',
-                        transport: 'ajax',
-                        headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '' },
-                    },
-                });
-                return window.__azraPusher;
-            };
-        </script>
+        @include('layouts.partials.live-feed')
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
     <body class="font-sans antialiased">

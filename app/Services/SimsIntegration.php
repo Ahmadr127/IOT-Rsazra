@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Events\DeviceUpdated;
 use App\Models\Device;
 use App\Models\DeviceChannel;
 use App\Services\Mqtt\BrokerAccounts;
@@ -226,7 +225,7 @@ class SimsIntegration
             }
         }
         if ($changed) {
-            DeviceUpdated::notify($device, 'status');
+            LiveFeed::notify($device, 'status');
         }
     }
 

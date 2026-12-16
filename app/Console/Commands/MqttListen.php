@@ -17,7 +17,7 @@ use PhpMqtt\Client\ConnectionSettings;
 use PhpMqtt\Client\MqttClient;
 use Throwable;
 
-// Long-running: keep it open in its own terminal, like `reverb:start`.
+// Long-running: keep it open in its own terminal (or run start.bat).
 class MqttListen extends Command
 {
     protected $signature = 'mqtt:listen';

@@ -1,13 +1,14 @@
 {{-- Keeps the ALARM banner (partials/alarm-banner) live on every page, puts the
      ALARM count in the tab title and beeps while an ALARM is not acknowledged.
      Live: re-fetches the banner on any device state/connection change from
-     Reverb, at most every 5 s while an alarming device sends readings (its
-     values), and every 60 s anyway (a device timing out to OFFLINE sends
-     nothing). While the WebSocket is down it polls every 15 s.
+     the live feed (layouts/partials/live-feed), at most every 5 s while an
+     alarming device sends readings (its values), and every 60 s anyway (a
+     device timing out to OFFLINE sends nothing). While the feed is
+     unreachable it polls every 15 s.
      Sound: browsers keep audio off until the first click or key press on the
      page; until then a hint shows. "Matikan bunyi" is remembered in this
      browser (localStorage) for all tabs. With several tabs open only one beeps. --}}
-{{-- type="module": runs after the app bundle, which provides window.Pusher. --}}
+{{-- type="module": runs after the app bundle. --}}
 <script type="module">
     (() => {
         let banner = document.getElementById('alarm-banner');
@@ -146,12 +147,14 @@
         });
 
         let connected = false;
+        let everConnected = false;
         let lastReadingRefresh = 0;
         let readingTimer = null;
-        const pusher = window.azraPusher?.();
-        if (pusher) {
-            connected = pusher.connection.state === 'connected';
-            pusher.subscribe('private-devices').bind('device.updated', (message) => {
+        const live = window.azraLive;
+        if (live) {
+            connected = live.connected;
+            everConnected = connected;
+            live.onMessage((message) => {
                 if (message.kind === 'lobby') return;
                 if (message.kind === 'reading') {
                     // Only alarming devices' values are in the banner.
@@ -162,10 +165,12 @@
                 }
                 refresh();
             });
-            pusher.connection.bind('state_change', ({ current }) => {
+            live.onState((isConnected, resync) => {
                 const wasConnected = connected;
-                connected = current === 'connected';
-                if (connected && !wasConnected) refresh();
+                connected = isConnected;
+                // The banner came with the page: only catch up after an outage or a gap.
+                if (connected && (!wasConnected || resync) && (everConnected || resync)) refresh();
+                if (connected) everConnected = true;
             });
         }
         let ticks = 0;
