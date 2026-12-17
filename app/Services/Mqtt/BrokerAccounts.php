@@ -222,6 +222,12 @@ class BrokerAccounts
         $responses = $this->ask($commands, $allowDisconnect);
 
         if ($responses === null) {
+            if ($allowDisconnect) {
+                // The broker dropped the connection before replying; the
+                // caller verifies the result over a fresh connection.
+                return;
+            }
+
             throw new RuntimeException('The MQTT broker did not answer the dynamic-security request.');
         }
 
