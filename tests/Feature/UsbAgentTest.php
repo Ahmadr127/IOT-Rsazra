@@ -145,6 +145,33 @@ class UsbAgentTest extends TestCase
         $this->assertSame('azra-usb-agent-agent-abc123.json', app(UsbAgents::class)->configFileName($agent));
     }
 
+    public function test_remote_agent_config_uses_the_server_address_from_settings(): void
+    {
+        config(['mqtt.host' => '127.0.0.1', 'mqtt.port' => 1883, 'mqtt.public_host' => 'public.local']);
+        $usb = app(UsbAgents::class);
+        $agent = UsbAgent::query()->create(['name' => 'Laptop', 'identifier' => 'agent-abc123', 'token_hash' => str_repeat('0', 64)]);
+
+        // Pengaturan sistem wins, even though the website talks to 127.0.0.1.
+        app(Settings::class)->save(['broker_host' => '192.168.0.233', 'broker_port' => 1884]);
+        $config = $usb->configFile($agent, 'tok', 'http://192.168.0.233:8099/');
+        $this->assertSame('192.168.0.233', $config['broker_host']);
+        $this->assertSame(1884, $config['broker_port']);
+        $this->assertSame('http://192.168.0.233:8099', $config['website_url']);
+
+        // Empty setting: MQTT_PUBLIC_HOST.
+        app(Settings::class)->save(['broker_host' => '', 'broker_port' => 1883]);
+        $this->assertSame('public.local', $usb->configFile($agent, 'tok', 'http://x')['broker_host']);
+
+        // Both empty: the website's own broker address.
+        config(['mqtt.public_host' => '']);
+        $this->assertSame('127.0.0.1', $usb->configFile($agent, 'tok', 'http://x')['broker_host']);
+
+        // The built-in local agent always uses the local broker.
+        app(Settings::class)->save(['broker_host' => '192.168.0.233']);
+        config(['mqtt.host' => 'localhost']);
+        $this->assertSame('127.0.0.1', $usb->localConfigFile($agent, 'tok')['broker_host']);
+    }
+
     public function test_ports_report_is_shown_and_lobby_board_links_to_adoption(): void
     {
         $agent = $this->agentWithPorts([

@@ -111,14 +111,24 @@ class UsbAgents
     /** Content of agent.json for the agent program. @return array<string, mixed> */
     public function configFile(UsbAgent $agent, string $token, string $websiteUrl): array
     {
-        $host = (string) $this->settings->get('broker_host');
+        // A remote agent runs on another PC, so it needs the address boards
+        // use (Pengaturan sistem), then MQTT_PUBLIC_HOST. The website's own
+        // MQTT_HOST (often 127.0.0.1) is only a last resort.
+        $host = trim((string) $this->settings->get('broker_host'));
+        $port = (int) $this->settings->get('broker_port');
+        if ($host === '') {
+            $host = trim((string) config('mqtt.public_host'));
+        }
+        if ($host === '') {
+            $host = trim((string) config('mqtt.host'));
+            $port = 0;
+        }
 
         return [
             'agent_id' => $agent->identifier,
             'token' => $token,
-            // The agent usually runs on the same PC as the broker and website.
-            'broker_host' => in_array(config('mqtt.host'), ['127.0.0.1', 'localhost'], true) ? '127.0.0.1' : ($host ?: config('mqtt.host')),
-            'broker_port' => (int) config('mqtt.port'),
+            'broker_host' => in_array($host, ['', 'localhost'], true) ? '127.0.0.1' : $host,
+            'broker_port' => $port > 0 ? $port : (int) config('mqtt.port'),
             // The address the admin's browser used; the agent downloads the
             // firmware from it.
             'website_url' => rtrim($websiteUrl, '/'),
