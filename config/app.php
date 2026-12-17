@@ -128,4 +128,17 @@ return [
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Admin awal (DatabaseSeeder)
+    |--------------------------------------------------------------------------
+    |
+    | Dipakai oleh `php artisan db:seed` di database baru. Kata sandi kosong =
+    | diminta lewat prompt, atau Admin tidak dibuat.
+    |
+    */
+
+    'seed_admin_username' => env('SEED_ADMIN_USERNAME', 'admin'),
+    'seed_admin_password' => env('SEED_ADMIN_PASSWORD'),
+
 ];

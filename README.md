@@ -78,6 +78,8 @@ usb-agent/               Program agent USB (Python)
    php artisan iot:bootstrap-admin admin
    ```
 
+   Cara lain untuk database **baru**: isi `SEED_ADMIN_PASSWORD` di `.env` (atau biarkan kosong untuk prompt), lalu jalankan `php artisan migrate --seed` (atau `php artisan db:seed` setelah migrate). Seeder dilewati kalau sudah ada akun Admin. Jangan jalankan di database live tanpa backup. Hapus lagi `SEED_ADMIN_PASSWORD` dari `.env` setelah selesai.
+
 6. Siapkan USB agent (sekali):
 
    ```sh
