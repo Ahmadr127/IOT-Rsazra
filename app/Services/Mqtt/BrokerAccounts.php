@@ -39,10 +39,14 @@ class BrokerAccounts
         $prefix = config('mqtt.topic_prefix');
         $lobby = config('mqtt.lobby_prefix');
         $agents = config('mqtt.agents_prefix');
+        $username = config('mqtt.username');
 
+        // Mosquitto 2.0.x drops the admin connection as soon as its own roles
+        // change, before the dynamic-security reply arrives. The commands are
+        // still applied, so allow that drop and verify the result afterwards.
         $this->run([
             ['command' => 'deleteRole', 'rolename' => self::BACKEND_ROLE],
-        ], ignoreErrors: true);
+        ], ignoreErrors: true, allowDisconnect: true);
         $this->run([
             ['command' => 'createRole', 'rolename' => self::BACKEND_ROLE, 'acls' => [
                 ['acltype' => 'subscribePattern', 'topic' => "{$prefix}/#", 'allow' => true],
@@ -61,8 +65,14 @@ class BrokerAccounts
                 ['acltype' => 'publishClientSend', 'topic' => "{$agents}/+/ports", 'allow' => true],
                 ['acltype' => 'publishClientSend', 'topic' => "{$agents}/+/status", 'allow' => true],
             ]],
-            ['command' => 'addClientRole', 'username' => config('mqtt.username'), 'rolename' => self::BACKEND_ROLE],
-        ]);
+            ['command' => 'addClientRole', 'username' => $username, 'rolename' => self::BACKEND_ROLE],
+        ], allowDisconnect: true);
+
+        $responses = $this->ask([['command' => 'getClient', 'username' => $username]]);
+        $roles = $responses[0]['data']['client']['roles'] ?? [];
+        if (! in_array(self::BACKEND_ROLE, array_column($roles, 'rolename'), true)) {
+            throw new RuntimeException("The MQTT broker did not give the {$username} account the ".self::BACKEND_ROLE.' role.');
+        }
     }
 
     public function lobbyIsConfigured(): bool
@@ -207,24 +217,9 @@ class BrokerAccounts
      *
      * @param  array<int, array<string, mixed>>  $commands
      */
-    private function run(array $commands, bool $ignoreErrors = false): void
+    private function run(array $commands, bool $ignoreErrors = false, bool $allowDisconnect = false): void
     {
-        $responses = null;
-        $this->withClient(function (MqttClient $client) use ($commands, &$responses) {
-            $client->subscribe(self::CONTROL_TOPIC.'/response', function (string $topic, string $message) use (&$responses, $client) {
-                $responses = json_decode($message, true)['responses'] ?? [];
-                $client->interrupt();
-            }, 1);
-            $client->publish(self::CONTROL_TOPIC, json_encode(['commands' => $commands]), 1);
-
-            $deadline = microtime(true) + 5;
-            $client->registerLoopEventHandler(function (MqttClient $c) use ($deadline) {
-                if (microtime(true) > $deadline) {
-                    $c->interrupt();
-                }
-            });
-            $client->loop(true);
-        });
+        $responses = $this->ask($commands, $allowDisconnect);
 
         if ($responses === null) {
             throw new RuntimeException('The MQTT broker did not answer the dynamic-security request.');
@@ -237,5 +232,44 @@ class BrokerAccounts
                 }
             }
         }
+    }
+
+    /**
+     * Sends dynamic-security commands and returns the broker's responses.
+     * With $allowDisconnect, a connection dropped by the broker (which happens
+     * when the admin changes its own roles on Mosquitto 2.0.x) yields null
+     * instead of an exception; the caller must then verify the result.
+     *
+     * @param  array<int, array<string, mixed>>  $commands
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function ask(array $commands, bool $allowDisconnect = false): ?array
+    {
+        $responses = null;
+        try {
+            $this->withClient(function (MqttClient $client) use ($commands, &$responses) {
+                $client->subscribe(self::CONTROL_TOPIC.'/response', function (string $topic, string $message) use (&$responses, $client) {
+                    $responses = json_decode($message, true)['responses'] ?? [];
+                    $client->interrupt();
+                }, 1);
+                $client->publish(self::CONTROL_TOPIC, json_encode(['commands' => $commands]), 1);
+
+                $deadline = microtime(true) + 5;
+                $client->registerLoopEventHandler(function (MqttClient $c) use ($deadline) {
+                    if (microtime(true) > $deadline) {
+                        $c->interrupt();
+                    }
+                });
+                $client->loop(true);
+            });
+        } catch (DataTransferException $e) {
+            if (! $allowDisconnect) {
+                throw $e;
+            }
+
+            return null;
+        }
+
+        return $responses;
     }
 }
