@@ -48,6 +48,11 @@ class AdoptionTest extends TestCase
 
             public function setEnabled(Device $device): void {}
 
+            public function reconnectLobby(): void
+            {
+                $this->calls[] = ['reconnectLobby'];
+            }
+
             public function publish(string $topic, string $payload, bool $retain = false): void
             {
                 $this->calls[] = ['publish', $topic, $payload, $retain];
@@ -238,6 +243,68 @@ class AdoptionTest extends TestCase
         app(DeviceAdoption::class)->confirmOnline($device);
         $this->actingAs($admin)->get(route('devices.edit', $device))->assertOk()
             ->assertSee('sensor dilaporkan papan')->assertDontSee('papan belum tersambung');
+    }
+
+    /** Registers the default board and returns its device. */
+    private function registerBoard(): Device
+    {
+        $pending = $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5]]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin)->post(route('devices.register.store', $pending), $this->acForm());
+        $this->calls->exchangeArray([]);
+
+        return Device::query()->sole();
+    }
+
+    public function test_a_registered_board_still_in_the_lobby_is_not_listed_again_and_gets_its_login_again(): void
+    {
+        $device = $this->registerBoard();
+
+        // Right after registering, the board may still announce itself once.
+        $this->assertNull($this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5]]));
+        $this->assertSame(0, PendingDevice::query()->count());
+        $this->assertSame([], $this->calls->getArrayCopy());
+
+        // Still there later: it never got the login (its subscription was
+        // refused). New token, reply sent again, lobby boards reconnect.
+        $this->travel(30)->seconds();
+        $this->assertNull($this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5]]));
+        $this->assertSame(0, PendingDevice::query()->count());
+        [, , $token] = collect($this->calls)->firstWhere(0, 'syncDevice');
+        $this->assertSame(hash('sha256', $token), $device->fresh()->api_token_hash);
+        $reply = $this->published('rsazra/lobby/reply/'.self::CLAIM);
+        $this->assertSame(['id' => $device->identifier, 'token' => $token], json_decode($reply[0][2], true));
+        $this->assertTrue($reply[0][3]);
+        $this->assertNotNull(collect($this->calls)->firstWhere(0, 'reconnectLobby'));
+
+        // Not again within a minute.
+        $this->calls->exchangeArray([]);
+        $this->travel(30)->seconds();
+        $this->hello(probes: [['rom' => '28B641DC0000009C', 't' => 24.5]]);
+        $this->assertSame([], $this->calls->getArrayCopy());
+    }
+
+    public function test_a_registered_board_that_came_back_with_a_new_claim_gets_the_login_on_it(): void
+    {
+        $device = $this->registerBoard();
+        $newClaim = 'fedcba9876543210fedcba9876543210';
+
+        // Reinstalled over USB before it read its login: same MAC, new claim.
+        $this->travel(30)->seconds();
+        $this->assertNull($this->hello($newClaim, probes: [['rom' => '28B641DC0000009C', 't' => 24.5]]));
+        $this->assertSame(0, PendingDevice::query()->count());
+
+        $device->refresh();
+        $this->assertSame($newClaim, $device->adoption_claim);
+        $this->assertSame('', $this->published('rsazra/lobby/reply/'.self::CLAIM)[0][2]);
+        $reply = json_decode($this->published("rsazra/lobby/reply/{$newClaim}")[0][2], true);
+        $this->assertSame($device->identifier, $reply['id']);
+        $this->assertSame(hash('sha256', $reply['token']), $device->api_token_hash);
+        $this->assertNull(collect($this->calls)->firstWhere(0, 'reconnectLobby'));
+
+        // Once it logs in, a later board with this MAC is a new board again.
+        app(DeviceAdoption::class)->confirmOnline($device);
+        $this->assertNotNull($this->hello('11112222333344445555666677778888'));
     }
 
     public function test_name_is_required_and_a_typed_identifier_is_ignored(): void

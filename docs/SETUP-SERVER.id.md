@@ -59,7 +59,7 @@ node -v
 
 ### 1.3 Mosquitto 2.x dengan plugin dynamic-security
 
-Proyek ini dikembangkan dengan Mosquitto **2.1**. Paket bawaan Ubuntu adalah 2.0.x, yang belum diuji dengan aplikasi ini, jadi gunakan PPA resmi Mosquitto:
+Proyek ini dikembangkan dengan Mosquitto **2.1** dan juga berjalan dengan paket bawaan Ubuntu 2.0.x (server produksi memakai 2.0.22). PPA resmi Mosquitto memberi versi yang lebih baru:
 
 ```bash
 sudo add-apt-repository -y ppa:mosquitto-dev/mosquitto-ppa
@@ -84,6 +84,8 @@ sudo chmod 600 /var/lib/mosquitto/dynamic-security.json
 ```
 
 File ini harus dimiliki user `mosquitto`. Jika Mosquitto tidak bisa membacanya, Mosquitto justru mulai dengan config baru hasil generate (password admin acak di `dynamic-security.json.pw`) dan semua login ditolak.
+
+Simpan di `/var/lib/mosquitto/`, **bukan** di `/etc/mosquitto/`. Mosquitto menyimpan setiap perubahan (login tiap papan, password lobby, role) dengan menulis file baru di sebelahnya lalu me-rename-nya, jadi foldernya sendiri harus bisa ditulis oleh `mosquitto`. `/etc/mosquitto` tidak bisa: log akan menampilkan `Error saving Dynamic security plugin config: File is not writable`, perubahan hanya ada di memori, dan semua login papan hilang saat Mosquitto restart.
 
 Buat `/etc/mosquitto/conf.d/iot-rsazra.conf`:
 
@@ -391,6 +393,7 @@ AZRA-SET:{"wifi_ssid":"YOUR_WIFI","wifi_pass":"YOUR_WIFI_PASSWORD","mqtt_host":"
 | Perubahan tidak muncul setelah `git pull`, atau papan tidak pernah muncul untuk didaftarkan | Listener masih menjalankan kode lama | `sudo systemctl restart iot-mqtt` (selalu setelah perubahan kode) |
 | Dashboard menampilkan banner kuning / status "TIDAK DIKETAHUI" | Listener atau Mosquitto tidak berjalan | `systemctl status iot-mqtt mosquitto` |
 | `mosquitto_sub` atau `mqtt:setup` menampilkan "not authorised" | Password admin di `.env` salah, atau Mosquitto tidak bisa membaca file dynsec | Periksa `.env`; `ls -l /var/lib/mosquitto/dynamic-security.json` harus dimiliki `mosquitto`; hapus sisa `dynamic-security.json.pw` lalu restart Mosquitto; `journalctl -u mosquitto` |
+| Login atau papan terdaftar berhenti berfungsi setelah Mosquitto restart; log menampilkan `Error saving Dynamic security plugin config` | File dynsec ada di folder yang tidak bisa ditulis Mosquitto (misalnya `/etc/mosquitto`) | Pindahkan ke `/var/lib/mosquitto/dynamic-security.json` (pemilik `mosquitto`, mode 600), perbaiki `plugin_opt_config_file`, restart Mosquitto, lalu `php artisan mqtt:setup` |
 | "Connection refused" di port 1883 | Mosquitto tidak berjalan atau config error | `sudo systemctl restart mosquitto`, lalu `journalctl -u mosquitto -n 50` |
 | Papan tidak pernah muncul di *Perangkat baru menunggu* | Papan tidak punya password lobby, password lobby tidak cocok, Wi-Fi atau alamat server salah, atau firewall | Lihat [bagian 10](#10-flash-pertama-papan-baru): log serial (115200 baud) menunjukkan penyebabnya; `ufw status` (1883 terbuka); restart `iot-mqtt` |
 | `firmware:publish` menampilkan "Refused: the file contains the ..." | File di-build dengan secret di dalamnya | Pakai hanya file generic dari `firmware/releases/` |

@@ -68,10 +68,10 @@ class RegistrationProbationTest extends TestCase
         return User::factory()->create(['role' => User::ROLE_ADMIN]);
     }
 
-    private function hello(string $claim = self::CLAIM, array $probes = [['rom' => '28B641DC0000009C', 't' => 24.5]]): PendingDevice
+    private function hello(string $claim = self::CLAIM, array $probes = [['rom' => '28B641DC0000009C', 't' => 24.5]], string $mac = self::MAC): PendingDevice
     {
         return app(DeviceAdoption::class)->recordHello($claim, json_encode([
-            'mac' => self::MAC, 'fw' => '2.4.1', 'code' => strtoupper(substr($claim, -4)), 'cfg' => 0, 'probes' => $probes,
+            'mac' => $mac, 'fw' => '2.4.1', 'code' => strtoupper(substr($claim, -4)), 'cfg' => 0, 'probes' => $probes,
         ]));
     }
 
@@ -299,7 +299,7 @@ class RegistrationProbationTest extends TestCase
         $this->assertFalse($disabled->onProbation());
 
         // "Gantikan papan": an existing record with history is never cancelled.
-        $other = $this->hello(str_repeat('c', 32));
+        $other = $this->hello(str_repeat('c', 32), mac: 'AA:BB:CC:DD:EE:99');
         $this->actingAs($this->admin())->post(route('devices.register.store', $other), ['target' => (string) $disabled->id]);
         $this->assertFalse($disabled->fresh()->onProbation());
     }

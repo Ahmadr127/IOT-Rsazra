@@ -14,9 +14,10 @@ use RuntimeException;
 //   and read its own /cmd, /config and /sims (its SIMS account, see
 //   App\Services\SimsIntegration).
 // - The shared "lobby" account (used by boards that are not adopted yet) may
-//   only publish <lobby>/hello/<client id> and read <lobby>/reply/<client id>.
-//   A board's client ID is a random claim ID, so one board cannot read the
-//   login that the website sends to another.
+//   only publish <lobby>/hello/<claim> and read <lobby>/reply/<claim>, where
+//   the claim is the board's random client ID. The broker cannot tie the
+//   topic to the client ID (see ensureLobby), so this relies on the claim
+//   being secret: a board cannot read the login sent to another board.
 // - Each USB agent may only publish its own <agents>/<id>/ports and /status
 //   and read its own /cmd (which carries the Wi-Fi and lobby passwords for a
 //   board it sets up).
@@ -96,11 +97,33 @@ class BrokerAccounts
         ], ignoreErrors: true);
         $this->run([
             ['command' => 'createRole', 'rolename' => self::LOBBY_ROLE, 'acls' => [
-                ['acltype' => 'publishClientSend', 'topic' => "{$lobby}/hello/%c", 'allow' => true],
-                ['acltype' => 'subscribePattern', 'topic' => "{$lobby}/reply/%c", 'allow' => true],
+                // Mosquitto 2.0.x dynamic security does not replace %c in
+                // ACL topics (it takes them literally), so "<lobby>/hello/%c"
+                // would drop every hello. Use + instead: a board's claim
+                // (its client ID) is 128 random bits that only the board and
+                // the website know, so a lobby client still cannot read
+                // another board's reply unless it already knows that claim.
+                // Literal ACLs are checked before patterns: subscribing to
+                // the wildcard itself ("<lobby>/reply/+" or "/#") is refused,
+                // so nobody can listen to every reply.
+                ['acltype' => 'subscribeLiteral', 'topic' => "{$lobby}/reply/+", 'allow' => false],
+                ['acltype' => 'subscribeLiteral', 'topic' => "{$lobby}/reply/#", 'allow' => false],
+                ['acltype' => 'publishClientSend', 'topic' => "{$lobby}/hello/+", 'allow' => true],
+                ['acltype' => 'subscribePattern', 'topic' => "{$lobby}/reply/+", 'allow' => true],
             ]],
             ['command' => 'createClient', 'username' => $username, 'password' => config('mqtt.lobby_password'),
                 'roles' => [['rolename' => self::LOBBY_ROLE]]],
+        ]);
+    }
+
+    // Disconnects every board in the lobby; they reconnect by themselves a
+    // few seconds later and subscribe again (see DeviceAdoption::resendLogin).
+    public function reconnectLobby(): void
+    {
+        $username = config('mqtt.lobby_username');
+        $this->run([
+            ['command' => 'disableClient', 'username' => $username],
+            ['command' => 'enableClient', 'username' => $username],
         ]);
     }
 

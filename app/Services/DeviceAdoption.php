@@ -8,6 +8,7 @@ use App\Models\PendingDevice;
 use App\Models\RegistrationCancellation;
 use App\Services\Mqtt\BrokerAccounts;
 use App\Support\DeviceSetup;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -28,6 +29,13 @@ class DeviceAdoption
 {
     // Device topics the broker keeps a retained message on.
     public const RETAINED_TOPICS = ['cmd', 'config', 'status', 'info'];
+
+    // A registered board normally leaves the lobby within seconds. Still
+    // announcing itself after this long means it did not get its login.
+    public const LOGIN_RESEND_AFTER_SECONDS = 20;
+
+    // At most one resend (and lobby reconnect) per device in this time.
+    public const LOGIN_RESEND_EVERY_SECONDS = 60;
 
     public function __construct(private BrokerAccounts $broker) {}
 
@@ -124,6 +132,19 @@ class DeviceAdoption
             return null;
         }
 
+        // A board that was registered but is still in the lobby: it never got
+        // its login. Not a new board, so it is not listed again.
+        $awaiting = Device::query()->whereNotNull('adoption_claim')->where('release_pending', false)
+            ->where(fn ($q) => $q->where('adoption_claim', $claim)->orWhere('mac_address', $hello['mac']))
+            ->first();
+        if ($awaiting) {
+            PendingDevice::query()->where('mac_address', $hello['mac'])->delete();
+            $this->resendLogin($awaiting, $claim);
+            LiveFeed::notifyLobby('status');
+
+            return null;
+        }
+
         // A board that was released ("Lepas perangkat") is back in the lobby:
         // its old login and the retained reset command can go now.
         $released = Device::query()->where('mac_address', $hello['mac'])->where('release_pending', true)->first();
@@ -154,6 +175,48 @@ class DeviceAdoption
         LiveFeed::notifyLobby($isNew ? 'event' : 'status');
 
         return $pending;
+    }
+
+    /**
+     * Sends a registered board, still in the lobby, a fresh login. Two ways
+     * to end up here:
+     * - The board was connected while the broker refused its subscription to
+     *   its reply topic (for example before `mqtt:setup` fixed the lobby
+     *   ACLs). A subscription is only checked when it is made, so the board
+     *   never sees the reply until it reconnects: the lobby account is
+     *   briefly disabled, which disconnects every lobby board, and they
+     *   reconnect and subscribe again by themselves.
+     * - The board got a new claim before it read the reply (reinstalled over
+     *   USB, or factory reset): same MAC, new claim. The login moves to it.
+     * A new token is made each time, since only its hash is stored and the
+     * retained reply may be gone (broker restarted without persistence).
+     * Trade-off: until the board first logs in, a lobby client that copies
+     * its MAC could receive this login. Only the lobby password allows that.
+     */
+    private function resendLogin(Device $device, string $claim): void
+    {
+        if (! $this->broker->isConfigured()
+            || $device->adopted_at?->gt(now()->subSeconds(self::LOGIN_RESEND_AFTER_SECONDS))
+            || ! Cache::add("login-resend:{$device->getKey()}", true, self::LOGIN_RESEND_EVERY_SECONDS)) {
+            return;
+        }
+
+        try {
+            $token = bin2hex(random_bytes(32));
+            $oldClaim = $device->adoption_claim;
+            $this->broker->syncDevice($device, $token);
+            $device->forceFill(['api_token_hash' => hash('sha256', $token), 'adoption_claim' => $claim])->save();
+            if ($oldClaim !== $claim) {
+                $this->broker->publish($this->replyTopic($oldClaim), '', retain: true);
+            }
+            $this->broker->publish($this->replyTopic($claim), json_encode(['id' => $device->identifier, 'token' => $token]), retain: true);
+            if ($oldClaim === $claim) {
+                $this->broker->reconnectLobby();
+            }
+            Log::info("Board {$device->mac_address} was still in the lobby after registering as {$device->identifier}; sent its login again.");
+        } catch (Throwable $e) {
+            Log::error("Resending the login of {$device->identifier} failed: ".$e->getMessage());
+        }
     }
 
     /**

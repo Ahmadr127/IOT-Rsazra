@@ -59,7 +59,7 @@ node -v
 
 ### 1.3 Mosquitto 2.x with the dynamic-security plugin
 
-The project was developed on Mosquitto **2.1**. Ubuntu's own package is 2.0.x, which has not been tested with this app, so use the official Mosquitto PPA:
+The project was developed on Mosquitto **2.1** and also runs on Ubuntu's own 2.0.x package (the production server uses 2.0.22). The official Mosquitto PPA gives the newer version:
 
 ```bash
 sudo add-apt-repository -y ppa:mosquitto-dev/mosquitto-ppa
@@ -84,6 +84,8 @@ sudo chmod 600 /var/lib/mosquitto/dynamic-security.json
 ```
 
 The file must belong to the `mosquitto` user. If Mosquitto cannot read it, it starts with a new generated config instead (random admin password in `dynamic-security.json.pw`) and every login is refused.
+
+Keep it in `/var/lib/mosquitto/`, **not** in `/etc/mosquitto/`. Mosquitto saves every change (each board's login, the lobby password, roles) by writing a new file next to it and renaming it, so the folder itself must be writable by `mosquitto`. `/etc/mosquitto` is not: there the log shows `Error saving Dynamic security plugin config: File is not writable`, changes live only in memory, and every board login is lost when Mosquitto restarts.
 
 Create `/etc/mosquitto/conf.d/iot-rsazra.conf`:
 
@@ -391,6 +393,7 @@ AZRA-SET:{"wifi_ssid":"YOUR_WIFI","wifi_pass":"YOUR_WIFI_PASSWORD","mqtt_host":"
 | Changes don't show after `git pull`, or a board never appears for registration | Listener still running old code | `sudo systemctl restart iot-mqtt` (always after code changes) |
 | Dashboard shows a yellow banner / status "TIDAK DIKETAHUI" | Listener or Mosquitto not running | `systemctl status iot-mqtt mosquitto` |
 | `mosquitto_sub` or `mqtt:setup` says "not authorised" | Wrong admin password in `.env`, or Mosquitto cannot read the dynsec file | Check `.env`; `ls -l /var/lib/mosquitto/dynamic-security.json` must be owned by `mosquitto`; delete a leftover `dynamic-security.json.pw` and restart Mosquitto; `journalctl -u mosquitto` |
+| Logins or registered boards stop working after Mosquitto restarts; log shows `Error saving Dynamic security plugin config` | dynsec file in a folder Mosquitto cannot write (for example `/etc/mosquitto`) | Move it to `/var/lib/mosquitto/dynamic-security.json` (owner `mosquitto`, mode 600), fix `plugin_opt_config_file`, restart Mosquitto, then `php artisan mqtt:setup` |
 | "Connection refused" on port 1883 | Mosquitto not running or config error | `sudo systemctl restart mosquitto`, then `journalctl -u mosquitto -n 50` |
 | Board never shows in *Perangkat baru menunggu* | No lobby password on the board, lobby password mismatch, wrong Wi-Fi or server address, or firewall | See [section 10](#10-first-flash-of-a-new-board): the serial log (115200 baud) shows the reason; `ufw status` (1883 open); restart `iot-mqtt` |
 | `firmware:publish` says "Refused: the file contains the ..." | File was built with secrets inside | Use only the generic file from `firmware/releases/` |
