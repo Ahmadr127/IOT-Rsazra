@@ -36,7 +36,7 @@ class ListenerHealth
      * 8 = SIMS integration (setup sent again from /info, last attempt stored).
      * 9 = SIMS setup version fits 31 bits (firmware 2.5.0 read larger ones as 0).
      */
-    public const CODE_VERSION = 10;
+    public const CODE_VERSION = 11;
 
     /** The listener (re)connected; remember when it was last heard before. */
     public static function connected(): void

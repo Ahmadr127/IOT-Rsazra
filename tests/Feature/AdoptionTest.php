@@ -565,6 +565,31 @@ class AdoptionTest extends TestCase
         $this->assertSame(['forget' => 'dev-1111'], json_decode($this->published('rsazra/lobby/reply/'.self::CLAIM)[0][2], true));
     }
 
+    public function test_registered_board_that_never_logged_in_forgets_the_refused_login_and_gets_a_new_one(): void
+    {
+        $device = Device::query()->create(['identifier' => 'dev-71b9', 'name' => 'esp1', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->forceFill([
+            'adopted_at' => now()->subMinutes(10), 'mac_address' => 'AA:BB:CC:DD:EE:01', 'adoption_claim' => self::CLAIM,
+        ])->save();
+
+        $this->loginCheck('dev-71b9', 'aa:bb:cc:dd:ee:01');
+
+        $reply = $this->published('rsazra/lobby/reply/'.self::CLAIM);
+        $this->assertSame(['forget' => 'dev-71b9'], json_decode($reply[0][2], true));
+        $this->assertFalse($reply[0][3]);
+
+        // Back in the lobby with a new claim: same MAC, so it gets a fresh login.
+        $newClaim = str_repeat('b', 32);
+        $this->assertNull(app(DeviceAdoption::class)->recordHello($newClaim, json_encode([
+            'mac' => 'AA:BB:CC:DD:EE:01', 'fw' => '2.5.1', 'code' => 'BBBB',
+        ])));
+        $login = json_decode($this->published("rsazra/lobby/reply/{$newClaim}")[0][2], true);
+        $this->assertSame('dev-71b9', $login['id']);
+        $this->assertSame(hash('sha256', $login['token']), $device->fresh()->api_token_hash);
+        $this->assertSame($newClaim, $device->fresh()->adoption_claim);
+        $this->assertSame(0, PendingDevice::query()->count());
+    }
+
     public function test_board_of_an_existing_or_disabled_device_keeps_its_login(): void
     {
         $device = Device::query()->create(['identifier' => 'dev-1111', 'name' => 'Ruang server', 'device_type' => 'x', 'is_enabled' => false]);

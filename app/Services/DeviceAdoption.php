@@ -236,10 +236,24 @@ class DeviceAdoption
         $gone = ! $device
             || $device->release_pending
             || ($device->mac_address !== null && strcasecmp($device->mac_address, $mac) !== 0);
-        if (! $gone) {
+        // Registered but never logged in, and the broker refuses the login the
+        // board holds: its token was replaced after it left the lobby (a late
+        // hello made resendLogin issue a new one). Nothing is lost by letting
+        // it forget: it returns with a new claim and the same MAC, and
+        // resendLogin hands it a fresh login (see recordHello).
+        $neverLoggedIn = $device
+            && ! $gone
+            && $device->is_enabled
+            && $device->adoption_claim !== null
+            && $device->mac_address !== null;
+        if (! $gone && ! $neverLoggedIn) {
             return false;
         }
-        Log::info("Board {$mac} still holds the login of {$deviceId}, which it no longer owns; told it to forget it.");
+        if ($neverLoggedIn) {
+            Log::warning("Board {$mac} of {$deviceId} never logged in and its login is refused; told it to forget it so it gets a new one.");
+        } else {
+            Log::info("Board {$mac} still holds the login of {$deviceId}, which it no longer owns; told it to forget it.");
+        }
         // Not retained: the board is listening right now, and a later board
         // with this claim must not get it.
         $this->broker->publish($this->replyTopic($claim), json_encode(['forget' => $deviceId]));
