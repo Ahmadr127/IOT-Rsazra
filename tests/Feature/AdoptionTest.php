@@ -328,7 +328,7 @@ class AdoptionTest extends TestCase
     {
         $ids = collect(range(1, 50))->map(function () {
             $id = Device::newIdentifier();
-            Device::query()->create(['identifier' => $id, 'name' => 'x', 'device_type' => 'x', 'is_enabled' => true]);
+            Device::query()->create(['identifier' => $id, 'name' => $id, 'device_type' => 'x', 'is_enabled' => true]);
 
             return $id;
         });

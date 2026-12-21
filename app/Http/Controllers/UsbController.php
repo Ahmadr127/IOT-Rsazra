@@ -118,7 +118,7 @@ class UsbController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'port' => ['required', 'string', 'max:32'],
-            'name' => DeviceSetup::NAME_RULES,
+            'name' => DeviceSetup::nameRules(),
             'location' => DeviceSetup::LOCATION_RULES,
             'erase' => ['sometimes', 'boolean'],
         ], [], ['name' => 'nama perangkat', 'location' => 'lokasi']);

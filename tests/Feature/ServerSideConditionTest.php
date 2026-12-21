@@ -21,7 +21,7 @@ class ServerSideConditionTest extends TestCase
     private function device(string $identifier = 'AC-SERVER-01', float $max = 30.0): Device
     {
         $device = Device::query()->create([
-            'identifier' => $identifier, 'name' => 'AC', 'device_type' => 'sensors',
+            'identifier' => $identifier, 'name' => 'AC '.$identifier, 'device_type' => 'sensors',
             'is_enabled' => true, 'api_token_hash' => hash('sha256', $identifier),
         ]);
         $device->channels()->create(['key' => 'in', 'label' => 'INLET', 'type' => 'ds18b20', 'unit' => '°C', 'settings' => ['rom' => null], 'rule_max' => $max]);

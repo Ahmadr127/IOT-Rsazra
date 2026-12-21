@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Device;
 use App\Models\DeviceChannel;
 use App\Models\SensorType;
+use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
@@ -23,6 +24,9 @@ class DeviceSetup
     /** "Nama perangkat": the same rule on the form and on "Pasang & daftarkan". */
     public const NAME_RULES = ['required', 'string', 'max:150'];
 
+    /** Two devices never share a name (compared trimmed, case ignored). */
+    public const NAME_TAKEN_MESSAGE = 'Nama perangkat ":name" sudah dipakai perangkat lain. Pakai nama lain.';
+
     /** "Lokasi": required on the form and on "Pasang & daftarkan" (older devices may still have none). */
     public const LOCATION_RULES = ['required', 'string', 'max:150'];
 
@@ -38,6 +42,35 @@ class DeviceSetup
         'digital' => ['pin', 'pull', 'active_low', 'on_label', 'off_label', 'alarm_when'],
         'dht' => ['pin', 'measure'],
     ];
+
+    /** Lowercase and trimmed: how names are compared (same as the lower(btrim(name)) index). */
+    public static function nameKey(string $name): string
+    {
+        return mb_strtolower(trim($name));
+    }
+
+    /** The device that already uses this name, other than $ignore (the one being edited). */
+    public static function deviceWithName(string $name, ?Device $ignore = null): ?Device
+    {
+        return Device::query()
+            ->whereRaw('lower(btrim(name)) = ?', [self::nameKey($name)])
+            ->when($ignore?->exists, fn ($q) => $q->whereKeyNot($ignore->id))
+            ->first();
+    }
+
+    /**
+     * NAME_RULES plus "not used by another device".
+     *
+     * @return list<mixed>
+     */
+    public static function nameRules(?Device $ignore = null): array
+    {
+        return [...self::NAME_RULES, function (string $attribute, mixed $value, Closure $fail) use ($ignore): void {
+            if (is_string($value) && trim($value) !== '' && self::deviceWithName($value, $ignore)) {
+                $fail(str_replace(':name', trim($value), self::NAME_TAKEN_MESSAGE));
+            }
+        }];
+    }
 
     /**
      * Firmware driver of a sensor row: its type's, except that a One-Wire
@@ -60,7 +93,7 @@ class DeviceSetup
     public static function validate(Request $request, ?string $firmware = null, ?Device $device = null): array
     {
         $data = $request->validate([
-            'name' => self::NAME_RULES,
+            'name' => self::nameRules($device),
             'location' => self::LOCATION_RULES,
             'description' => ['nullable', 'string', 'max:2000'],
             'is_enabled' => ['nullable', 'boolean'],
@@ -80,6 +113,7 @@ class DeviceSetup
             'channels.*.sensor_type_id.required' => 'Pilih jenis sensor.',
         ]);
 
+        $data['name'] = trim($data['name']);
         $data['location'] = trim($data['location']);
 
         return array_merge($data, self::validateChannels($request, $firmware, $device));

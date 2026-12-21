@@ -88,6 +88,18 @@ class UsbInstalls
             // Overwriting a registered board ends its device: that needs Pasang ulang and its question.
             throw new RuntimeException("Papan di {$port} sudah terdaftar sebagai {$info['device']->name}. Pakai Pasang ulang bila memang ingin menggantinya.");
         }
+        // Names are unique: a device may have it, or another board still on its way to registering.
+        // The click on this same port is replaced below, so it does not count.
+        $name = trim($name);
+        $busy = UsbInstallIntent::query()
+            ->whereIn('status', self::AUTO)
+            ->whereRaw('lower(btrim(name)) = ?', [DeviceSetup::nameKey($name)])
+            ->where(fn ($q) => $q->where('usb_agent_id', '!=', $agent->id)->orWhere('port', '!=', $port))
+            ->first();
+        if (DeviceSetup::deviceWithName($name) || $busy) {
+            throw new RuntimeException(str_replace(':name', $name, DeviceSetup::NAME_TAKEN_MESSAGE)
+                .($busy ? " (sedang dipasang di {$busy->port})" : ''));
+        }
         $hello = $state['hello'] ?? null;
 
         $this->cancel($agent, $port);

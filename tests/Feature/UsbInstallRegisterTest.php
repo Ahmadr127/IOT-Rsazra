@@ -561,4 +561,49 @@ class UsbInstallRegisterTest extends TestCase
             $this->assertStringContainsString('id="install-name-'.$this->agent->id.'-'.$slug.'"', $html);
         }
     }
+
+    public function test_name_used_by_a_device_or_another_running_click_is_refused(): void
+    {
+        Device::query()->create([
+            'identifier' => 'dev-aaaa', 'name' => 'esp1', 'location' => 'Ruang server', 'device_type' => 'sensors',
+            'is_enabled' => true, 'api_token_hash' => hash('sha256', 'x'),
+        ]);
+        $this->actingAs($this->admin())->post(route('usb.install-register', $this->agent), ['port' => 'COM7', 'name' => '  ESP1 ', 'location' => 'Gedung A'])
+            ->assertSessionHas('error', 'Nama perangkat "ESP1" sudah dipakai perangkat lain. Pakai nama lain.');
+        $this->assertSame(0, UsbInstallIntent::query()->count());
+
+        // Another port is already installing "AC Lantai 1".
+        $board = fn (string $port) => ['port' => $port, 'chip' => 'CP210x', 'state' => 'unknown', 'hello' => null, 'job' => null];
+        app(UsbAgents::class)->recordPorts($this->agent->identifier, json_encode(['ports' => [$board('COM7'), $board('COM8')]]));
+        $this->agent->refresh();
+        $admin = $this->admin();
+        $this->actingAs($admin)->post(route('usb.install-register', $this->agent), ['port' => 'COM7', 'name' => 'AC Lantai 1', 'location' => 'Gedung A'])
+            ->assertSessionHas('status');
+        $this->actingAs($admin)->post(route('usb.install-register', $this->agent), ['port' => 'COM8', 'name' => 'ac lantai 1', 'location' => 'Gedung A'])
+            ->assertSessionHas('error', 'Nama perangkat "ac lantai 1" sudah dipakai perangkat lain. Pakai nama lain. (sedang dipasang di COM7)');
+        // Clicking the same port again with the same name just replaces that click.
+        $this->actingAs($admin)->post(route('usb.install-register', $this->agent), ['port' => 'COM7', 'name' => 'AC Lantai 1', 'location' => 'Gedung B'])
+            ->assertSessionHas('status');
+        $this->assertSame(['COM7'], UsbInstallIntent::query()->open()->pluck('port')->all());
+        $this->assertSame('Gedung B', UsbInstallIntent::query()->open()->sole()->location);
+    }
+
+    public function test_name_taken_while_the_board_was_installing_fails_the_register_step(): void
+    {
+        $this->click('Ruang Server Lt 2');
+        // Meanwhile someone registers another device under the same name by hand.
+        Device::query()->create([
+            'identifier' => 'dev-bbbb', 'name' => 'RUANG SERVER LT 2', 'location' => 'x', 'device_type' => 'sensors',
+            'is_enabled' => true, 'api_token_hash' => hash('sha256', 'x'),
+        ]);
+        $this->flashDone();
+        $this->hello();
+        $this->travel(40)->seconds();
+        app(UsbInstalls::class)->advance();
+
+        $intent = $this->intent();
+        $this->assertSame('register', $intent->failed_step);
+        $this->assertStringContainsString('sudah dipakai perangkat lain', (string) $intent->message);
+        $this->assertSame(1, Device::query()->count());
+    }
 }
