@@ -4,9 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Device;
 use App\Models\UsbInstallIntent;
+use App\Services\Mqtt\LobbyLogin;
+use App\Services\Settings;
 use App\Services\Usb\FirmwareStore;
 use App\Services\Usb\UsbAgents;
 use App\Services\Usb\UsbInstalls;
+use App\Support\BoardDiagnosis;
 use App\Support\DeviceSetup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,7 +43,7 @@ class UsbBrowserController extends Controller
      * register = firmware + settings, then registered under the typed name;
      * install = firmware + settings; provision = settings only.
      */
-    public function start(Request $request, FirmwareStore $firmware): JsonResponse
+    public function start(Request $request, FirmwareStore $firmware, LobbyLogin $lobby): JsonResponse
     {
         $data = $request->validate([
             'mode' => ['required', 'in:register,install,provision'],
@@ -75,6 +78,9 @@ class UsbBrowserController extends Controller
                 return $this->refuse($e->getMessage());
             }
         }
+
+        // The board gets the lobby password now: make sure the broker takes it.
+        $lobby->ensure();
 
         return $this->json([
             'install' => $intent ? $this->urls($intent) : null,
@@ -112,6 +118,34 @@ class UsbBrowserController extends Controller
         return $this->progress($intent);
     }
 
+    /**
+     * How far the board got, from the log it prints over USB. A refused login
+     * is repaired right here; the board tries again by itself.
+     */
+    public function diagnosis(Request $request, LobbyLogin $lobby, Settings $settings): JsonResponse
+    {
+        $data = $request->validate([
+            'install' => ['nullable', 'integer'],
+            'problem' => ['required', 'in:'.implode(',', BoardDiagnosis::PROBLEMS)],
+            'reason' => ['nullable', 'string', 'max:50'],
+            'ssid' => ['nullable', 'string', 'max:64'],
+            'server' => ['nullable', 'string', 'max:150'],
+        ]);
+        $diagnosis = new BoardDiagnosis(
+            $data['problem'],
+            $data['reason'] ?? null,
+            $data['ssid'] ?? (string) $settings->get('new_device_wifi_ssid'),
+            $data['server'] ?? $settings->get('broker_host').':'.$settings->get('broker_port'),
+            $data['problem'] === 'login' ? $lobby->ensure() : null,
+        );
+        $intent = isset($data['install']) ? UsbInstallIntent::query()->find($data['install']) : null;
+        if ($intent?->isFromBrowser()) {
+            $this->installs->diagnosed($intent, $diagnosis);
+        }
+
+        return $this->json(['message' => $diagnosis->message()]);
+    }
+
     /** Polled by the page while the board joins Wi-Fi and is registered. */
     public function show(UsbInstallIntent $intent): JsonResponse
     {
@@ -143,10 +177,11 @@ class UsbBrowserController extends Controller
         return UsbAgents::cleanHello($data['hello']) + ['seen_at' => now()->timestamp - (int) ($data['hello_age'] ?? 0)];
     }
 
-    /** @return array{show: string, flashed: string, failed: string} */
+    /** @return array{id: int, show: string, flashed: string, failed: string} */
     private function urls(UsbInstallIntent $intent): array
     {
         return [
+            'id' => $intent->id,
             'show' => route('usb.browser.show', $intent),
             'flashed' => route('usb.browser.flashed', $intent),
             'failed' => route('usb.browser.failed', $intent),
@@ -155,7 +190,7 @@ class UsbBrowserController extends Controller
 
     /**
      * @param  array<string, mixed>|null  $hello
-     * @return array{kind: string, device: ?array{name: string, url: string}, register_url: ?string, install: ?array<string, string>}
+     * @return array{kind: string, device: ?array{name: string, url: string}, register_url: ?string, install: ?array<string, int|string>}
      */
     private function board(?array $hello, ?string $mac = null): array
     {

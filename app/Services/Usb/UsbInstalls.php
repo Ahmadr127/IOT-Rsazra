@@ -12,11 +12,13 @@ use App\Services\HostWifi;
 use App\Services\ListenerHealth;
 use App\Services\RegistrationProbation;
 use App\Services\Settings;
+use App\Support\BoardDiagnosis;
 use App\Support\DeviceSetup;
 use App\Support\SensorDetection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -40,7 +42,9 @@ use Throwable;
 //
 // An admin's browser can flash the board itself (Web Serial). Then there is no
 // agent and no COM port: startInBrowser() makes the intent, the page reports
-// flashedInBrowser() or failedInBrowser(), and the rest is the same.
+// flashedInBrowser() or failedInBrowser(), and the rest is the same. While the
+// board looks for the server the page reads its log and reports how far it got
+// (diagnosed()), so a failure names what went wrong.
 class UsbInstalls
 {
     /** Whole click, from flashing to registered. */
@@ -209,6 +213,19 @@ class UsbInstalls
         }
     }
 
+    /** How far the board got, from its own log. Only for the texts: it decides nothing. */
+    public function diagnosed(UsbInstallIntent $intent, BoardDiagnosis $diagnosis): void
+    {
+        Cache::put("usb-install-diagnosis.{$intent->id}", $diagnosis->toArray(), now()->addMinutes(self::EXPIRE_MINUTES));
+    }
+
+    private function diagnosis(UsbInstallIntent $intent): ?BoardDiagnosis
+    {
+        $data = $intent->isFromBrowser() ? Cache::get("usb-install-diagnosis.{$intent->id}") : null;
+
+        return $data ? new BoardDiagnosis(...$data) : null;
+    }
+
     /** A new click on the port (Pasang, Kirim setting, Pasang & daftarkan) replaces an open one. */
     public function cancel(UsbAgent $agent, string $port): void
     {
@@ -322,7 +339,8 @@ class UsbInstalls
             return;
         }
         if ($intent->flashed_at->lt(now()->subSeconds(self::LOBBY_SECONDS))) {
-            $this->fail($intent, 'wifi', 'failed', $this->notInLobbyMessage());
+            $diagnosis = $this->diagnosis($intent);
+            $this->fail($intent, $diagnosis?->step() ?? 'wifi', 'failed', $diagnosis?->message() ?? $this->notInLobbyMessage());
         }
     }
 
@@ -469,7 +487,7 @@ class UsbInstalls
         };
     }
 
-    /** Why a freshly flashed board did not show up: Wi-Fi and server cannot be told apart from here. */
+    /** Why a freshly flashed board did not show up, without its log: Wi-Fi and server cannot be told apart from here. */
     public function notInLobbyMessage(): string
     {
         $ssid = (string) $this->settings->get('new_device_wifi_ssid');
@@ -536,9 +554,10 @@ class UsbInstalls
         $states = array_fill_keys($order, 'pending');
         $notes = array_fill_keys($order, null);
 
+        $diagnosis = $intent->status === 'waiting' ? $this->diagnosis($intent) : null;
         $reached = match ($intent->status) {
             'flashing' => 'flash',
-            'waiting' => 'wifi',
+            'waiting' => $diagnosis?->step() ?? 'wifi',
             'detecting', 'registering' => 'detect',
             'checking' => 'register',
             'registered' => null,
@@ -564,7 +583,9 @@ class UsbInstalls
                     ? trim(($job['message'] ?? '').(($job['step'] ?? '') === 'flash' ? ' '.number_format((float) ($job['progress'] ?? 0), 0).'%' : ''))
                     : ($intent->isFromBrowser() ? 'Sedang ditulis dari browser...' : 'Menunggu agent...');
             }
-            if ($reached === 'wifi') {
+            if ($diagnosis) {
+                $notes[$reached] = $diagnosis->progress();
+            } elseif ($reached === 'wifi') {
                 // Wi-Fi and server can only be seen together: the board shows
                 // up in the lobby once it has both.
                 $states['server'] = 'active';

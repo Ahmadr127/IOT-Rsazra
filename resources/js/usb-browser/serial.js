@@ -150,9 +150,13 @@ class SerialLine {
     }
 }
 
-async function withLine(port, task) {
+async function openLine(port) {
     await openPort(port);
-    const line = new SerialLine(port);
+    return new SerialLine(port);
+}
+
+async function withLine(port, task) {
+    const line = await openLine(port);
     try {
         return await task(line);
     } finally {
@@ -182,9 +186,14 @@ export function readBoard(port) {
     });
 }
 
-/** Sends Wi-Fi, server and lobby password. The board stores them, says who it is, and restarts. */
-export function sendSettings(port, settings) {
-    return withLine(port, async (line) => {
+/**
+ * Sends Wi-Fi, server and lobby password. The board stores them, says who it is,
+ * and restarts. The port stays open in `line`, for watchLog(): opening it again
+ * would restart most boards once more.
+ */
+export async function sendSettings(port, settings) {
+    const line = await openLine(port);
+    try {
         const hello = await line.ask(`AZRA-SET:${JSON.stringify(settings)}`, (text) => {
             // "JSON tidak valid" is a line garbled on the way; the next one gets through.
             if (text.startsWith('AZRA-ERR:') && !text.includes('JSON')) {
@@ -195,6 +204,35 @@ export function sendSettings(port, settings) {
         if (!hello) {
             throw new UserError('Papan tidak menjawab lewat USB. Tekan tombol EN/RST di papan, lalu coba lagi.');
         }
-        return hello;
-    });
+        return { hello, line };
+    } catch (error) {
+        await line.close();
+        throw error;
+    }
+}
+
+/**
+ * Hands every line the board prints to `onLine`, until the returned stop() is
+ * called or the board is unplugged. `line` = a port that is open already. A port
+ * that cannot be opened is no error: the log only explains, nothing needs it.
+ */
+export function watchLog(port, onLine, line = null) {
+    let stopped = false;
+    const watching = (async () => {
+        try {
+            line ??= await openLine(port);
+        } catch {
+            return;
+        }
+        while (!stopped) {
+            const text = await line.nextLine(500);
+            if (text !== undefined) onLine(text);
+            else if (line.lost) break;
+        }
+        await line.close();
+    })();
+    return () => {
+        stopped = true;
+        return watching;
+    };
 }

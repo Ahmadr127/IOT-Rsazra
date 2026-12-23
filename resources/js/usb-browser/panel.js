@@ -3,7 +3,8 @@
 // says what the board is, hands out the firmware and settings, and registers it
 // (UsbBrowserController, UsbInstalls). Markup: views/usb/_browser.blade.php.
 
-import { chipName, readBoard, sendSettings, sleep, USB_FILTERS, UserError } from './serial';
+import { diagnose } from './diagnose';
+import { chipName, readBoard, sendSettings, sleep, USB_FILTERS, UserError, watchLog } from './serial';
 import { writeFirmware } from './flash';
 
 const root = document.getElementById('usb-browser');
@@ -72,6 +73,9 @@ class Card {
         this.following = false; // the server is registering the board
         this.registered = false; // registered from this page
         this.late = false; // the board does not show up at the server
+        this.stopWatching = null; // set while the board's log is read
+        this.install = null; // id of the running Pasang & daftarkan
+        this.problem = null; // how far the board got ({ problem, message }), see diagnose.js
         this.gone = false; // unplugged
         this.error = '';
         this.log = [];
@@ -119,7 +123,7 @@ class Card {
     async identify(mac = null) {
         this.board = await api(root.dataset.identifyUrl, { ...this.known(), mac });
         // This page was reloaded while the server was still busy with the board.
-        if (this.board.install) this.follow(this.board.install.show);
+        if (this.board.install) this.follow(this.board.install);
     }
 
     // ---------- clicks ----------
@@ -132,8 +136,11 @@ class Card {
         this.log = [];
         this.late = false;
         this.registered = false;
+        this.install = null;
+        this.problem = null;
         this.part('steps').replaceChildren();
         this.render();
+        await this.unwatch();
         try {
             await job();
         } catch (error) {
@@ -161,13 +168,14 @@ class Card {
             this.render();
             const job = await api(root.dataset.startUrl, { mode, ...fields, ...this.known() });
             this.report = job.install?.failed;
+            this.install = job.install?.id ?? null;
             try {
                 const mac = job.firmware ? await this.flash(job.firmware, fields.force) : null;
                 await this.settle(job.settings);
                 this.writing = false;
                 if (job.install) {
                     this.say('Papan selesai ditulis, lapor ke server...');
-                    this.follow(job.install.show, await this.flashed(job.install.flashed, mac));
+                    this.follow(job.install, await this.flashed(job.install.flashed, mac));
                 } else {
                     await this.identify();
                 }
@@ -223,8 +231,10 @@ class Card {
         // Without the reset wire the board is still in flash mode here, until someone restarts it.
         const stuck = setTimeout(() => this.say('Mengirim Wi-Fi dan alamat server... Papan belum menjawab: tekan tombol EN/RST di papan.'), 8000);
         try {
-            this.hello = await sendSettings(this.port, settings);
+            const { hello, line } = await sendSettings(this.port, settings);
+            this.hello = hello;
             this.helloAt = Date.now();
+            this.watch(line);
         } finally {
             clearTimeout(stuck);
         }
@@ -242,15 +252,48 @@ class Card {
         }
     }
 
+    // ---------- the board's log ----------
+
+    /** Reads how the board gets on with Wi-Fi and server, and tells the server each change. */
+    watch(line = null) {
+        if (this.stopWatching || this.gone) return;
+        let last = '';
+        let reports = Promise.resolve();
+        const stop = watchLog(this.port, (text) => {
+            const found = diagnose(text);
+            const key = JSON.stringify(found);
+            if (!found || key === last) return;
+            last = key;
+            reports = reports.then(async () => {
+                if (this.stopWatching !== stop) return;
+                const { message } = await api(root.dataset.diagnosisUrl, { ...found, ssid: this.hello?.wifi_ssid || null, install: this.install });
+                if (this.stopWatching !== stop) return;
+                this.problem = { ...found, message };
+                this.render();
+            }).catch(() => {
+                last = ''; // not delivered: the board says it again in a few seconds
+            });
+        }, line);
+        this.stopWatching = stop;
+    }
+
+    async unwatch() {
+        const stop = this.stopWatching;
+        this.stopWatching = null;
+        await stop?.();
+    }
+
     // ---------- waiting for the server ----------
 
     /** Shows the server's steps until the board is registered or that failed. */
-    async follow(url, state = null) {
+    async follow({ id, show: url }, state = null) {
         this.following = true;
+        this.install = id;
         this.render();
         for (;;) {
             if (state) this.part('steps').innerHTML = state.html; // rendered by usb/_install_steps
             if (state && !state.open) break;
+            if (state?.status === 'waiting' && !this.busy) this.watch();
             await sleep(2000);
             try {
                 state = await api(url);
@@ -261,6 +304,7 @@ class Card {
                 break;
             }
         }
+        await this.unwatch();
         this.following = false;
         this.registered = state?.status === 'registered';
         if (this.registered) this.form.reset();
@@ -279,10 +323,12 @@ class Card {
         for (let seconds = 3; seconds <= 120 && this.expected; seconds += 3) {
             await sleep(3000);
             if (this.turn !== turn || this.busy || this.following || this.gone) return;
+            this.watch();
             await this.identify().catch(() => {});
             this.late = seconds >= 60 && this.expected;
             this.render();
         }
+        if (this.turn === turn && !this.busy && !this.following) await this.unwatch();
     }
 
     // ---------- the card ----------
@@ -314,7 +360,11 @@ class Card {
         this.part('task').textContent = this.task === 'register' ? `${TASKS.register}: ${this.typed().name}` : TASKS[this.task] ?? '';
         show(this.part('stay'), this.task);
         show(this.part('done'), this.registered);
-        show(this.part('late'), free && this.late);
+        // Known from its log at once; without a log only that it takes too long.
+        const stuck = !this.install && this.expected && this.problem && (this.late || ['wifi', 'server', 'login'].includes(this.problem.problem));
+        show(this.part('problem'), free && stuck);
+        this.part('problem').textContent = stuck ? this.problem.message : '';
+        show(this.part('late'), free && this.late && !stuck);
         this.part('ssid').textContent = hello?.wifi_ssid || '(kosong)';
         show(this.part('error'), this.error);
         this.part('error').textContent = this.error;

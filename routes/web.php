@@ -66,6 +66,7 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
             Route::post('/identify', [UsbBrowserController::class, 'identify'])->name('identify');
             Route::post('/start', [UsbBrowserController::class, 'start'])->name('start');
             Route::get('/firmware', [UsbBrowserController::class, 'firmware'])->name('firmware');
+            Route::post('/diagnosis', [UsbBrowserController::class, 'diagnosis'])->name('diagnosis');
             Route::get('/installs/{intent}', [UsbBrowserController::class, 'show'])->name('show');
             Route::post('/installs/{intent}/flashed', [UsbBrowserController::class, 'flashed'])->name('flashed');
             Route::post('/installs/{intent}/failed', [UsbBrowserController::class, 'failed'])->name('failed');

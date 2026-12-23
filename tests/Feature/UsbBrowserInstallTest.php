@@ -9,6 +9,7 @@ use App\Models\UsbInstallIntent;
 use App\Models\User;
 use App\Services\DeviceAdoption;
 use App\Services\Mqtt\BrokerAccounts;
+use App\Services\Mqtt\LobbyLogin;
 use App\Services\Settings;
 use App\Services\Usb\FirmwareStore;
 use App\Services\Usb\UsbInstalls;
@@ -242,6 +243,97 @@ class UsbBrowserInstallTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]));
         $this->click()->assertStatus(422)
             ->assertJsonPath('message', 'Nama perangkat "AC Ruang Server" sudah dipakai perangkat lain. Pakai nama lain. (sedang dipasang dari browser)');
+    }
+
+    /** The board was flashed, and the page read `problem` in its log. */
+    private function diagnose(array $install, string $problem, array $more = []): TestResponse
+    {
+        return $this->postJson(route('usb.browser.diagnosis'), ['install' => $install['id'], 'problem' => $problem] + $more);
+    }
+
+    private function step(array $install): array
+    {
+        $steps = collect(app(UsbInstalls::class)->steps(UsbInstallIntent::query()->findOrFail($install['id'])))->keyBy('key');
+
+        return [$steps['wifi']['state'], $steps['server']['state'], $steps['wifi']['note'] ?? $steps['server']['note']];
+    }
+
+    public function test_failure_names_what_the_board_said_in_its_log(): void
+    {
+        $cases = [
+            ['wifi', ['reason' => 'NO_SSID_AVAILABLE'], 'wifi', 'tidak menemukan Wi-Fi "RS-AZRA"'],
+            ['wifi', ['reason' => 'DISCONNECTED'], 'wifi', 'kemungkinan kata sandinya salah'],
+            ['joined', [], 'server', 'tidak bisa menjangkau server 192.168.0.233:1883'],
+            ['server', ['server' => '10.0.0.9:1883'], 'server', 'tidak bisa menjangkau server 10.0.0.9:1883'],
+            ['login', [], 'server', 'server menolak login papan'],
+            ['online', [], 'server', 'mqtt:listen'],
+        ];
+        foreach ($cases as $i => [$problem, $more, $step, $text]) {
+            $install = $this->click("Papan {$i}")->json('install');
+            $this->postJson($install['flashed'], ['mac' => self::MAC, 'hello' => $this->board()]);
+            $this->diagnose($install, $problem, $more)->assertOk();
+            [$wifi, $server] = $this->step($install);
+            $this->assertSame($step === 'wifi' ? ['active', 'pending'] : ['done', 'active'], [$wifi, $server], $problem);
+
+            $this->travel(UsbInstalls::LOBBY_SECONDS + 1)->seconds();
+            app(UsbInstalls::class)->advance();
+            [$wifi, $server, $note] = $this->step($install);
+            $this->assertSame($step === 'wifi' ? ['failed', 'pending'] : ['done', 'failed'], [$wifi, $server], $problem);
+            $this->assertStringContainsString($text, $note);
+        }
+    }
+
+    public function test_without_a_log_the_failure_stays_open_about_the_cause(): void
+    {
+        $install = $this->click()->json('install');
+        $this->postJson($install['flashed'], ['mac' => self::MAC, 'hello' => $this->board()]);
+        $this->travel(UsbInstalls::LOBBY_SECONDS + 1)->seconds();
+        app(UsbInstalls::class)->advance();
+        $this->assertSame('wifi', $this->intent()->failed_step);
+        $this->assertStringContainsString('atau tidak menjangkau server', $this->intent()->message);
+    }
+
+    public function test_board_that_gets_there_after_all_is_registered(): void
+    {
+        $install = $this->click()->json('install');
+        $this->postJson($install['flashed'], ['mac' => self::MAC, 'hello' => $this->board()]);
+        $this->diagnose($install, 'login')->assertOk();
+        $this->lobby();
+        app(UsbInstalls::class)->advance();
+        $this->assertSame('AC Ruang Server', Device::query()->sole()->name);
+    }
+
+    public function test_diagnosis_without_an_install_is_only_answered(): void
+    {
+        $this->postJson(route('usb.browser.diagnosis'), ['problem' => 'wifi', 'reason' => 'NO_SSID_AVAILABLE', 'ssid' => 'Wifi lama'])->assertOk()
+            ->assertJsonPath('message', fn (string $text) => str_contains($text, '"Wifi lama"'));
+        $this->postJson(route('usb.browser.diagnosis'), ['problem' => 'lainnya'])->assertStatus(422);
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_OPERATOR]));
+        $this->postJson(route('usb.browser.diagnosis'), ['problem' => 'wifi'])->assertForbidden();
+    }
+
+    public function test_refused_lobby_login_is_repaired_before_and_after_flashing(): void
+    {
+        $lobby = new class extends LobbyLogin
+        {
+            public int $checks = 0;
+
+            public function __construct() {}
+
+            public function ensure(): string
+            {
+                $this->checks++;
+
+                return self::REPAIRED;
+            }
+        };
+        $this->app->instance(LobbyLogin::class, $lobby);
+        $install = $this->click()->assertOk()->json('install');
+        $this->assertSame(1, $lobby->checks);
+        $this->diagnose($install, 'server');
+        $this->assertSame(1, $lobby->checks);
+        $this->diagnose($install, 'login')->assertJsonPath('message', fn (string $text) => str_contains($text, 'sudah diperbaiki otomatis'));
+        $this->assertSame(2, $lobby->checks);
     }
 
     public function test_two_boards_are_installed_at_the_same_time(): void

@@ -12,7 +12,9 @@ use App\Services\SimsIntegration;
 use App\Services\Usb\UsbAgents;
 use App\Services\Usb\UsbInstalls;
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Process\InvokedProcess;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
 use PhpMqtt\Client\ConnectionSettings;
 use PhpMqtt\Client\MqttClient;
 use Throwable;
@@ -28,6 +30,13 @@ class MqttListen extends Command
 
     /** "Pasang & daftarkan" timeouts are checked this often (and on every related message). */
     private const INSTALLS_EVERY_SECONDS = 3;
+
+    /** Does the broker still accept new boards? Also checked on every (re)connect, so after a broker restart. */
+    private const LOBBY_EVERY_SECONDS = 300;
+
+    private ?InvokedProcess $lobbyCheck = null;
+
+    private int $lastLobbyCheck = 0;
 
     public function handle(DeviceIngest $ingest, DeviceAdoption $adoption, ReadingSummaries $summaries, UsbAgents $agents, UsbInstalls $installs, RegistrationProbation $probation, SimsIntegration $sims): int
     {
@@ -67,6 +76,7 @@ class MqttListen extends Command
                 // extra scheduler terminal is needed.
                 $lastSummary = 0;
                 $lastInstalls = 0;
+                $this->lastLobbyCheck = 0;
                 $client->registerLoopEventHandler(function () use (&$lastSummary, &$lastBeat, &$lastInstalls, $summaries, $adoption, $installs, $probation) {
                     if (time() - $lastInstalls >= self::INSTALLS_EVERY_SECONDS) {
                         $lastInstalls = time();
@@ -77,6 +87,7 @@ class MqttListen extends Command
                             Log::error('Registration probation check failed: '.$e->getMessage());
                         }
                         $this->advanceInstalls($installs);
+                        $this->checkLobby();
                     }
                     if (time() - $lastBeat >= ListenerHealth::BEAT_SECONDS) {
                         $lastBeat = time();
@@ -102,6 +113,36 @@ class MqttListen extends Command
                 $this->error('MQTT connection problem: '.$e->getMessage().' (retrying in 5 s)');
                 sleep(5);
             }
+        }
+    }
+
+    // In a process of its own (see MqttLobby), so messages are not held up either.
+    private function checkLobby(): void
+    {
+        try {
+            if ($this->lobbyCheck) {
+                if ($this->lobbyCheck->running()) {
+                    return;
+                }
+                $result = $this->lobbyCheck->wait();
+                $this->lobbyCheck = null;
+                if ($result->failed() || str_contains($result->output(), 'repaired')) {
+                    $this->warn(now()->inDisplayTz()->format('H:i:s').' '.trim($result->output().$result->errorOutput()));
+                }
+            }
+            if (time() - $this->lastLobbyCheck < self::LOBBY_EVERY_SECONDS) {
+                return;
+            }
+            $this->lastLobbyCheck = time();
+            // Without this the child inherits the MQTT_* values this process
+            // read from .env when it started, instead of reading them again.
+            $own = array_filter(array_keys($_ENV + $_SERVER), fn ($name) => str_starts_with((string) $name, 'MQTT_'));
+            $this->lobbyCheck = Process::path(base_path())->timeout(60)
+                ->env(array_fill_keys($own, false))
+                ->start([PHP_BINARY, 'artisan', 'mqtt:lobby']);
+        } catch (Throwable $e) {
+            $this->lobbyCheck = null;
+            Log::error('Lobby login check failed: '.$e->getMessage());
         }
     }
 

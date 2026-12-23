@@ -5,9 +5,11 @@ namespace App\Services\Mqtt;
 use App\Models\Device;
 use App\Models\UsbAgent;
 use PhpMqtt\Client\ConnectionSettings;
+use PhpMqtt\Client\Exceptions\ConnectingToBrokerFailedException;
 use PhpMqtt\Client\Exceptions\DataTransferException;
 use PhpMqtt\Client\MqttClient;
 use RuntimeException;
+use Throwable;
 
 // Manages accounts on Mosquitto through its dynamic-security plugin.
 // - Each adopted device may only publish its own /reading, /status and /info
@@ -114,6 +116,38 @@ class BrokerAccounts
             ['command' => 'createClient', 'username' => $username, 'password' => config('mqtt.lobby_password'),
                 'roles' => [['rolename' => self::LOBBY_ROLE]]],
         ]);
+    }
+
+    /**
+     * Logs in to the lobby like a new board, with the password the website
+     * gives those. @return LobbyLogin::OK|LobbyLogin::REFUSED|LobbyLogin::UNKNOWN
+     */
+    public function lobbyLogin(): string
+    {
+        if (! $this->isConfigured() || ! $this->lobbyIsConfigured()) {
+            return LobbyLogin::UNKNOWN;
+        }
+        try {
+            $client = new MqttClient(config('mqtt.host'), config('mqtt.port'), config('mqtt.client_id').'-lobby-'.bin2hex(random_bytes(4)));
+            $client->connect((new ConnectionSettings)
+                ->setUsername(config('mqtt.lobby_username'))
+                ->setPassword(config('mqtt.lobby_password'))
+                ->setConnectTimeout(3), true);
+        } catch (ConnectingToBrokerFailedException $e) {
+            return in_array($e->getCode(), [
+                ConnectingToBrokerFailedException::EXCEPTION_CONNECTION_INVALID_CREDENTIALS,
+                ConnectingToBrokerFailedException::EXCEPTION_CONNECTION_UNAUTHORIZED,
+            ], true) ? LobbyLogin::REFUSED : LobbyLogin::UNKNOWN;
+        } catch (Throwable) {
+            return LobbyLogin::UNKNOWN;
+        }
+        try {
+            $client->disconnect();
+        } catch (Throwable) {
+            // It was let in; that is all this wanted to know.
+        }
+
+        return LobbyLogin::OK;
     }
 
     // Disconnects every board in the lobby; they reconnect by themselves a

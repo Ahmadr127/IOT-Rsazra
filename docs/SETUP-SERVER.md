@@ -420,6 +420,7 @@ AZRA-SET:{"wifi_ssid":"YOUR_WIFI","wifi_pass":"YOUR_WIFI_PASSWORD","mqtt_host":"
 | `php artisan iot:bootstrap-admin <username>` | Set/reset an admin password |
 | `php artisan iot:user-role <username> <admin\|operator\|viewer>` | Change a user's role |
 | `php artisan mqtt:setup` | After installing Mosquitto, after changing `MQTT_LOBBY_PASSWORD`, or if the broker was reset |
+| `php artisan mqtt:lobby` | Rarely by hand: checks that the broker accepts new boards and repairs that login. `mqtt:listen` runs it by itself on every connect and every 5 minutes |
 | `php artisan firmware:publish "<file.bin>" --fw=<version>` | Once per firmware release |
 | `php artisan mqtt:listen` | Runs as service `iot-mqtt` |
 | `php artisan serve --host=0.0.0.0 --port=8001` | Runs as service `iot-web` |

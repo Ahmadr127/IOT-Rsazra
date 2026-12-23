@@ -4,6 +4,7 @@
 <section id="usb-browser" class="panel [&_[hidden]]:hidden"
     data-identify-url="{{ route('usb.browser.identify') }}"
     data-start-url="{{ route('usb.browser.start') }}"
+    data-diagnosis-url="{{ route('usb.browser.diagnosis') }}"
     data-firmware-url="{{ route('usb.browser.firmware') }}">
     <div class="panel-head">
         <h2 class="panel-title">USB di PC ini</h2>
@@ -42,6 +43,7 @@
             </div>
             <div data-steps></div>
             <p class="mt-2 text-emerald-700" data-done hidden>Selesai. Papan boleh dicabut dan dipasang di tempatnya.</p>
+            <p class="mt-2 text-amber-700" data-problem role="status" hidden></p>
             <p class="mt-2 text-amber-700" data-late hidden>
                 Belum muncul di server. Pastikan Wi-Fi <b data-ssid></b> menyala dan bisa menjangkau server <span class="font-mono">{{ app(\App\Services\Settings::class)->get('broker_host') }}</span>,
                 atau perbaiki Wi-Fi perangkat baru di <a href="{{ route('settings.edit') }}" class="underline">Pengaturan sistem</a>, lalu klik <b>Kirim setting saja</b>.

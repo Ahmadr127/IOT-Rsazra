@@ -6,6 +6,7 @@ use App\Models\Device;
 use App\Models\PendingDevice;
 use App\Models\UsbAgent;
 use App\Services\Mqtt\BrokerAccounts;
+use App\Services\Mqtt\LobbyLogin;
 use App\Services\Settings;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -40,6 +41,7 @@ class UsbAgents
         private BrokerAccounts $broker,
         private Settings $settings,
         private FirmwareStore $firmware,
+        private LobbyLogin $lobby,
     ) {}
 
     /** @return array{0: UsbAgent, 1: string} the agent and its plain token (shown once) */
@@ -420,6 +422,8 @@ class UsbAgents
         if (is_string($settings)) {
             throw new RuntimeException($settings);
         }
+        // The board gets the lobby password now: make sure the broker takes it.
+        $this->lobby->ensure();
         $command = ['cmd' => $kind, 'port' => $port, 'settings' => $settings];
         if ($kind === 'install') {
             $firmware = $this->firmware->current();

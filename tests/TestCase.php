@@ -2,6 +2,8 @@
 
 namespace Tests;
 
+use App\Services\Mqtt\BrokerAccounts;
+use App\Services\Mqtt\LobbyLogin;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
@@ -23,6 +25,15 @@ abstract class TestCase extends BaseTestCase
         if (! str_ends_with($database, '_test')) {
             throw new RuntimeException("Refusing to run tests against database [{$database}]; use a *_test database.");
         }
+
+        // Never touch the real MQTT broker: the lobby login works unless a test says otherwise.
+        $app->instance(LobbyLogin::class, new LobbyLogin(new class extends BrokerAccounts
+        {
+            public function lobbyLogin(): string
+            {
+                return LobbyLogin::OK;
+            }
+        }));
 
         return $app;
     }
