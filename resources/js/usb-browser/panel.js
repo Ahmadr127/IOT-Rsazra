@@ -187,6 +187,7 @@ class Card {
             connect: 'Menghubungi papan...',
             erase: 'Menghapus isi lama papan (bisa sampai 1 menit)...',
             write: `Menulis firmware ${version}...`,
+            retry: 'Sambungan USB terganggu, menyambung lagi...',
             verify: 'Memeriksa hasil tulisan...',
         };
         const stuck = setTimeout(() => this.say('Menghubungi papan... Belum masuk juga? Tahan tombol BOOT di papan sampai persentase muncul.'), 5000);
