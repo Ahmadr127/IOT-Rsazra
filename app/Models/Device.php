@@ -472,4 +472,20 @@ class Device extends Model
 
         return ['cause' => 'waiting', 'text' => 'Belum diketahui. Penyebab (listrik atau jaringan) muncul setelah papan tersambung lagi.'];
     }
+
+    /**
+     * The entry a physical board belongs to. A chip's MAC never changes, so it
+     * also tells a board whose login was wiped by flashing. $identifier is the
+     * login the board says it holds: it only counts while no board's MAC is
+     * known for that entry, or it could take the entry of the board that
+     * replaced it.
+     */
+    public static function forBoard(?string $mac, ?string $identifier = null): ?self
+    {
+        $device = $mac ? self::query()->where('mac_address', strtoupper($mac))->first() : null;
+
+        return $device ?? ($identifier
+            ? self::query()->where('identifier', $identifier)->whereNull('mac_address')->first()
+            : null);
+    }
 }

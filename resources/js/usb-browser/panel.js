@@ -15,7 +15,7 @@ const show = (element, visible) => { element.hidden = !visible; };
 const cards = new Map(); // SerialPort -> Card
 let leftover = null; // name and location typed on a card whose board was unplugged
 
-const TASKS = { register: 'Pasang & daftarkan', install: 'Pasang firmware', provision: 'Kirim setting' };
+const TASKS = { register: 'Pasang & daftarkan', reinstall: 'Pasang ulang', install: 'Pasang firmware', provision: 'Kirim setting' };
 const KINDS = {
     unknown: 'Papan baru atau berisi firmware lain.',
     unconfigured: 'Firmware Azra, belum ada Wi-Fi dan alamat server.',
@@ -65,7 +65,8 @@ class Card {
         this.port = port;
         this.hello = null; // the board's own answer ("AZRA?") and when it gave it
         this.helloAt = 0;
-        this.board = null; // what the server makes of it: { kind, device, register_url, install }
+        this.board = null; // what the server makes of it: { kind, device, known, register_url, install }
+        this.mac = null; // read from the chip of a board that does not answer
         this.busy = false; // the port is in use
         this.task = null; // the running click: a TASKS key
         this.writing = false; // the flash holds half a program: do not leave now
@@ -91,7 +92,12 @@ class Card {
         this.part('install').addEventListener('click', () => this.run('install'));
         this.part('provision').addEventListener('click', () => this.run('provision'));
         this.part('reinstall').addEventListener('click', () => {
-            if (confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')) this.run('install', { force: true });
+            // Not known: its entry went to another board, so this one starts over.
+            const known = this.board?.known;
+            const question = known
+                ? `Pasang ulang papan "${this.board.device.name}"? Firmware ditulis ulang, lalu papan otomatis tersambung lagi ke perangkat yang sama. Nama, riwayat, batas alarm dan SIMS tetap.`
+                : 'Perangkat ini sekarang memakai papan lain. Pasang ulang menghapus login papan ini; papan harus didaftarkan lagi. Lanjut?';
+            if (confirm(question)) this.run(known ? 'reinstall' : 'install', { force: true, mac: this.mac });
         });
         part('boards').prepend(this.element);
     }
@@ -109,6 +115,7 @@ class Card {
     check() {
         return this.use(async () => {
             this.board = null;
+            this.mac = null;
             this.say('Memeriksa papan...');
             this.hello = await readBoard(this.port);
             this.helloAt = Date.now();
@@ -159,7 +166,8 @@ class Card {
 
     /**
      * register = firmware, settings, then registered by the server under the
-     * typed name; install = firmware and settings; provision = settings only.
+     * typed name; reinstall = the same, back on the entry the board has;
+     * install = firmware and settings; provision = settings only.
      */
     run(mode, fields = {}) {
         return this.use(async () => {
@@ -211,12 +219,15 @@ class Card {
                     clearTimeout(stuck);
                     // A board that did not say who it is may still be a registered one.
                     if (!this.hello && !force) {
+                        this.mac = mac;
                         await this.identify(mac);
-                        if (this.board.kind === 'adopted') throw new UserError('Papan ini sudah terdaftar, jadi tidak ditimpa. Pakai Pasang ulang bila memang ingin menggantinya.');
+                        if (this.board.device) throw new UserError(`Papan ini sudah terdaftar sebagai ${this.board.device.name}, jadi belum ditulis apa pun. Klik Pasang ulang untuk memasangnya lagi di perangkat itu.`);
                     }
                     // From here on the old program and its login are gone.
                     this.hello = null;
-                    this.board = { kind: 'unknown' };
+                    // Kept, so a reinstall that fails halfway can be repeated.
+                    this.mac = mac;
+                    this.board = this.task === 'reinstall' ? { ...this.board, kind: 'unknown' } : { kind: 'unknown' };
                     this.writing = true;
                 },
             });
@@ -350,8 +361,9 @@ class Card {
             : '';
         show(this.part('kind'), !busy && !this.following && kind);
         this.part('kind-text').textContent = this.expected ? 'Firmware Azra, menunggu papan muncul di server...' : KINDS[kind] ?? '';
+        if (board?.device && kind !== 'adopted') this.part('kind-text').textContent += ' Papan ini sudah punya perangkat:';
         const device = this.part('device');
-        show(device, kind === 'adopted');
+        show(device, board?.device);
         device.textContent = board?.device?.name ?? '';
         if (board?.device) device.href = board.device.url;
 
@@ -372,15 +384,16 @@ class Card {
         this.part('log-text').textContent = this.log.join('\n');
 
         // While the board is checked the form can already be filled in.
-        show(this.form, !this.task && !this.following && !this.gone && !this.registered && kind !== 'adopted');
+        show(this.form, !this.task && !this.following && !this.gone && !this.registered && kind !== 'adopted' && !board?.device);
         this.part('submit').disabled = !free || !kind;
         show(this.part('actions'), free);
         const register = this.part('register');
         show(register, board?.register_url);
         if (board?.register_url) register.href = board.register_url;
-        show(this.part('install'), kind && kind !== 'adopted');
+        register.textContent = board?.device ? 'Sambungkan kembali' : 'Daftarkan';
+        show(this.part('install'), kind && kind !== 'adopted' && !board.device);
         show(this.part('provision'), azra);
-        show(this.part('reinstall'), kind === 'adopted');
+        show(this.part('reinstall'), kind === 'adopted' || board?.device);
         show(part('empty'), !cards.size);
     }
 

@@ -362,6 +362,37 @@ class AdoptionTest extends TestCase
         $this->assertCount(1, $this->published('rsazra/lobby/reply/'.self::CLAIM));
     }
 
+    public function test_known_board_registered_by_hand_goes_back_to_its_entry_unless_asked_otherwise(): void
+    {
+        $device = Device::query()->create(['identifier' => 'dev-1', 'name' => 'esp am2301', 'device_type' => 'x', 'is_enabled' => true]);
+        $device->forceFill(['adopted_at' => now()->subDay(), 'mac_address' => 'AA:BB:CC:DD:EE:01'])->save();
+        $pending = $this->hello();
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]));
+
+        $this->get(route('devices.index'))->assertSee('Sambungkan kembali');
+        $this->get(route('devices.register.create', $pending))->assertOk()
+            ->assertSee('Sambungkan kembali ke esp am2301')->assertSee('Daftarkan sebagai perangkat baru')
+            ->assertSee("target: '{$device->id}'", false);
+
+        $this->post(route('devices.register.store', $pending), [])->assertRedirect();
+        $this->assertSame([$device->id, self::CLAIM], [Device::query()->sole()->id, $device->fresh()->adoption_claim]);
+    }
+
+    public function test_deleting_an_old_entry_leaves_the_same_board_online_under_its_new_one(): void
+    {
+        $old = Device::query()->create(['identifier' => 'dev-old', 'name' => 'esp am2301', 'device_type' => 'x', 'is_enabled' => true]);
+        $old->forceFill(['adopted_at' => now()->subDay(), 'connection_status' => 'offline'])->save();
+        $live = Device::query()->create(['identifier' => 'dev-live', 'name' => 'esp am2301j', 'device_type' => 'x', 'is_enabled' => true]);
+        $live->forceFill(['adopted_at' => now(), 'mac_address' => 'AA:BB:CC:DD:EE:01', 'connection_status' => 'online'])->save();
+        $live->events()->create(['event_type' => 'ALARM', 'state' => 'ALARM', 'received_at' => now()]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))->delete(route('devices.destroy', $old))->assertRedirect();
+
+        $this->assertSame(['dev-live'], Device::query()->pluck('identifier')->all());
+        $this->assertSame(['online', 'AA:BB:CC:DD:EE:01', 1], [$live->fresh()->connection_status, $live->fresh()->mac_address, $live->events()->count()]);
+        $this->assertFalse(collect($this->calls)->contains(fn ($c) => str_contains(json_encode($c), 'dev-live')));
+    }
+
     public function test_pressure_device_is_judged_by_its_channel_limits(): void
     {
         $pending = $this->hello();

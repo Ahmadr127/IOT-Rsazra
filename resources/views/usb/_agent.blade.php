@@ -74,11 +74,13 @@
                             ['port' => $port, 'info' => $info, 'intent' => $intent] = $row;
                             $hello = $port['hello'] ?? null;
                             $job = $port['job'] ?? null;
+                            // The board already has an entry: installing puts it back there.
+                            $known = $installs->knownDevice($hello);
                             $portSlug = $agent->id.'-'.\Illuminate\Support\Str::slug($port['port']);
                             $fieldId = 'install-name-'.$portSlug;
                             $locationId = 'install-location-'.$portSlug;
                             $panelId = 'install-panel-'.$portSlug;
-                            $oneClick = $canSend && $info['can_install'] && $firmware && ! $intent?->isOpen() && $info['kind'] !== 'adopted';
+                            $oneClick = $canSend && $info['can_install'] && $firmware && ! $intent?->isOpen() && $info['kind'] !== 'adopted' && ! $known;
                             // Pasang & daftarkan running: the website registers this board itself.
                             $auto = $installs->isAutoRegistering($intent);
                         @endphp
@@ -132,6 +134,9 @@
                                         <span class="block text-xs text-zinc-500">Klik Pasang agar papan muncul di "Perangkat baru menunggu".</span>
                                         @break
                                 @endswitch
+                                @if ($known && $info['kind'] !== 'adopted')
+                                    <span class="block text-xs text-zinc-500">Papan ini sudah punya perangkat: <a href="{{ route('devices.show', $known) }}" class="text-azra-500 hover:underline">{{ $known->name }}</a></span>
+                                @endif
                                 @if ($info['command'])
                                     @if ($info['command']['late'])
                                         <div class="mt-1 text-xs text-red-700">
@@ -179,13 +184,13 @@
                                     @if ($canSend && $info['can_install'] && $firmware && ! $auto)
                                         {{-- "Pasang ulang" only for a board that is really registered; anything else is a fresh install. --}}
                                         <form method="POST" action="{{ route('usb.install', $agent) }}" class="m-0 inline-flex"
-                                              @if ($info['needs_confirm']) onsubmit="return confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')" @endif>
+                                              @if ($info['needs_confirm'] || $known) onsubmit="return confirm('{{ $installs->reinstallQuestion($hello) }}')" @endif>
                                             @csrf
                                             <input type="hidden" name="port" value="{{ $port['port'] }}">
                                             <input type="hidden" name="kind" value="install">
                                             <input type="hidden" name="erase" value="0">
                                             <input type="hidden" name="force" value="{{ $info['force'] ? 1 : 0 }}">
-                                            <button type="submit" class="{{ ! $oneClick && in_array($info['kind'], ['unknown', 'orphaned'], true) ? 'btn-primary' : 'btn-secondary' }}">{{ $info['kind'] === 'adopted' ? 'Pasang ulang' : 'Pasang' }}</button>
+                                            <button type="submit" class="{{ ! $oneClick && in_array($info['kind'], ['unknown', 'orphaned'], true) ? 'btn-primary' : 'btn-secondary' }}">{{ $info['kind'] === 'adopted' || $known ? 'Pasang ulang' : 'Pasang' }}</button>
                                         </form>
                                     @endif
                                     @if ($canSend && $port['state'] === 'azra' && ! $auto)
@@ -255,7 +260,7 @@
                                 <a href="{{ route('devices.show', $info['device']) }}" class="text-azra-500 hover:underline">{{ $info['device']->name }}</a>
                                 @if ($canSend && $info['can_install'] && $firmware)
                                     <form method="POST" action="{{ route('usb.install', $agent) }}" class="m-0 inline-flex"
-                                          onsubmit="return confirm('Papan ini sudah terdaftar. Pasang ulang akan MENGHAPUS ID dan token-nya; perangkat harus didaftarkan lagi. Lanjut?')">
+                                          onsubmit="return confirm('{{ $installs->reinstallQuestion($port['hello'] ?? null) }}')">
                                         @csrf
                                         <input type="hidden" name="port" value="{{ $port['port'] }}">
                                         <input type="hidden" name="kind" value="install">

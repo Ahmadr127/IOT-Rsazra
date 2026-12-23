@@ -384,6 +384,17 @@ class DeviceAdoption
         });
     }
 
+    /**
+     * Puts a waiting board on an existing entry: its own one after its login
+     * was wiped (Pasang ulang, factory reset), or that of the board it
+     * replaces. Only the login is new; name, history, sensors, limits and
+     * SIMS account stay.
+     */
+    public function reconnect(PendingDevice $pending, Device $device): Device
+    {
+        return $this->adopt($pending, $device, fn (Device $d) => null);
+    }
+
     // "Lepas perangkat": the board forgets its login and returns to the lobby.
     // The reset is retained, so an offline board gets it when it comes back.
     // Its broker login is removed once it shows up in the lobby again.

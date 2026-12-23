@@ -606,4 +606,29 @@ class UsbInstallRegisterTest extends TestCase
         $this->assertStringContainsString('sudah dipakai perangkat lain', (string) $intent->message);
         $this->assertSame(1, Device::query()->count());
     }
+
+    public function test_reinstall_through_the_agent_keeps_the_entry(): void
+    {
+        $this->click();
+        $this->flashDone();
+        $this->hello();
+        app(UsbInstalls::class)->advance();
+        $device = Device::query()->sole();
+        app(DeviceAdoption::class)->confirmOnline($device);
+        $device->forceFill(['probation_started_at' => null])->save();
+
+        $this->travel(1)->minutes();
+        $this->ports(['state' => 'azra', 'job' => null, 'hello' => ['mac' => self::MAC, 'fw' => '2.4.1', 'adopted' => true, 'configured' => true, 'device_id' => $device->identifier, 'code' => '7c2d']]);
+        $this->actingAs($this->admin())->post(route('usb.install', $this->agent), ['port' => 'COM7', 'kind' => 'install', 'force' => '1'])->assertSessionHas('status');
+        $this->travel(5)->seconds();
+        $this->flashDone(code: 'aaaa');
+        $this->hello(claim: str_repeat('a', 32), probes: []);
+        app(UsbInstalls::class)->advance();
+        $this->travel(UsbInstalls::SETTLE_SECONDS + 1)->seconds();
+        app(UsbInstalls::class)->advance();
+
+        // No sensor report in time is no reason to refuse: they are set up already.
+        $this->assertSame('registered', $this->intent()->status);
+        $this->assertSame([$device->id, 'Ruang Server Lt 2', str_repeat('a', 32)], [Device::query()->sole()->id, $device->fresh()->name, $device->fresh()->adoption_claim]);
+    }
 }

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Device;
 use App\Models\PendingDevice;
+use App\Models\SensorType;
 use App\Models\UsbAgent;
 use App\Models\UsbInstallIntent;
 use App\Models\User;
@@ -381,9 +382,103 @@ class UsbBrowserInstallTest extends TestCase
         $this->identify(null, ['mac' => 'AA:BB:CC:DD:EE:01'])->assertOk()->assertJsonPath('kind', 'unknown');
     }
 
+    /** The device that has the board, with a sensor, a limit and SIMS set up. */
+    private function deviceWithHistory(array $more = []): Device
+    {
+        $device = $this->device('AC Lama', $more + ['location' => 'Lantai 2', 'sims_enabled' => true, 'sims_username' => 'esp1', 'api_token_hash' => 'old']);
+        $device->channels()->create(['key' => 's1', 'label' => 'Suhu 1', 'type' => 'ds18b20', 'sensor_type_id' => SensorType::defaultTemperature()->id,
+            'unit' => '°C', 'position' => 0, 'rule_max' => 26, 'settings' => ['rom' => '28B641DC0000009C', 'decimals' => 1]]);
+        $device->events()->create(['event_type' => 'ALARM', 'state' => 'ALARM', 'received_at' => now()->subHour()]);
+
+        return $device;
+    }
+
+    private function assertBackOnItsEntry(Device $device): void
+    {
+        $this->assertSame([$device->id], Device::query()->pluck('id')->all());
+        $fresh = $device->fresh('channels');
+        $this->assertSame(['dev-71e2', 'AC Lama', 'Lantai 2', self::MAC, self::CLAIM], [$fresh->identifier, $fresh->name, $fresh->location, $fresh->mac_address, $fresh->adoption_claim]);
+        $this->assertNotSame('old', $fresh->api_token_hash);
+        $this->assertSame([true, 'esp1'], [$fresh->sims_enabled, $fresh->sims_username]);
+        $this->assertEquals([26.0], $fresh->channels->pluck('rule_max')->all());
+        $this->assertSame(1, $fresh->events()->count());
+        $this->assertSame(0, PendingDevice::query()->count());
+    }
+
+    public function test_reinstalling_a_registered_board_puts_it_back_on_its_own_entry(): void
+    {
+        $device = $this->deviceWithHistory();
+        $hello = $this->board(['adopted' => true, 'device_id' => 'dev-71e2']);
+        $this->identify($hello)->assertJsonPath('kind', 'adopted')->assertJsonPath('known', true);
+
+        $install = $this->postJson(route('usb.browser.start'), ['mode' => 'reinstall', 'force' => true, 'hello' => $hello])->assertOk()->json('install');
+        $this->postJson($install['flashed'], ['mac' => self::MAC, 'hello' => $this->board()])->assertJsonPath('status', 'waiting');
+        $this->lobby();
+        app(UsbInstalls::class)->advance();
+
+        $this->assertBackOnItsEntry($device);
+        $this->assertSame('registered', $this->intent()->status);
+        $this->assertStringContainsString('disambungkan kembali ke "AC Lama"', $this->intent()->message);
+        // The board reports a second probe the entry does not have.
+        $this->assertStringContainsString('Sensor di papan berbeda', $this->intent()->message);
+    }
+
+    public function test_silent_board_is_reinstalled_by_the_mac_in_its_chip(): void
+    {
+        $device = $this->deviceWithHistory();
+        $start = fn (array $data) => $this->postJson(route('usb.browser.start'), ['mode' => 'reinstall', 'force' => true] + $data);
+        $start(['mac' => 'AA:BB:CC:DD:EE:01'])->assertStatus(422);
+        $start([])->assertStatus(422);
+        $install = $start(['mac' => strtolower(self::MAC)])->assertOk()->json('install');
+        $this->postJson($install['flashed'], ['mac' => self::MAC, 'hello' => $this->board()]);
+        $this->lobby();
+        app(UsbInstalls::class)->advance();
+        $this->assertBackOnItsEntry($device);
+    }
+
+    public function test_board_with_a_wiped_login_does_not_get_a_second_entry_under_another_name(): void
+    {
+        $device = $this->deviceWithHistory();
+        // Flashed before without registering: it answers as a new board, but its MAC is known.
+        $this->identify($this->board())->assertJsonPath('kind', 'lobby')->assertJsonPath('known', true)->assertJsonPath('device.name', 'AC Lama');
+        // Clicked while the board did not answer, so its MAC only shows once it was flashed.
+        $install = $this->click('AC Baru')->assertOk()->json('install');
+        $this->postJson($install['flashed'], ['mac' => self::MAC, 'hello' => $this->board()]);
+        $this->lobby();
+        app(UsbInstalls::class)->advance();
+
+        $this->assertBackOnItsEntry($device);
+        $this->assertStringContainsString('Nama "AC Baru" tidak dipakai', $this->intent()->message);
+    }
+
+    public function test_reinstalled_board_that_never_logged_in_gets_its_login_without_waiting(): void
+    {
+        $device = $this->deviceWithHistory(['adoption_claim' => str_repeat('e', 32)]);
+        $install = $this->postJson(route('usb.browser.start'), ['mode' => 'reinstall', 'force' => true, 'hello' => $this->board()])->assertOk()->json('install');
+        $this->postJson($install['flashed'], ['mac' => self::MAC, 'hello' => $this->board()]);
+        $this->lobby(); // answered with a fresh login at once, not listed
+        $this->assertBackOnItsEntry($device);
+        app(UsbInstalls::class)->advance();
+        $this->assertSame('waiting', $this->intent()->status);
+
+        $this->travel(5)->seconds();
+        $device->fresh()->forceFill(['connection_status' => 'online', 'last_seen_at' => now()])->save();
+        app(UsbInstalls::class)->advance();
+        $this->assertSame('registered', $this->intent()->status);
+    }
+
+    public function test_replaced_board_does_not_take_the_entry_from_the_board_that_has_it_now(): void
+    {
+        $device = $this->deviceWithHistory(['mac_address' => 'AA:BB:CC:DD:EE:77']);
+        $hello = $this->board(['adopted' => true, 'device_id' => 'dev-71e2']);
+        $this->identify($hello)->assertJsonPath('kind', 'adopted')->assertJsonPath('known', false);
+        $this->postJson(route('usb.browser.start'), ['mode' => 'reinstall', 'force' => true, 'hello' => $hello])->assertStatus(422);
+        $this->assertSame('AA:BB:CC:DD:EE:77', $device->fresh()->mac_address);
+    }
+
     public function test_page_is_told_what_the_board_is(): void
     {
-        $this->identify(null)->assertOk()->assertExactJson(['kind' => 'unknown', 'device' => null, 'register_url' => null, 'install' => null]);
+        $this->identify(null)->assertOk()->assertExactJson(['kind' => 'unknown', 'device' => null, 'known' => false, 'register_url' => null, 'install' => null]);
         $this->identify($this->board(['configured' => false, 'wifi_ssid' => '']))->assertJsonPath('kind', 'unconfigured');
         $this->identify($this->board(['adopted' => true, 'device_id' => 'dev-gone']))->assertJsonPath('kind', 'orphaned');
         $this->identify($this->board(['mac' => '<script>']))->assertStatus(422);

@@ -284,7 +284,8 @@ class DeviceController extends Controller
         if (! $pending->isActive()) {
             return $this->inactiveBoard($pending);
         }
-        $target = $request->input('target', 'new');
+        // A known board goes back to its own entry unless the admin chose otherwise.
+        $target = $request->input('target') ?? $pending->previousDevice()?->id ?? 'new';
         if ($target === 'new') {
             $data = DeviceSetup::validate($request, $pending->firmware_version);
         } else {
@@ -296,7 +297,7 @@ class DeviceController extends Controller
         try {
             $device = $target === 'new'
                 ? $adoption->adoptNew($pending, $data, $request->boolean('is_enabled', true))
-                : $adoption->adopt($pending, $existing, fn (Device $d) => null);
+                : $adoption->reconnect($pending, $existing);
         } catch (Throwable $e) {
             report($e);
 
@@ -305,9 +306,8 @@ class DeviceController extends Controller
 
         // A replaced board may carry other sensors: its edit page shows which
         // configured ones it does not have and which new ones it found.
-        $prefill = SensorDetection::fromHardware($device->hardware)->prefill(DeviceSetup::formValues($device)['channels']);
         $needsProbes = $device->channels->contains(fn (DeviceChannel $c) => ! $c->isComplete())
-            || ($target !== 'new' && ($prefill['dropped'] !== [] || $prefill['added'] !== []));
+            || ($target !== 'new' && DeviceSetup::sensorsDiffer($device));
 
         return redirect()->route($needsProbes ? 'devices.edit' : 'devices.show', $device)
             ->with('status', $needsProbes ? 'device-adopted-needs-setup' : 'device-adopted');

@@ -58,6 +58,14 @@ class DeviceSetup
             ->first();
     }
 
+    /** The board reported other sensors than the ones set up for this device. */
+    public static function sensorsDiffer(Device $device): bool
+    {
+        $prefill = SensorDetection::fromHardware($device->hardware)->prefill(self::formValues($device)['channels']);
+
+        return $prefill['dropped'] !== [] || $prefill['added'] !== [];
+    }
+
     /**
      * NAME_RULES plus "not used by another device".
      *

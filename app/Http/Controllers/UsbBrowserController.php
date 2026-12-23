@@ -41,12 +41,14 @@ class UsbBrowserController extends Controller
     /**
      * The admin clicked: hand out what the page needs to write.
      * register = firmware + settings, then registered under the typed name;
-     * install = firmware + settings; provision = settings only.
+     * reinstall = firmware + settings, then back on the entry the board already
+     * has; install = firmware + settings; provision = settings only.
      */
     public function start(Request $request, FirmwareStore $firmware, LobbyLogin $lobby): JsonResponse
     {
         $data = $request->validate([
-            'mode' => ['required', 'in:register,install,provision'],
+            'mode' => ['required', 'in:register,reinstall,install,provision'],
+            'mac' => ['nullable', 'string', 'regex:'.UsbAgents::MAC_REGEX],
             'name' => ['exclude_unless:mode,register', ...DeviceSetup::nameRules()],
             'location' => ['exclude_unless:mode,register', ...DeviceSetup::LOCATION_RULES],
             'force' => ['sometimes', 'boolean'],
@@ -57,6 +59,12 @@ class UsbBrowserController extends Controller
         if (is_string($settings)) {
             return $this->refuse($settings);
         }
+        // The page knows the MAC of a board that does not answer once it read its chip.
+        $mac = $hello['mac'] ?? (isset($data['mac']) ? strtoupper($data['mac']) : null);
+        $known = $hello ? $this->installs->knownDevice($hello) : Device::forBoard($mac);
+        if ($data['mode'] === 'reinstall' && ! $known) {
+            return $this->refuse('Papan ini tidak punya entri di server. Klik Periksa lagi, lalu pasang sebagai perangkat baru.');
+        }
         $file = null;
         if ($data['mode'] !== 'provision') {
             $file = $firmware->current();
@@ -65,15 +73,17 @@ class UsbBrowserController extends Controller
             }
             // Flashing wipes the board's login, which ends a registered device: never without the question.
             $board = $this->board($hello);
-            if ($board['kind'] === 'adopted' && ($data['mode'] === 'register' || ! $request->boolean('force'))) {
+            if ($board['kind'] === 'adopted' && $data['mode'] !== 'reinstall' && ($data['mode'] === 'register' || ! $request->boolean('force'))) {
                 return $this->refuse("Papan ini sudah terdaftar sebagai {$board['device']['name']}. Pakai Pasang ulang bila memang ingin menggantinya.");
             }
         }
 
         $intent = null;
-        if ($data['mode'] === 'register') {
+        if (in_array($data['mode'], ['register', 'reinstall'], true)) {
             try {
-                $intent = $this->installs->startInBrowser($data['name'], $data['location'], $request->user(), $hello);
+                $intent = $known
+                    ? $this->installs->startInBrowser($known->name, $known->location, $request->user(), $mac, $known)
+                    : $this->installs->startInBrowser($data['name'], $data['location'], $request->user(), $mac);
             } catch (RuntimeException $e) {
                 return $this->refuse($e->getMessage());
             }
@@ -190,7 +200,7 @@ class UsbBrowserController extends Controller
 
     /**
      * @param  array<string, mixed>|null  $hello
-     * @return array{kind: string, device: ?array{name: string, url: string}, register_url: ?string, install: ?array<string, int|string>}
+     * @return array{kind: string, device: ?array{name: string, url: string}, known: bool, register_url: ?string, install: ?array<string, int|string>}
      */
     private function board(?array $hello, ?string $mac = null): array
     {
@@ -198,6 +208,8 @@ class UsbBrowserController extends Controller
         if (! $hello && $mac && ($device = Device::query()->where('mac_address', strtoupper($mac))->whereNotNull('adopted_at')->first())) {
             $info = array_merge($info, ['kind' => 'adopted', 'device' => $device]);
         }
+        $known = $hello ? $this->installs->knownDevice($hello) : Device::forBoard($mac);
+        $device = $known ?? $info['device'];
         // The page was reloaded (or closed and opened) while mqtt:listen is still busy with this board.
         $running = isset($hello['mac'])
             ? UsbInstallIntent::query()->whereIn('status', ['waiting', 'detecting', 'registering', 'checking'])
@@ -206,7 +218,10 @@ class UsbBrowserController extends Controller
 
         return [
             'kind' => $info['kind'],
-            'device' => $info['device'] ? ['name' => $info['device']->name, 'url' => route('devices.show', $info['device'])] : null,
+            // Also set for a board that has an entry but lost its login (kind is not "adopted" then).
+            'device' => $device ? ['name' => $device->name, 'url' => route('devices.show', $device)] : null,
+            // Pasang ulang puts it back on that entry; false when another board took the entry over.
+            'known' => $known !== null,
             'register_url' => $info['pending']?->isActive() && ! $running ? route('devices.register.create', $info['pending']) : null,
             'install' => $running ? $this->urls($running) : null,
         ];

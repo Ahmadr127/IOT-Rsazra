@@ -59,7 +59,7 @@
                                             @if ($active && in_array($p->id, $autoPending ?? [], true))
                                                 <span class="ml-2 text-xs text-azra-700" data-auto-registering title="Pasang &amp; daftarkan sedang berjalan: papan ini didaftarkan otomatis begitu sensornya terdeteksi.">Sedang didaftarkan otomatis…</span>
                                             @elseif ($active)
-                                                <a href="{{ route('devices.register.create', $p) }}" class="btn-primary ml-2">Daftarkan</a>
+                                                <a href="{{ route('devices.register.create', $p) }}" class="btn-primary ml-2">{{ $previous ? 'Sambungkan kembali' : 'Daftarkan' }}</a>
                                             @else
                                                 <span class="ml-2 text-xs text-zinc-500" title="Papan ini tidak mengirim kabar lebih dari {{ \App\Models\PendingDevice::ACTIVE_SECONDS }} detik: mati, dicabut, atau sudah dipasang ulang dengan kode baru.">Tidak aktif</span>
                                             @endif

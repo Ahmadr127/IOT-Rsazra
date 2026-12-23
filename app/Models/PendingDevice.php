@@ -47,7 +47,7 @@ class PendingDevice extends Model
     /** Device record this board belonged to before (same MAC), if any. */
     public function previousDevice(): ?Device
     {
-        return Device::query()->where('mac_address', $this->mac_address)->first();
+        return Device::forBoard($this->mac_address);
     }
 
     /** Why this board's last registration was cancelled (RegistrationProbation), if recent. */

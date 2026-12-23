@@ -100,10 +100,19 @@ class UsbController extends Controller
             'force' => ['sometimes', 'boolean'],
         ]);
         try {
+            $state = $agent->port($data['port']);
+            $installs = app(UsbInstalls::class);
+            $known = $data['kind'] === 'install' ? $installs->knownDevice($state['hello'] ?? null) : null;
+            // Without "force" the agent leaves a board that holds a login alone.
+            if ($known && ($request->boolean('force') || ! ($state['hello']['adopted'] ?? false))) {
+                $installs->reinstall($agent, $data['port'], $known, $request->user(), $request->boolean('erase'));
+
+                return back()->with('status', "Pemasangan di {$data['port']} dimulai; papan disambungkan kembali ke \"{$known->name}\" setelah selesai.");
+            }
             $this->agents->send($agent, $data['port'], $data['kind'], $request->boolean('erase'), $request->boolean('force'));
             // The board is being set up by hand now: an earlier "Pasang &
             // daftarkan" on this port must not register it.
-            app(UsbInstalls::class)->cancel($agent, $data['port']);
+            $installs->cancel($agent, $data['port']);
         } catch (RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }

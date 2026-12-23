@@ -98,11 +98,56 @@ class UsbInstalls
             // Overwriting a registered board ends its device: that needs Pasang ulang and its question.
             throw new RuntimeException("Papan di {$port} sudah terdaftar sebagai {$info['device']->name}. Pakai Pasang ulang bila memang ingin menggantinya.");
         }
+        // A known board goes back to its own entry, whatever name was typed.
+        if ($known = $this->knownDevice($state['hello'] ?? null)) {
+            return $this->launch($agent, $state, $known->name, $known->location, $user, $erase, $info['force'], $known);
+        }
         // The click on this same port is replaced below, so it does not count.
         $name = trim($name);
         $this->ensureNameFree($name, UsbInstallIntent::query()->where('usb_agent_id', $agent->id)->where('port', $port));
-        $hello = $state['hello'] ?? null;
 
+        return $this->launch($agent, $state, $name, $location, $user, $erase, $info['force']);
+    }
+
+    /**
+     * "Pasang ulang" on a board that already has an entry: flash it, then put
+     * it back on that entry (same name, history, limits and SIMS account).
+     */
+    public function reinstall(UsbAgent $agent, string $port, Device $device, ?User $user, bool $erase): UsbInstallIntent
+    {
+        $state = $agent->port($port);
+        if (! $state) {
+            throw new RuntimeException("Port {$port} tidak ada di agent ini.");
+        }
+
+        return $this->launch($agent, $state, $device->name, $device->location, $user, $erase, $this->agents->describe($state, $agent)['force'], $device);
+    }
+
+    /**
+     * The entry of the board that gave this answer over USB, if it has one.
+     *
+     * @param  array<string, mixed>|null  $hello
+     */
+    public function knownDevice(?array $hello): ?Device
+    {
+        return Device::forBoard($hello['mac'] ?? null, ($hello['adopted'] ?? false) ? ($hello['device_id'] ?? null) : null);
+    }
+
+    /** What Pasang ulang asks first; same texts as in resources/js/usb-browser/panel.js. */
+    public function reinstallQuestion(?array $hello): string
+    {
+        return $this->knownDevice($hello)
+            ? 'Pasang ulang papan ini? Firmware ditulis ulang, lalu papan otomatis tersambung lagi ke perangkat yang sama. Nama, riwayat, batas alarm dan SIMS tetap.'
+            : 'Perangkat ini sekarang memakai papan lain. Pasang ulang menghapus login papan ini; papan harus didaftarkan lagi. Lanjut?';
+    }
+
+    /**
+     * @param  array<string, mixed>  $state  the port as the agent reported it
+     * @param  ?Device  $device  the entry the board goes back to; null = a new one
+     */
+    private function launch(UsbAgent $agent, array $state, string $name, ?string $location, ?User $user, bool $erase, bool $force, ?Device $device = null): UsbInstallIntent
+    {
+        $port = $state['port'];
         $this->cancel($agent, $port);
         $intent = UsbInstallIntent::query()->create([
             'usb_agent_id' => $agent->id,
@@ -113,11 +158,12 @@ class UsbInstalls
             'status' => 'flashing',
             // A chip's MAC never changes: known now if the board answered
             // before. The lobby code is new after flashing (NVS is wiped).
-            'mac_address' => $hello['mac'] ?? null,
+            'mac_address' => $state['hello']['mac'] ?? null,
+            'device_id' => $device?->id,
             'expires_at' => now()->addMinutes(self::EXPIRE_MINUTES),
         ]);
         try {
-            $this->agents->send($agent, $port, 'install', $erase, $info['force']);
+            $this->agents->send($agent, $port, 'install', $erase, $force);
         } catch (Throwable $e) {
             $intent->delete();
             throw $e;
@@ -150,19 +196,21 @@ class UsbInstalls
      * never reported back, so the same admin trying the name again, or the
      * same board coming back, replaces the older click.
      *
-     * @param  array<string, mixed>|null  $hello  what the board said over USB before flashing (UsbAgents::cleanHello)
+     * @param  ?string  $mac  the board's, when known before flashing
+     * @param  ?Device  $device  the entry the board goes back to ("Pasang ulang"); null = a new one
      */
-    public function startInBrowser(string $name, string $location, User $user, ?array $hello): UsbInstallIntent
+    public function startInBrowser(string $name, ?string $location, User $user, ?string $mac, ?Device $device = null): UsbInstallIntent
     {
         $browser = UsbAgent::browser();
         $name = trim($name);
-        $mac = $hello['mac'] ?? null;
         $replaced = fn () => UsbInstallIntent::query()->open()->where('usb_agent_id', $browser->id)
             ->where(fn ($q) => $q
                 ->where(fn ($q) => $q->where('status', 'flashing')->where('user_id', $user->id)
                     ->whereRaw('lower(btrim(name)) = ?', [DeviceSetup::nameKey($name)]))
                 ->when($mac, fn ($q) => $q->orWhere('mac_address', $mac)));
-        $this->ensureNameFree($name, $replaced());
+        if (! $device) {
+            $this->ensureNameFree($name, $replaced());
+        }
         $replaced()->delete();
 
         return UsbInstallIntent::query()->create([
@@ -170,10 +218,11 @@ class UsbInstalls
             // Browsers do not tell the page which COM port it is.
             'port' => 'web-'.Str::lower(Str::random(12)),
             'name' => $name,
-            'location' => trim($location),
+            'location' => $location === null ? null : trim($location),
             'user_id' => $user->id,
             'status' => 'flashing',
             'mac_address' => $mac,
+            'device_id' => $device?->id,
             'expires_at' => now()->addMinutes(self::EXPIRE_MINUTES),
         ]);
     }
@@ -338,6 +387,15 @@ class UsbInstalls
 
             return;
         }
+        // Registered before but never logged in: the lobby hands such a board
+        // its login again by itself (DeviceAdoption::recordHello), so it is
+        // not listed there and is simply online.
+        $device = Device::forBoard($intent->mac_address);
+        if ($device?->connection_status === 'online' && $device->last_seen_at?->gt($intent->flashed_at)) {
+            $this->finish($intent, $device, 'Tersambung kembali sebagai "'.$device->name.'".');
+
+            return;
+        }
         if ($intent->flashed_at->lt(now()->subSeconds(self::LOBBY_SECONDS))) {
             $diagnosis = $this->diagnosis($intent);
             $this->fail($intent, $diagnosis?->step() ?? 'wifi', 'failed', $diagnosis?->message() ?? $this->notInLobbyMessage());
@@ -387,9 +445,12 @@ class UsbInstalls
         if (! $settled) {
             return;
         }
+        // The same board never gets a second entry: a known one goes back to its own.
+        $known = $intent->device ?? $pending->previousDevice();
         // Never registered without a sensor. Analog/digital sensors cannot be
         // detected: those boards are registered by hand with the sensors added.
-        if ($detection->isEmpty()) {
+        // A known board has its sensors set up already.
+        if (! $known && $detection->isEmpty()) {
             $this->fail($intent, 'register', 'failed', DeviceSetup::NO_SENSOR_MESSAGE
                 .' Papan tidak menemukan sensor dalam '.self::SETTLE_SECONDS.' detik, jadi tidak didaftarkan. Papan tetap di Perangkat baru menunggu: untuk sensor analog/digital, klik Daftarkan di sana dan tambahkan sensornya.');
 
@@ -403,7 +464,9 @@ class UsbInstalls
         $intent->status = 'registering';
 
         try {
-            $device = $this->register($pending, $intent->name, $intent->location);
+            $device = $known
+                ? $this->adoption->reconnect($pending, $known)
+                : $this->register($pending, $intent->name, $intent->location);
         } catch (ValidationException $e) {
             $this->fail($intent, 'register', 'failed', 'Pendaftaran gagal: '.collect($e->errors())->flatten()->first());
 
@@ -414,7 +477,25 @@ class UsbInstalls
 
             return;
         }
-        $this->finish($intent, $device, 'Sensor: '.$detection->summary().'.');
+        $this->finish($intent, $device, $known
+            ? $this->reconnectedMessage($intent, $device)
+            : 'Sensor: '.$detection->summary().'.');
+    }
+
+    private function reconnectedMessage(UsbInstallIntent $intent, Device $device): string
+    {
+        $message = 'Papan ini sudah dikenal, jadi disambungkan kembali ke "'.$device->name.'". Riwayat dan pengaturannya tetap.';
+        if (DeviceSetup::nameKey($intent->name) !== DeviceSetup::nameKey($device->name)) {
+            $message .= ' Nama "'.$intent->name.'" tidak dipakai; ganti nama lewat Ubah.';
+        }
+        if (DeviceSetup::sensorsDiffer($device)) {
+            $message .= ' Sensor di papan berbeda dari pengaturannya: periksa lewat Ubah.';
+        }
+        if (! $device->is_enabled) {
+            $message .= ' Perangkat ini masih nonaktif: aktifkan agar bisa mengirim data.';
+        }
+
+        return $message;
     }
 
     /** Registered, on probation: done once a sensor sends a valid value (RegistrationProbation). */
