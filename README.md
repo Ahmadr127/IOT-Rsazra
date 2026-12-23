@@ -26,7 +26,8 @@ Website (port 8001): GET /live tiap 3 detik  ──►  Dashboard di browser
 - Papan hanya membaca sensor dan mengirim angka mentah ke topik `rsazra/devices/<id>/reading`. Semua keputusan (alarm, gangguan sensor, offline) dibuat di server.
 - Papan baru masuk ke "lobby" broker dulu (`rsazra/lobby/...`), lalu didaftarkan dari website. Setelah didaftarkan, papan mendapat akun broker sendiri.
 - Tidak ada WebSocket/Reverb dan tidak ada port tambahan: halaman yang terbuka menanyakan perubahan terbaru ke `GET /live` (JSON kecil) lewat port website biasa, tiap 3 detik (15 detik kalau tab tidak terlihat). `mqtt:listen` mencatat setiap perubahan di tabel `live_updates`.
-- `php artisan usb:watch` menjalankan USB agent di PC ini supaya papan yang dicolok lewat USB bisa langsung dipasang firmware dan diatur dari website.
+- Halaman **Pasang via USB** memasang papan langsung dari browser admin (Chrome/Edge, Web Serial) di PC tempat papan dicolok, tanpa program tambahan.
+- `php artisan usb:watch` adalah cara lain: USB agent di PC website yang memasang firmware dan mengatur papan yang dicolok ke PC itu.
 
 ## Struktur folder
 
@@ -125,11 +126,11 @@ php artisan usb:watch
 
 **Lewat "Pasang via USB" (disarankan):**
 
-1. Pastikan `usb:watch` berjalan, lalu colok papan ESP32 ke PC server.
-2. Buka halaman **Pasang via USB**. Papan muncul di daftar port.
-3. Klik **Pasang**: firmware dipasang dan papan diberi Wi-Fi + alamat server sesuai **Pengaturan sistem**.
-4. Papan menyala dan muncul di halaman **Perangkat** bagian "Perangkat baru menunggu".
-5. Klik **Daftarkan**, isi nama perangkat, lalu **Daftarkan**. Sensor DS18B20 dan AM2301/DHT22 sudah terisi otomatis dari laporan papan (lihat di bawah); detail teknis ada di bagian **Lanjutan**.
+1. Pasang sensor ke papan ESP32, colok papan ke PC Anda, lalu buka halaman **Pasang via USB** di Chrome atau Edge di PC itu sebagai admin.
+2. Klik **Hubungkan ESP** dan pilih port-nya. Kalau website dibuka lewat `http://` selain `localhost`, browser perlu satu pengaturan dulu (sekali per PC); halamannya menunjukkan langkahnya.
+3. Isi nama dan lokasi, lalu klik **Pasang & daftarkan**: firmware ditulis, papan diberi Wi-Fi + alamat server sesuai **Pengaturan sistem**, lalu terdaftar otomatis.
+4. Dengan **Pasang saja**, papan menunggu di halaman **Perangkat** bagian "Perangkat baru menunggu".
+5. Klik **Daftarkan** di sana, isi nama perangkat, lalu **Daftarkan**. Sensor DS18B20 dan AM2301/DHT22 sudah terisi otomatis dari laporan papan (lihat di bawah); detail teknis ada di bagian **Lanjutan**.
 
 **Lewat portal Wi-Fi:** kalau papan belum punya Wi-Fi, ia membuka hotspot `AZRA-SETUP` (alamat `192.168.4.1`). Isi Wi-Fi dan alamat server, lalu daftarkan dari halaman Perangkat seperti di atas.
 

@@ -11,6 +11,7 @@ use App\Http\Controllers\SensorCardController;
 use App\Http\Controllers\SensorTypeController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\SimsController;
+use App\Http\Controllers\UsbBrowserController;
 use App\Http\Controllers\UsbController;
 use Illuminate\Support\Facades\Route;
 
@@ -58,6 +59,17 @@ Route::middleware('auth')->group(function () use ($pendingGone) {
         Route::post('/agents/{agent}/install-register', [UsbController::class, 'installAndRegister'])->name('install-register');
         Route::post('/agents/{agent}/install-all', [UsbController::class, 'installAll'])->name('install-all');
         Route::post('/agents/{agent}/probe', [UsbController::class, 'probe'])->name('probe');
+
+        // Flashing from the admin's own browser. Admins only: the page gets the
+        // Wi-Fi and lobby passwords to write them to the board.
+        Route::middleware('permission:users.manage')->prefix('browser')->name('browser.')->group(function () {
+            Route::post('/identify', [UsbBrowserController::class, 'identify'])->name('identify');
+            Route::post('/start', [UsbBrowserController::class, 'start'])->name('start');
+            Route::get('/firmware', [UsbBrowserController::class, 'firmware'])->name('firmware');
+            Route::get('/installs/{intent}', [UsbBrowserController::class, 'show'])->name('show');
+            Route::post('/installs/{intent}/flashed', [UsbBrowserController::class, 'flashed'])->name('flashed');
+            Route::post('/installs/{intent}/failed', [UsbBrowserController::class, 'failed'])->name('failed');
+        });
     });
 
     Route::get('/live', LiveController::class)->middleware('permission:devices.view')->name('live');

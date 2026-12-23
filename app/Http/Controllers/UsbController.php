@@ -22,7 +22,8 @@ class UsbController extends Controller
 
     public function index(Request $request, FirmwareStore $firmware): View
     {
-        $all = UsbAgent::query()->orderBy('name')->get();
+        // The browsers' stand-in is not a program anyone can start, so it is not listed.
+        $all = UsbAgent::query()->where('identifier', '!=', UsbAgent::BROWSER_IDENTIFIER)->orderBy('name')->get();
         $data = [
             // This PC's agent (php artisan usb:watch) first, then the agents
             // installed on other PCs.

@@ -26,7 +26,7 @@ Server hanya menjalankan tiga hal sebagai service:
 | Website | `php artisan serve --host=0.0.0.0 --port=8001` | Halaman web |
 | Listener | `php artisan mqtt:listen` | Menerima data sensor, menentukan NORMAL / ALARM / OFFLINE, membuat ringkasan per jam |
 
-`php artisan usb:watch` (halaman *Pasang via USB*) hanya untuk development. Perintah ini berjalan di laptop developer, bukan di server.
+*Pasang via USB* tidak butuh proses tambahan: browser admin sendiri (Chrome atau Edge) yang mem-flash papan yang dicolok ke PC itu, lihat [bagian 10](#10-flash-pertama-papan-baru). `php artisan usb:watch` hanya untuk development. Perintah ini berjalan di laptop developer, bukan di server.
 
 Port yang perlu dibuka di firewall: **8001** (website) dan **1883** (MQTT untuk papan).
 
@@ -224,7 +224,7 @@ php artisan firmware:publish "firmware/releases/azra-esp32-generic-2.5.1.bin" --
 
 - Lakukan sekali sekarang, dan lagi **hanya ketika ada file .bin firmware baru** di `firmware/releases/` (pakai nama file dan versi yang baru).
 - Perintah ini menolak file yang berisi password lobby, broker, atau Wi-Fi. Hanya build "generic" yang diterima.
-- File disalin ke `storage/app/private/firmware/`. *Pasang via USB* (di laptop developer) mengunduh firmware dari sini.
+- File disalin ke `storage/app/private/firmware/`. *Pasang via USB* mengunduh firmware dari sini.
 
 ---
 
@@ -314,13 +314,21 @@ Buka **Pengaturan sistem**:
 
 ### 9.2 Papan baru
 
-Papan baru dipasang dari PC dengan kabel USB, lihat [bagian 10](#10-flash-pertama-papan-baru). *Pasang via USB* adalah fitur laptop developer yang memakai `usb:watch`; fitur ini tidak dijalankan di server.
+Papan baru dipasang dari PC dengan kabel USB, lihat [bagian 10](#10-flash-pertama-papan-baru).
 
 ---
 
 ## 10. Flash pertama papan baru
 
 Papan ESP32 baru butuh tiga hal: firmware, pengaturan koneksinya (Wi-Fi, alamat server, port, password lobby), dan pendaftaran di website.
+
+**Pasang via USB** mengerjakan ketiganya dari website. Syaratnya: firmware sudah dipublish (bagian 6) dan *Pengaturan sistem* sudah diisi (9.1):
+
+1. Pasang minimal satu sensor ke papan, lalu colok papan ke PC Anda. Di PC itu, buka **Pasang via USB** di Chrome atau Edge sebagai **admin** (browser menulis password Wi-Fi dan lobby ke papan, jadi role lain tidak bisa memakainya).
+2. Sekali per PC, selama website masih `http://` biasa: browser hanya membuka port USB untuk alamat yang ditandai aman. Buka `chrome://flags/#unsafely-treat-insecure-origin-as-secure` (Edge: `edge://flags/...`), isi alamat website, misalnya `http://YOUR_SERVER_IP:8001`, pilih **Enabled**, lalu klik **Relaunch**. Halamannya menampilkan langkah ini dengan alamat yang benar.
+3. Klik **Hubungkan ESP**, pilih port-nya, isi nama dan lokasi, lalu klik **Pasang & daftarkan**. Biarkan halaman terbuka sampai papan terdaftar.
+
+Bagian 10.1 sampai 10.4 mengerjakan hal yang sama secara manual.
 
 ### 10.1 Flash firmware (PC mana pun dengan kabel USB)
 
@@ -372,7 +380,7 @@ Buka serial monitor di **115200** baud (misalnya `pio device monitor -b 115200` 
 AZRA-SET:{"wifi_ssid":"YOUR_WIFI","wifi_pass":"YOUR_WIFI_PASSWORD","mqtt_host":"YOUR_SERVER_IP","mqtt_port":1883,"lobby_pass":"YOUR_LOBBY_PASSWORD"}
 ```
 
-- Ini perintah yang sama dengan yang dikirim agent USB. Berlaku kapan saja: di portal, selama jendela BOOT, dan saat berjalan.
+- Ini perintah yang sama dengan yang dikirim *Pasang via USB*. Berlaku kapan saja: di portal, selama jendela BOOT, dan saat berjalan.
 - `wifi_ssid` dan `mqtt_host` wajib diisi, jadi satu baris ini juga menggantikan 10.2.
 - Papan menjawab `AZRA-OK:...` lalu restart, atau `AZRA-ERR:<reason>`.
 - `YOUR_LOBBY_PASSWORD` adalah nilai `MQTT_LOBBY_PASSWORD`.

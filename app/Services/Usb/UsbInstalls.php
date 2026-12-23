@@ -14,9 +14,11 @@ use App\Services\RegistrationProbation;
 use App\Services\Settings;
 use App\Support\DeviceSetup;
 use App\Support\SensorDetection;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
@@ -35,6 +37,10 @@ use Throwable;
 // advance() runs inside mqtt:listen (on every agent report, every lobby hello
 // and every few seconds), so it does not depend on a browser tab. A lobby
 // entry that does not match an open intent is never registered here.
+//
+// An admin's browser can flash the board itself (Web Serial). Then there is no
+// agent and no COM port: startInBrowser() makes the intent, the page reports
+// flashedInBrowser() or failedInBrowser(), and the rest is the same.
 class UsbInstalls
 {
     /** Whole click, from flashing to registered. */
@@ -88,18 +94,9 @@ class UsbInstalls
             // Overwriting a registered board ends its device: that needs Pasang ulang and its question.
             throw new RuntimeException("Papan di {$port} sudah terdaftar sebagai {$info['device']->name}. Pakai Pasang ulang bila memang ingin menggantinya.");
         }
-        // Names are unique: a device may have it, or another board still on its way to registering.
         // The click on this same port is replaced below, so it does not count.
         $name = trim($name);
-        $busy = UsbInstallIntent::query()
-            ->whereIn('status', self::AUTO)
-            ->whereRaw('lower(btrim(name)) = ?', [DeviceSetup::nameKey($name)])
-            ->where(fn ($q) => $q->where('usb_agent_id', '!=', $agent->id)->orWhere('port', '!=', $port))
-            ->first();
-        if (DeviceSetup::deviceWithName($name) || $busy) {
-            throw new RuntimeException(str_replace(':name', $name, DeviceSetup::NAME_TAKEN_MESSAGE)
-                .($busy ? " (sedang dipasang di {$busy->port})" : ''));
-        }
+        $this->ensureNameFree($name, UsbInstallIntent::query()->where('usb_agent_id', $agent->id)->where('port', $port));
         $hello = $state['hello'] ?? null;
 
         $this->cancel($agent, $port);
@@ -123,6 +120,93 @@ class UsbInstalls
         }
 
         return $intent;
+    }
+
+    /**
+     * Names are unique: a device may have it, or another board still on its way to registering.
+     *
+     * @param  ?Builder<UsbInstallIntent>  $replaced  clicks the new one replaces; they do not count
+     */
+    private function ensureNameFree(string $name, ?Builder $replaced = null): void
+    {
+        $busy = UsbInstallIntent::query()
+            ->whereIn('status', self::AUTO)
+            ->whereRaw('lower(btrim(name)) = ?', [DeviceSetup::nameKey($name)])
+            ->when($replaced, fn ($q) => $q->whereNotIn('id', $replaced->select('id')))
+            ->first();
+        if (DeviceSetup::deviceWithName($name) || $busy) {
+            throw new RuntimeException(str_replace(':name', $name, DeviceSetup::NAME_TAKEN_MESSAGE)
+                .($busy ? ' (sedang dipasang '.($busy->isFromBrowser() ? 'dari browser' : "di {$busy->port}").')' : ''));
+        }
+    }
+
+    /**
+     * "Pasang & daftarkan" flashed by the admin's own browser: only remembers
+     * the click, the page does the flashing. A page that was closed halfway
+     * never reported back, so the same admin trying the name again, or the
+     * same board coming back, replaces the older click.
+     *
+     * @param  array<string, mixed>|null  $hello  what the board said over USB before flashing (UsbAgents::cleanHello)
+     */
+    public function startInBrowser(string $name, string $location, User $user, ?array $hello): UsbInstallIntent
+    {
+        $browser = UsbAgent::browser();
+        $name = trim($name);
+        $mac = $hello['mac'] ?? null;
+        $replaced = fn () => UsbInstallIntent::query()->open()->where('usb_agent_id', $browser->id)
+            ->where(fn ($q) => $q
+                ->where(fn ($q) => $q->where('status', 'flashing')->where('user_id', $user->id)
+                    ->whereRaw('lower(btrim(name)) = ?', [DeviceSetup::nameKey($name)]))
+                ->when($mac, fn ($q) => $q->orWhere('mac_address', $mac)));
+        $this->ensureNameFree($name, $replaced());
+        $replaced()->delete();
+
+        return UsbInstallIntent::query()->create([
+            'usb_agent_id' => $browser->id,
+            // Browsers do not tell the page which COM port it is.
+            'port' => 'web-'.Str::lower(Str::random(12)),
+            'name' => $name,
+            'location' => trim($location),
+            'user_id' => $user->id,
+            'status' => 'flashing',
+            'mac_address' => $mac,
+            'expires_at' => now()->addMinutes(self::EXPIRE_MINUTES),
+        ]);
+    }
+
+    /**
+     * The page wrote the firmware and the settings. $mac was read from the chip
+     * itself, $hello is the board's answer to the settings (with its new lobby
+     * code). False when the click is not waiting for this any more (timed out).
+     *
+     * @param  array<string, mixed>|null  $hello
+     */
+    public function flashedInBrowser(UsbInstallIntent $intent, string $mac, ?array $hello): bool
+    {
+        $mac = strtoupper($mac);
+        // Taken once, and never after the listener gave up on it.
+        $taken = UsbInstallIntent::query()->whereKey($intent->id)->where('status', 'flashing')->update([
+            'status' => 'waiting',
+            'mac_address' => $mac,
+            'code' => ($hello['mac'] ?? null) === $mac ? ($hello['code'] ?? null) : null,
+            'flashed_at' => now(),
+            'updated_at' => now(),
+        ]) === 1;
+        if ($taken) {
+            // One board never has two clicks: an older one would race this one.
+            UsbInstallIntent::query()->open()->where('mac_address', $mac)->whereKeyNot($intent->id)->delete();
+        }
+        $intent->refresh();
+
+        return $taken;
+    }
+
+    /** The page could not flash the board (or was closed while flashing). */
+    public function failedInBrowser(UsbInstallIntent $intent, string $message): void
+    {
+        if ($intent->status === 'flashing') {
+            $this->fail($intent, 'flash', 'failed', $message);
+        }
     }
 
     /** A new click on the port (Pasang, Kirim setting, Pasang & daftarkan) replaces an open one. */
@@ -157,6 +241,14 @@ class UsbInstalls
 
     private function advanceFlashing(UsbInstallIntent $intent): void
     {
+        if ($intent->isFromBrowser()) {
+            // Nobody reports here: the page itself says when it is done (flashedInBrowser).
+            if ($intent->created_at->lte(now()->subSeconds(self::FLASH_SECONDS))) {
+                $this->fail($intent, 'flash', 'failed', 'Browser tidak memberi kabar: halaman Pasang via USB ditutup saat memasang? Hubungkan papan lagi, lalu ulangi.');
+            }
+
+            return;
+        }
         $agent = $intent->agent;
         $port = $agent?->port($intent->port);
         if (! $agent || ! $agent->online) {
@@ -470,7 +562,7 @@ class UsbInstalls
                 $job = $port['job'] ?? null;
                 $notes['flash'] = $job && (int) ($job['seen_at'] ?? 0) >= $intent->created_at->getTimestamp()
                     ? trim(($job['message'] ?? '').(($job['step'] ?? '') === 'flash' ? ' '.number_format((float) ($job['progress'] ?? 0), 0).'%' : ''))
-                    : 'Menunggu agent...';
+                    : ($intent->isFromBrowser() ? 'Sedang ditulis dari browser...' : 'Menunggu agent...');
             }
             if ($reached === 'wifi') {
                 // Wi-Fi and server can only be seen together: the board shows

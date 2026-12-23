@@ -27,6 +27,8 @@ class UsbAgents
     /** Port states an agent reports. */
     public const STATES = ['probing', 'azra', 'unknown', 'busy', 'working'];
 
+    public const MAC_REGEX = '/\A[0-9A-F]{2}(:[0-9A-F]{2}){5}\z/i';
+
     /** A command the agent has not answered within this time is shown as failed. */
     public const ACK_SECONDS = 20;
 
@@ -145,6 +147,35 @@ class UsbAgents
         return 'azra-usb-agent-'.$name.'.json';
     }
 
+    /** What a board answers to "AZRA?" over USB. @return array<string, list<string>> */
+    public static function helloRules(string $key): array
+    {
+        return [
+            $key => ['nullable', 'array'],
+            "{$key}.mac" => ['nullable', 'string', 'regex:'.self::MAC_REGEX],
+            "{$key}.fw" => ['nullable', 'string', 'max:20'],
+            "{$key}.adopted" => ['nullable', 'boolean'],
+            "{$key}.configured" => ['nullable', 'boolean'],
+            "{$key}.device_id" => ['nullable', 'string', 'max:40'],
+            "{$key}.code" => ['nullable', 'string', 'max:4'],
+            "{$key}.wifi_ssid" => ['nullable', 'string', 'max:32'],
+        ];
+    }
+
+    /** @param array<string, mixed> $hello validated with helloRules() @return array<string, mixed> */
+    public static function cleanHello(array $hello): array
+    {
+        return [
+            'mac' => isset($hello['mac']) ? strtoupper($hello['mac']) : null,
+            'fw' => $hello['fw'] ?? null,
+            'adopted' => (bool) ($hello['adopted'] ?? false),
+            'configured' => (bool) ($hello['configured'] ?? false),
+            'device_id' => $hello['device_id'] ?? null,
+            'code' => isset($hello['code']) ? strtoupper($hello['code']) : null,
+            'wifi_ssid' => $hello['wifi_ssid'] ?? null,
+        ];
+    }
+
     public function recordStatus(string $identifier, string $message): void
     {
         $agent = UsbAgent::query()->where('identifier', $identifier)->first();
@@ -181,14 +212,7 @@ class UsbAgents
             'ports.*.pid' => ['nullable', 'string', 'max:4'],
             'ports.*.description' => ['nullable', 'string', 'max:120'],
             'ports.*.state' => ['required', 'in:'.implode(',', self::STATES)],
-            'ports.*.hello' => ['nullable', 'array'],
-            'ports.*.hello.mac' => ['nullable', 'string', 'regex:/\A[0-9A-F]{2}(:[0-9A-F]{2}){5}\z/i'],
-            'ports.*.hello.fw' => ['nullable', 'string', 'max:20'],
-            'ports.*.hello.adopted' => ['nullable', 'boolean'],
-            'ports.*.hello.configured' => ['nullable', 'boolean'],
-            'ports.*.hello.device_id' => ['nullable', 'string', 'max:40'],
-            'ports.*.hello.code' => ['nullable', 'string', 'max:4'],
-            'ports.*.hello.wifi_ssid' => ['nullable', 'string', 'max:32'],
+            ...self::helloRules('ports.*.hello'),
             'ports.*.job' => ['nullable', 'array'],
             'ports.*.job.kind' => ['nullable', 'in:install,provision'],
             'ports.*.job.step' => ['nullable', 'string', 'max:20'],
@@ -228,15 +252,7 @@ class UsbAgents
             }
             $hello = $p['hello'] ?? null;
             if ($hello) {
-                $hello = [
-                    'mac' => isset($hello['mac']) ? strtoupper($hello['mac']) : null,
-                    'fw' => $hello['fw'] ?? null,
-                    'adopted' => (bool) ($hello['adopted'] ?? false),
-                    'configured' => (bool) ($hello['configured'] ?? false),
-                    'device_id' => $hello['device_id'] ?? null,
-                    'code' => isset($hello['code']) ? strtoupper($hello['code']) : null,
-                    'wifi_ssid' => $hello['wifi_ssid'] ?? null,
-                ];
+                $hello = self::cleanHello($hello);
                 // seen_at = server time this board state was first reported. The
                 // agent reads the board over USB only now and then, so the state
                 // can be older than a registration done later over the network.

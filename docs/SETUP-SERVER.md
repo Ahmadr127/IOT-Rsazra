@@ -26,7 +26,7 @@ The server runs only three things as services:
 | Website | `php artisan serve --host=0.0.0.0 --port=8001` | The web pages |
 | Listener | `php artisan mqtt:listen` | Receives sensor data, decides NORMAL / ALARM / OFFLINE, builds hourly summaries |
 
-`php artisan usb:watch` (the *Pasang via USB* page) is for development only. It runs on the developer laptop, not on the server.
+*Pasang via USB* needs no extra process: the admin's own browser (Chrome or Edge) flashes the board that is plugged into that PC, see [section 10](#10-first-flash-of-a-new-board). `php artisan usb:watch` is for development only. It runs on the developer laptop, not on the server.
 
 Ports to open in the firewall: **8001** (website) and **1883** (MQTT for the boards).
 
@@ -224,7 +224,7 @@ php artisan firmware:publish "firmware/releases/azra-esp32-generic-2.5.1.bin" --
 
 - Do this once now, and again **only when a new firmware .bin is added** to `firmware/releases/` (use the new file name and version).
 - The command refuses a file that contains the lobby, broker or Wi-Fi password. Only "generic" builds are accepted.
-- It copies the file to `storage/app/private/firmware/`. *Pasang via USB* (on the developer laptop) downloads the firmware from here.
+- It copies the file to `storage/app/private/firmware/`. *Pasang via USB* downloads the firmware from here.
 
 ---
 
@@ -314,13 +314,21 @@ Open **Pengaturan sistem**:
 
 ### 9.2 New boards
 
-New boards are installed from a PC with a USB cable, see [section 10](#10-first-flash-of-a-new-board). *Pasang via USB* is a developer-laptop feature that uses `usb:watch`; it is not run on the server.
+New boards are installed from a PC with a USB cable, see [section 10](#10-first-flash-of-a-new-board).
 
 ---
 
 ## 10. First flash of a new board
 
 A new ESP32 board needs three things: the firmware, its connection settings (Wi-Fi, server address, port, lobby password), and registration on the website.
+
+**Pasang via USB** does all three from the website. It needs the published firmware (section 6) and a filled-in *Pengaturan sistem* (9.1):
+
+1. Connect at least one sensor to the board and plug the board into your PC. On that PC, open **Pasang via USB** in Chrome or Edge as an **admin** (the browser writes the Wi-Fi and lobby passwords to the board, so other roles cannot use it).
+2. Once per PC, as long as the website runs on plain `http://`: browsers only open USB ports for addresses marked as secure. Open `chrome://flags/#unsafely-treat-insecure-origin-as-secure` (Edge: `edge://flags/...`), fill in the website address, e.g. `http://YOUR_SERVER_IP:8001`, choose **Enabled** and click **Relaunch**. The page shows these steps with the right address.
+3. Click **Hubungkan ESP**, choose the port, fill in the name and location, and click **Pasang & daftarkan**. Keep the page open until it says the board is registered.
+
+Sections 10.1 to 10.4 do the same by hand.
 
 ### 10.1 Flash the firmware (any PC with a USB cable)
 
@@ -372,7 +380,7 @@ Open a serial monitor at **115200** baud (for example `pio device monitor -b 115
 AZRA-SET:{"wifi_ssid":"YOUR_WIFI","wifi_pass":"YOUR_WIFI_PASSWORD","mqtt_host":"YOUR_SERVER_IP","mqtt_port":1883,"lobby_pass":"YOUR_LOBBY_PASSWORD"}
 ```
 
-- This is the same command the USB agent sends. It works any time: in the portal, during the BOOT window and while running.
+- This is the same command *Pasang via USB* sends. It works any time: in the portal, during the BOOT window and while running.
 - `wifi_ssid` and `mqtt_host` are required, so this one line also replaces 10.2.
 - The board answers `AZRA-OK:...` and restarts, or `AZRA-ERR:<reason>`.
 - `YOUR_LOBBY_PASSWORD` is the value of `MQTT_LOBBY_PASSWORD`.

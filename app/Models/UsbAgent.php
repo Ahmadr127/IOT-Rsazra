@@ -13,12 +13,19 @@ use Illuminate\Support\Str;
 // the PC that runs the website, started by `php artisan usb:watch`, which
 // creates it and gives it a new token on every start. Nobody downloads a
 // config for it.
+//
+// The agent with identifier BROWSER_IDENTIFIER is no program at all: it stands
+// for admins' browsers, which flash boards themselves (Web Serial, see
+// UsbBrowserController). It only gives those installs a place in
+// usb_install_intents; it has no broker login and is never listed.
 class UsbAgent extends Model
 {
     /** newIdentifier() makes agent-<6 chars>, so this one never collides. */
     public const LOCAL_IDENTIFIER = 'agent-local';
 
     public const LOCAL_NAME = 'Server ini';
+
+    public const BROWSER_IDENTIFIER = 'agent-browser';
 
     protected $fillable = ['identifier', 'name', 'token_hash', 'online', 'ports', 'agent_version', 'host', 'last_seen_at'];
 
@@ -50,6 +57,26 @@ class UsbAgent extends Model
     public function isLocal(): bool
     {
         return $this->identifier === self::LOCAL_IDENTIFIER;
+    }
+
+    public function isBrowser(): bool
+    {
+        return $this->identifier === self::BROWSER_IDENTIFIER;
+    }
+
+    /** The stand-in for admins' browsers, made on first use. Nobody knows its token. */
+    public static function browser(): self
+    {
+        return self::query()->firstOrCreate(
+            ['identifier' => self::BROWSER_IDENTIFIER],
+            ['name' => 'Browser', 'token_hash' => hash('sha256', self::newToken())],
+        );
+    }
+
+    /** The stand-in cannot be deleted, given a token or sent commands: its id in a URL is a 404. */
+    public function resolveRouteBindingQuery($query, $value, $field = null)
+    {
+        return parent::resolveRouteBindingQuery($query, $value, $field)->where('identifier', '!=', self::BROWSER_IDENTIFIER);
     }
 
     public function tokenMatches(string $token): bool

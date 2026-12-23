@@ -377,7 +377,8 @@ class UsbAgentTest extends TestCase
         $this->actingAs($this->admin())->get(route('usb.index'))->assertDontSee('Macet');
 
         $this->travel(11)->seconds();
-        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+        // Only the agents' list, as the page refreshes it: the browser panel above it has its own "Pasang ulang".
+        $this->actingAs($this->admin())->get(route('usb.index'), ['X-Live-Refresh' => '1'])->assertOk()
             ->assertSee('Macet')->assertSee('Mengunduh firmware 2.3.0')
             ->assertSee('klik Pasang lagi')->assertDontSee('Pasang ulang');
 
@@ -395,7 +396,7 @@ class UsbAgentTest extends TestCase
             ['port' => 'COM5', 'state' => 'azra', 'hello' => ['mac' => 'AA:BB:CC:DD:EE:05', 'fw' => '2.2.0', 'adopted' => true, 'configured' => true, 'device_id' => 'AC-SERVER-01']],
         ]);
 
-        $this->actingAs($this->admin())->get(route('usb.index'))->assertOk()
+        $this->actingAs($this->admin())->get(route('usb.index'), ['X-Live-Refresh' => '1'])->assertOk()
             // Treated as a brand-new board: plain "Pasang", no trace of the old login.
             ->assertSee('Papan baru · belum terdaftar')->assertSee('>Pasang</button>', false)
             ->assertDontSee('Pasang ulang')->assertDontSee('login lama')->assertDontSee('AC-SERVER-01')

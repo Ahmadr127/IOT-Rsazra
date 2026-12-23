@@ -249,7 +249,7 @@ class UsbInstallRegisterTest extends TestCase
             $this->actingAs($this->admin())->get(route($page))->assertOk()
                 ->assertSee('Sedang didaftarkan otomatis')->assertDontSee($form);
         }
-        $this->actingAs($this->admin())->get(route('usb.index'))->assertDontSee('Kirim setting saja')
+        $this->actingAs($this->admin())->get(route('usb.index'), ['X-Live-Refresh' => '1'])->assertDontSee('Kirim setting saja')
             ->assertDontSee('>Pasang</button>', false);
 
         // No sensor within the wait: the click fails and manual registration is offered again.

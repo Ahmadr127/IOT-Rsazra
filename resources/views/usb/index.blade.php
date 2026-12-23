@@ -18,10 +18,9 @@
         @endif
 
         <p class="text-sm text-zinc-600">
-            Colok papan ESP32 ke port USB mana saja di PC server ini (yang menjalankan website, dengan <code class="font-mono">php artisan usb:watch</code>). Papan muncul di bawah dalam beberapa detik.
-            <b>Pasang</b> menulis firmware{{ $firmware ? ' '.$firmware['version'] : '' }} lalu mengirim Wi-Fi dan alamat server lewat kabel; setelah restart papan muncul di
-            <a href="{{ route('devices.index') }}#pending-devices" class="text-azra-500 hover:underline">Perangkat baru menunggu</a> untuk didaftarkan.
-            <b>Pasang &amp; daftarkan</b> melakukan semuanya sekaligus: isi nama perangkat dan lokasi, klik <b>Mulai pasang</b>, dan papan langsung didaftarkan dengan sensor yang terdeteksi.
+            <b>Pasang &amp; daftarkan</b> menulis firmware{{ $firmware ? ' '.$firmware['version'] : '' }} ke papan ESP32 lewat kabel USB, mengirim Wi-Fi dan alamat server, lalu langsung mendaftarkannya
+            dengan nama, lokasi, dan sensor yang terdeteksi. Dengan <b>Pasang</b> saja, papan muncul di
+            <a href="{{ route('devices.index') }}#pending-devices" class="text-azra-500 hover:underline">Perangkat baru menunggu</a> untuk didaftarkan sendiri.
             Tidak ada yang dipasang sebelum tombol diklik.
         </p>
 
@@ -30,11 +29,20 @@
             Hapus total flash dulu (untuk papan bekas)
         </label>
 
+        @if (Auth::user()->hasPermission('users.manage'))
+            @include('usb._browser')
+        @else
+            <p class="text-sm text-zinc-500">Memasang langsung dari browser hanya untuk admin, karena halaman ini lalu menerima kata sandi Wi-Fi.</p>
+        @endif
+
         @include('usb._agents')
 
         <details class="panel" @if ($errors->has('name') || $agents->isNotEmpty()) open @endif>
             <summary class="panel-head cursor-pointer select-none"><span class="panel-title">Agent di PC lain (opsional)</span></summary>
-            <p class="panel-body pb-0 text-xs text-zinc-500">Hanya bila ESP dicolok ke PC lain, bukan PC server ini. Untuk PC server ini tidak perlu membuat agent.</p>
+            <p class="panel-body pb-0 text-xs text-zinc-500">
+                Hanya bila papan tidak bisa dipasang dari browser: program kecil (agent) di PC tempat ESP dicolok yang mengerjakannya.
+                @unless ($local) <b>{{ \App\Models\UsbAgent::LOCAL_NAME }}</b> tidak perlu file agent: @include('usb._local_hint') @endunless
+            </p>
             <form method="POST" action="{{ route('usb.agents.store') }}" class="panel-body flex flex-wrap items-end gap-3">
                 @csrf
                 <div class="min-w-[16rem] flex-1">

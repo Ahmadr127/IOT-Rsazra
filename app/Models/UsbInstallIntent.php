@@ -39,6 +39,12 @@ class UsbInstallIntent extends Model
         return $this->belongsTo(Device::class);
     }
 
+    /** Flashed by an admin's browser instead of a USB agent. */
+    public function isFromBrowser(): bool
+    {
+        return (bool) $this->agent?->isBrowser();
+    }
+
     public function isOpen(): bool
     {
         return in_array($this->status, self::OPEN, true);
