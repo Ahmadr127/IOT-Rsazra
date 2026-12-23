@@ -9,6 +9,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Throwable;
@@ -111,26 +112,28 @@ class SimsController extends Controller
 
     public function test(Request $request, Device $device, SimsIntegration $sims): RedirectResponse
     {
+        $slot = $this->slot($request, $sims);
         $device->load('channels');
-        // The button is on the device page, the Dashboard and in Pengaturan sistem (list of all devices).
+        // The buttons are on the device page, the Dashboard and in Pengaturan sistem (list of all devices).
         $list = $this->listPage($request);
         $back = $list ? redirect()->to($list) : back();
-        $problem = $this->sendTest($device, $sims);
+        $problem = $this->sendTest($device, $sims, $slot);
         if ($problem !== null) {
-            return $back->with($list ? 'simsWarning' : 'mqttWarning', 'Tes tidak dikirim ke '.$device->name.': '.$problem);
+            return $back->with($list ? 'simsWarning' : 'mqttWarning', 'Tidak dikirim dari '.$device->name.': '.$problem);
         }
 
-        return $back->with('status', 'sims-test-sent')->with('simsTested', [$device->name]);
+        return $back->with('status', 'sims-test-sent')->with('simsTested', [$device->name])->with('simsSlot', $slot);
     }
 
-    // "Tes semua" in Pengaturan sistem and on the Dashboard: every device with a SIMS account.
+    // "Semua perangkat" in Pengaturan sistem and on the Dashboard: every device with a SIMS account.
     public function testAll(Request $request, SimsIntegration $sims): RedirectResponse
     {
+        $slot = $this->slot($request, $sims);
         $sent = [];
         $skipped = [];
         $devices = Device::query()->whereNotNull('sims_username')->with('channels')->orderBy('name')->get();
         foreach ($devices as $device) {
-            $problem = $this->sendTest($device, $sims);
+            $problem = $this->sendTest($device, $sims, $slot);
             if ($problem === null) {
                 $sent[] = $device->name;
             } else {
@@ -140,7 +143,7 @@ class SimsController extends Controller
 
         $redirect = redirect()->to($this->listPage($request) ?? route('settings.edit').'#sims-devices');
         if ($sent !== []) {
-            $redirect->with('status', 'sims-test-sent')->with('simsTested', $sent);
+            $redirect->with('status', 'sims-test-sent')->with('simsTested', $sent)->with('simsSlot', $slot);
         }
         if ($skipped !== []) {
             $redirect->with('simsWarning', 'Tidak dikirim: '.implode('; ', $skipped));
@@ -161,8 +164,16 @@ class SimsController extends Controller
         };
     }
 
+    /** The pressed button: "pagi" or "sore". A page opened before the choice existed sends none: the slot of this hour. */
+    private function slot(Request $request, SimsIntegration $sims): string
+    {
+        $data = $request->validate(['waktu' => ['nullable', Rule::in(SimsIntegration::SLOTS)]]);
+
+        return $data['waktu'] ?? $sims->clockSlot();
+    }
+
     /** Asks the board to send to SIMS now. Returns why not, or null when sent. */
-    private function sendTest(Device $device, SimsIntegration $sims): ?string
+    private function sendTest(Device $device, SimsIntegration $sims, string $slot): ?string
     {
         $state = $sims->state($device);
         if (in_array($state['state'], ['none', 'off', 'incomplete', 'firmware'], true)) {
@@ -171,8 +182,11 @@ class SimsController extends Controller
         if (! $device->isOnline()) {
             return 'papan sedang tidak tersambung';
         }
+        if (! $sims->canSendTo($device, $slot)) {
+            return 'memilih slot '.$slot.' sekarang perlu firmware '.SimsIntegration::MIN_FIRMWARE_SLOT.' (papan '.$device->firmware_version.')';
+        }
         try {
-            $sims->requestTest($device);
+            $sims->requestTest($device, $slot);
         } catch (Throwable $e) {
             Log::error("SIMS test for {$device->identifier} failed: ".$e->getMessage());
 

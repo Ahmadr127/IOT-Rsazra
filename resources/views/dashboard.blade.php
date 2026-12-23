@@ -95,7 +95,7 @@
                 @endif
             </section>
         </div>
-        {{-- SIMS: last send per device + "Kirim tes" (same as Pengaturan sistem > Perangkat di SIMS). Hidden when the integration is off or no device sends to SIMS. --}}
+        {{-- SIMS: last send per device + "Kirim pagi" / "Kirim sore" (same as Pengaturan sistem > Perangkat di SIMS). Hidden when the integration is off or no device sends to SIMS. --}}
         @if ($simsDevices->isNotEmpty())
             @php
                 $sims = app(\App\Services\SimsIntegration::class);
@@ -105,11 +105,11 @@
                 <div class="panel-head">
                     <h2 class="panel-title">Kirim ke SIMS</h2>
                     @if ($canTestSims)
-                        <form method="POST" action="{{ route('settings.sims.test-all') }}" onsubmit="return confirm('Kirim tes ke SIMS dari semua perangkat yang tersambung? Setiap papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS (jadwal tetap berjalan seperti biasa).');">@csrf<input type="hidden" name="from" value="dashboard"><button type="submit" class="btn-secondary">Tes semua</button></form>
+                        @include('devices._sims-test-form', ['device' => null, 'from' => 'dashboard'])
                     @endif
                 </div>
                 @if (session('status') === 'sims-test-sent')
-                    <div class="notice-ok mx-4 mt-3">Permintaan tes dikirim ke {{ implode(', ', session('simsTested', [])) }}. Hasilnya muncul di kolom "Terakhir kirim" dalam beberapa detik.</div>
+                    <div class="notice-ok mx-4 mt-3">Permintaan kirim ke slot {{ session('simsSlot') }} diteruskan ke {{ implode(', ', session('simsTested', [])) }}. Hasilnya muncul di kolom "Terakhir kirim" dalam beberapa detik.</div>
                 @endif
                 @if (session('simsWarning'))
                     <div class="notice-err mx-4 mt-3">{{ session('simsWarning') }}</div>

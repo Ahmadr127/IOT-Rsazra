@@ -1,2 +1,9 @@
-{{-- "Kirim tes" for one device in a SIMS device list (Pengaturan sistem, Dashboard). $from = settings|dashboard: where SimsController::test sends the user back. --}}
-<form method="POST" action="{{ route('devices.sims.test', $device) }}" onsubmit="return confirm('Kirim tes ke SIMS dari {{ addslashes($device->name) }}? Papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS.');">@csrf<input type="hidden" name="from" value="{{ $from }}"><button type="submit" class="btn-secondary">Kirim tes</button></form>
+{{-- Manual send to SIMS: one button per slot of today. $device = one device, or null for all devices. $from = settings|dashboard|null: where SimsController sends the user back (null = device page). --}}
+@php $simsSource = $device ? $device->name : 'semua perangkat yang tersambung'; @endphp
+<form method="POST" action="{{ $device ? route('devices.sims.test', $device) : route('settings.sims.test-all') }}" class="inline-flex items-center gap-2">
+    @csrf
+    @if ($from)<input type="hidden" name="from" value="{{ $from }}">@endif
+    @foreach (\App\Services\SimsIntegration::SLOTS as $slot)
+        <button type="submit" name="waktu" value="{{ $slot }}" class="btn-secondary" data-confirm="Kirim dari {{ $simsSource }} ke slot {{ $slot }} hari ini di SIMS? Nilai sensor sekarang menimpa isi slot {{ $slot }} jika sudah ada. Jadwal otomatis tetap berjalan dan dapat menimpanya lagi." onclick="return confirm(this.dataset.confirm);">{{ $device ? 'Kirim' : 'Semua' }} {{ $slot }}</button>
+    @endforeach
+</form>

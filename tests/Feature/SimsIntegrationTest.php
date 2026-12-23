@@ -9,6 +9,7 @@ use App\Services\Mqtt\BrokerAccounts;
 use App\Services\Settings;
 use App\Services\SimsIntegration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Tests\TestCase;
 
@@ -251,18 +252,61 @@ class SimsIntegrationTest extends TestCase
 
     public function test_test_button_sends_a_command_only_to_an_online_board(): void
     {
+        $this->travelTo(Carbon::parse('2026-12-23 11:32', 'Asia/Jakarta'));
         $this->enableGlobally();
         $device = $this->makeDevice();
         $this->saveAccount($device);
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
+        // No slot (page opened before the choice existed): the slot of this hour.
         $this->actingAs($admin)->post(route('devices.sims.test', $device))->assertSessionHas('status', 'sims-test-sent');
         $cmd = $this->published('rsazra/devices/dev-5135/cmd');
-        $this->assertSame(['cmd' => 'sims_test'], json_decode($cmd[0][1], true));
+        $this->assertSame(['cmd' => 'sims_test', 'slot' => 'pagi'], json_decode($cmd[0][1], true));
         $this->assertFalse($cmd[0][2]);
 
         $device->forceFill(['connection_status' => 'offline'])->save();
         $this->actingAs($admin)->post(route('devices.sims.test', $device))->assertSessionHas('mqttWarning');
+        $this->assertCount(1, $this->published('rsazra/devices/dev-5135/cmd'));
+    }
+
+    public function test_admin_chooses_the_slot_of_a_manual_send(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-23 11:32', 'Asia/Jakarta'));
+        $this->enableGlobally();
+        $device = $this->makeDevice('2.5.2');
+        $this->saveAccount($device);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        foreach (['sore', 'pagi'] as $i => $slot) {
+            $this->actingAs($admin)->post(route('devices.sims.test', $device), ['waktu' => $slot])
+                ->assertSessionHas('status', 'sims-test-sent')->assertSessionHas('simsSlot', $slot);
+            $this->assertSame(['cmd' => 'sims_test', 'slot' => $slot], json_decode($this->published('rsazra/devices/dev-5135/cmd')[$i][1], true));
+        }
+
+        $this->actingAs($admin)->post(route('devices.sims.test', $device), ['waktu' => 'malam'])->assertSessionHasErrors('waktu');
+        $this->assertCount(2, $this->published('rsazra/devices/dev-5135/cmd'));
+    }
+
+    public function test_old_firmware_is_only_asked_for_the_slot_it_would_pick(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-23 14:59', 'Asia/Jakarta'));
+        $this->enableGlobally();
+        $old = $this->makeDevice('2.5.1');
+        $this->saveAccount($old);
+        $new = $this->makeDevice('2.5.2', 'dev-0000', 'Gudang');
+        $this->saveAccount($new);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        // 2.5.1 ignores the slot: "sore" before 15:00 would overwrite pagi.
+        $this->actingAs($admin)->post(route('settings.sims.test-all'), ['waktu' => 'sore'])
+            ->assertSessionHas('simsTested', ['Gudang'])
+            ->assertSessionHas('simsWarning', fn ($w) => str_contains($w, 'Server IT') && str_contains($w, '2.5.2'));
+        $this->assertCount(0, $this->published('rsazra/devices/dev-5135/cmd'));
+
+        $this->travelTo(Carbon::parse('2026-12-23 15:00', 'Asia/Jakarta'));
+        $old->forceFill(['last_seen_at' => now()])->save();
+        $this->actingAs($admin)->post(route('devices.sims.test', $old), ['waktu' => 'sore'])->assertSessionHas('status', 'sims-test-sent');
+        $this->actingAs($admin)->post(route('devices.sims.test', $old), ['waktu' => 'pagi'])->assertSessionHas('mqttWarning');
         $this->assertCount(1, $this->published('rsazra/devices/dev-5135/cmd'));
     }
 
@@ -300,7 +344,7 @@ class SimsIntegrationTest extends TestCase
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $this->actingAs($admin)->get(route('devices.show', $device))->assertOk()
-            ->assertSeeInOrder(['id="device-sims"', 'Kirim tes ke SIMS', 'id="device-sensors"'], false);
+            ->assertSeeInOrder(['id="device-sims"', 'Kirim pagi', 'Kirim sore', 'id="device-sensors"'], false);
     }
 
     public function test_settings_list_every_device_with_a_test_button(): void
@@ -312,7 +356,7 @@ class SimsIntegrationTest extends TestCase
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $page = $this->actingAs($admin)->get(route('settings.edit'))->assertOk()
-            ->assertSee('Perangkat di SIMS')->assertSee('Tes semua')
+            ->assertSee('Perangkat di SIMS')->assertSee('Semua pagi')->assertSee('Semua sore')
             ->assertSee('Server IT')->assertSee('Gudang')->assertSee('Belum diatur.');
         $this->assertStringContainsString(route('devices.sims.test', $device), $page->getContent());
 
@@ -356,7 +400,7 @@ class SimsIntegrationTest extends TestCase
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $page = $this->actingAs($admin)->get(route('dashboard'))->assertOk()
-            ->assertSee('id="ops-sims"', false)->assertSee('Tes semua')
+            ->assertSee('id="ops-sims"', false)->assertSee('Semua pagi')->assertSee('Semua sore')
             ->assertSee('data-testid="ops-sims-row-dev-5135"', false)
             ->assertDontSee('data-testid="ops-sims-row-dev-0000"', false);
         $this->assertStringContainsString(route('devices.sims.test', $device), $page->getContent());
@@ -379,7 +423,7 @@ class SimsIntegrationTest extends TestCase
         $viewer = User::factory()->create(['role' => User::ROLE_VIEWER]);
 
         $page = $this->actingAs($viewer)->get(route('dashboard'))->assertOk()
-            ->assertSee('id="ops-sims"', false)->assertDontSee('Tes semua');
+            ->assertSee('id="ops-sims"', false)->assertDontSee('Semua pagi');
         $this->assertStringNotContainsString(route('devices.sims.test', $device), $page->getContent());
     }
 

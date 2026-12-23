@@ -22,11 +22,16 @@ use Throwable;
 // The setup is not retained, so the SIMS password never sits in the broker's
 // store: when /info shows another version than the current one, it is sent
 // again (the board announces on every connect and every 30 s).
-// "Kirim tes ke SIMS" = {"cmd":"sims_test"} on /cmd (not retained).
+// "Kirim pagi" / "Kirim sore" = {"cmd":"sims_test","slot":"pagi"|"sore"} on /cmd (not retained).
 class SimsIntegration
 {
     /** First firmware that knows the /sims topic. */
     public const MIN_FIRMWARE = '2.5.0';
+
+    /** First firmware that obeys the slot of a manual send; older ones pick it from their clock. */
+    public const MIN_FIRMWARE_SLOT = '2.5.2';
+
+    public const SLOTS = ['pagi', 'sore'];
 
     public const DEFAULT_PAGI = '09:00';
 
@@ -180,11 +185,25 @@ class SimsIntegration
         return $count;
     }
 
-    // "Kirim tes ke SIMS": the board sends now, without changing its schedule.
-    public function requestTest(Device $device): void
+    /** The slot a board older than MIN_FIRMWARE_SLOT picks by itself right now. */
+    public function clockSlot(): string
+    {
+        $sore = (string) ($this->settings->get('sims_time_sore') ?: self::DEFAULT_SORE);
+
+        return now('Asia/Jakarta')->format('H:i') < $sore ? 'pagi' : 'sore';
+    }
+
+    /** False when the board would ignore the asked slot and overwrite the other one. */
+    public function canSendTo(Device $device, string $slot): bool
+    {
+        return version_compare((string) $device->firmware_version, self::MIN_FIRMWARE_SLOT, '>=') || $slot === $this->clockSlot();
+    }
+
+    // Manual send: the board sends now to this slot of today, without changing its schedule.
+    public function requestTest(Device $device, string $slot): void
     {
         $prefix = config('mqtt.topic_prefix');
-        $this->broker->publish("{$prefix}/{$device->identifier}/cmd", json_encode(['cmd' => 'sims_test']));
+        $this->broker->publish("{$prefix}/{$device->identifier}/cmd", json_encode(['cmd' => 'sims_test', 'slot' => $slot]));
     }
 
     /**

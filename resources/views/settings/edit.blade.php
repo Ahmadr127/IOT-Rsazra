@@ -125,17 +125,17 @@
         </div>
     </form>
 
-    {{-- Outside the settings form: each row posts its own "Kirim tes" form. Live-refreshed. --}}
+    {{-- Outside the settings form: each row posts its own "Kirim pagi" / "Kirim sore" form. Live-refreshed. --}}
     @php $sims = app(\App\Services\SimsIntegration::class); @endphp
     <section class="panel mt-4 max-w-4xl scroll-mt-4" id="sims-devices">
         <div class="panel-head">
             <h2 class="panel-title">Perangkat di SIMS</h2>
             @if ($simsDevices->whereNotNull('sims_username')->isNotEmpty())
-                <form method="POST" action="{{ route('settings.sims.test-all') }}" onsubmit="return confirm('Kirim tes ke SIMS dari semua perangkat yang tersambung? Setiap papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS (jadwal tetap berjalan seperti biasa).');">@csrf<button type="submit" class="btn-secondary">Tes semua</button></form>
+                @include('devices._sims-test-form', ['device' => null, 'from' => 'settings'])
             @endif
         </div>
         @if (session('status') === 'sims-test-sent')
-            <div class="notice-ok mx-4 mt-3">Permintaan tes dikirim ke {{ implode(', ', session('simsTested', [])) }}. Hasilnya muncul di kolom "Terakhir kirim" dalam beberapa detik.</div>
+            <div class="notice-ok mx-4 mt-3">Permintaan kirim ke slot {{ session('simsSlot') }} diteruskan ke {{ implode(', ', session('simsTested', [])) }}. Hasilnya muncul di kolom "Terakhir kirim" dalam beberapa detik.</div>
         @endif
         @if (session('simsWarning'))
             <div class="notice-err mx-4 mt-3">{{ session('simsWarning') }}</div>

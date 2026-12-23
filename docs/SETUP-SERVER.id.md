@@ -219,7 +219,7 @@ Perintah ini juga membuat atau me-reset akun admin jika Anda terkunci.
 File firmware siap pakai sudah di-commit di repo pada `firmware/releases/`. Publish ke website:
 
 ```bash
-php artisan firmware:publish "firmware/releases/azra-esp32-generic-2.5.1.bin" --fw=2.5.1
+php artisan firmware:publish "firmware/releases/azra-esp32-generic-2.5.2.bin" --fw=2.5.2
 ```
 
 - Lakukan sekali sekarang, dan lagi **hanya ketika ada file .bin firmware baru** di `firmware/releases/` (pakai nama file dan versi yang baru).
@@ -346,7 +346,7 @@ pio run -e esp32dev -t upload
 **Opsi B: esptool dengan file rilis** (cara yang sama dengan *Pasang via USB*). Butuh esptool 5 (`pip install "esptool>=5"`):
 
 ```bash
-esptool --chip esp32 --port YOUR_PORT --baud 460800 --before default-reset --after hard-reset write-flash 0x0 firmware/releases/azra-esp32-generic-2.5.1.bin
+esptool --chip esp32 --port YOUR_PORT --baud 460800 --before default-reset --after hard-reset write-flash 0x0 firmware/releases/azra-esp32-generic-2.5.2.bin
 ```
 
 - `YOUR_PORT` misalnya `COM5` di Windows atau `/dev/ttyUSB0` di Linux.

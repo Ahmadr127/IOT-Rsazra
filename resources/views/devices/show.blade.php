@@ -30,7 +30,7 @@
         @elseif (session('status') === 'sims-removed')
             <div class="notice-warn">Akun SIMS dihapus. Papan berhenti mengirim ke SIMS.</div>
         @elseif (session('status') === 'sims-test-sent')
-            <div class="notice-ok">Permintaan tes dikirim ke papan. Hasilnya muncul di panel SIMS dalam beberapa detik.</div>
+            <div class="notice-ok">Permintaan kirim ke slot {{ session('simsSlot') }} diteruskan ke papan. Hasilnya muncul di panel SIMS dalam beberapa detik.</div>
         @endif
         @if (session('mqttWarning'))
             <div class="notice-err">{{ session('mqttWarning') }}</div>
@@ -50,7 +50,7 @@
         </section>
 
         {{-- SIMS: the board sends its readings to SIMS itself (App\Services\SimsIntegration).
-             Near the top so "Kirim tes ke SIMS" is in reach; all devices: Pengaturan sistem. --}}
+             Near the top so "Kirim pagi" / "Kirim sore" is in reach; all devices: Pengaturan sistem. --}}
         @php
             $simsState = app(\App\Services\SimsIntegration::class)->state($device);
             $simsTone = match ($simsState['state']) { 'active' => 'text-emerald-700', 'none', 'off' => 'text-zinc-500', default => 'text-amber-700' };
@@ -62,7 +62,7 @@
                     <div class="flex items-center gap-3">
                         <a href="{{ route('devices.sims.edit', $device) }}" class="text-xs text-azra-500 hover:underline">{{ filled($device->sims_username) ? 'Ubah akun SIMS' : 'Atur akun SIMS' }}</a>
                         @if (in_array($simsState['state'], ['active', 'clock', 'waiting'], true))
-                            <form method="POST" action="{{ route('devices.sims.test', $device) }}" onsubmit="return confirm('Kirim tes ke SIMS? Papan mengirim nilai sensor sekarang ke slot pagi/sore hari ini di SIMS (jadwal tetap berjalan seperti biasa).');">@csrf<button type="submit" class="btn-secondary">Kirim tes ke SIMS</button></form>
+                            @include('devices._sims-test-form', ['from' => null])
                         @endif
                     </div>
                 @endif

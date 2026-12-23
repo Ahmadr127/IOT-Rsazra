@@ -56,8 +56,9 @@
 //   titik_pantau_id,lokasi_id,readings:[{parameter_suhu_id,nilai}]} with the
 //   latest value of each mapped sensor. 401 = log in again and retry once.
 //   A failed send is retried after 1, 2, 5, 10 and 15 min, at most until 2 h
-//   after the slot time. {"cmd":"sims_test"} on /cmd sends now (pagi before
-//   the afternoon time, else sore) without touching the schedule.
+//   after the slot time. {"cmd":"sims_test","slot":"pagi"|"sore"} on /cmd sends
+//   now to that slot of today (2.5.2; without "slot": pagi before the
+//   afternoon time, else sore) without touching the schedule.
 //   Every attempt is reported in /info "sims":{"v","on","clock","last":{
 //   "at","slot","date","ok","code","msg","test","try"}}. No secret is logged.
 //
@@ -112,7 +113,7 @@
 #endif
 
 // ================= CONFIG =================
-#define FW_VERSION "2.5.1"
+#define FW_VERSION "2.5.2"
 
 #define DEVICE_TOPIC_PREFIX "rsazra/devices"
 #define LOBBY_TOPIC_PREFIX  "rsazra/lobby"
@@ -821,7 +822,8 @@ String buildAnnouncement() {
 SemaphoreHandle_t slotLock;
 String outReading, outAnnouncement, inConfig, inSims;
 bool hasOutReading = false, hasOutAnnouncement = false, hasInConfig = false, hasInSims = false;
-std::atomic<bool> simsTestRequested(false);  // "Kirim tes ke SIMS"
+enum SimsTest : uint8_t { SIMS_TEST_NONE, SIMS_TEST_AUTO, SIMS_TEST_PAGI, SIMS_TEST_SORE };
+std::atomic<uint8_t> simsTestRequested(SIMS_TEST_NONE);  // manual send to SIMS from the website
 std::atomic<bool> simsAnnounce(false);       // SIMS state changed: send /info now
 
 // Latest value of every channel, for SIMS (written by the loop task).
@@ -923,8 +925,16 @@ void onMqttMessage(String &topic, String &payload) {
       Serial.println("[CMD] Restart diminta dari website.");
       restartRequested = true;
     } else if (strcmp(cmd, "sims_test") == 0) {
-      Serial.println("[SIMS] Tes kirim diminta dari website.");
-      simsTestRequested = true;
+      const char *slot = doc["slot"] | "";
+      uint8_t request = SIMS_TEST_AUTO;
+      if (strcmp(slot, "pagi") == 0) request = SIMS_TEST_PAGI;
+      else if (strcmp(slot, "sore") == 0) request = SIMS_TEST_SORE;
+      else if (slot[0] != '\0') {
+        Serial.println("[SIMS] Slot dari website tidak dikenal; diabaikan.");
+        return;
+      }
+      Serial.printf("[SIMS] Kirim manual diminta dari website (slot %s).\n", slot[0] ? slot : "otomatis");
+      simsTestRequested = request;
     }
   }
 }
@@ -1674,7 +1684,8 @@ void simsWorker(void *parameter) {
     }
     wasSynced = synced;
 
-    if (simsTestRequested.exchange(false)) {
+    uint8_t testRequest = simsTestRequested.exchange(SIMS_TEST_NONE);
+    if (testRequest != SIMS_TEST_NONE) {
       if (!sims.on) {
         SimsResult result = {};
         result.has = true;
@@ -1682,8 +1693,8 @@ void simsWorker(void *parameter) {
         copyText(result.msg, sizeof(result.msg), "SIMS tidak aktif di papan (pengaturan belum diterima?)");
         simsReport(result);
       } else {
-        bool morning = true;
-        if (synced) {
+        bool morning = testRequest != SIMS_TEST_SORE;
+        if (testRequest == SIMS_TEST_AUTO && synced) {
           time_t now = time(nullptr);
           struct tm local;
           localtime_r(&now, &local);

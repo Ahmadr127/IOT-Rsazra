@@ -219,7 +219,7 @@ This command also creates or resets an admin account if you are ever locked out.
 The ready-made firmware file is committed in the repo under `firmware/releases/`. Publish it on the website:
 
 ```bash
-php artisan firmware:publish "firmware/releases/azra-esp32-generic-2.5.1.bin" --fw=2.5.1
+php artisan firmware:publish "firmware/releases/azra-esp32-generic-2.5.2.bin" --fw=2.5.2
 ```
 
 - Do this once now, and again **only when a new firmware .bin is added** to `firmware/releases/` (use the new file name and version).
@@ -346,7 +346,7 @@ pio run -e esp32dev -t upload
 **Option B: esptool with the release file** (the same way *Pasang via USB* flashes). Needs esptool 5 (`pip install "esptool>=5"`):
 
 ```bash
-esptool --chip esp32 --port YOUR_PORT --baud 460800 --before default-reset --after hard-reset write-flash 0x0 firmware/releases/azra-esp32-generic-2.5.1.bin
+esptool --chip esp32 --port YOUR_PORT --baud 460800 --before default-reset --after hard-reset write-flash 0x0 firmware/releases/azra-esp32-generic-2.5.2.bin
 ```
 
 - `YOUR_PORT` is e.g. `COM5` on Windows or `/dev/ttyUSB0` on Linux.
