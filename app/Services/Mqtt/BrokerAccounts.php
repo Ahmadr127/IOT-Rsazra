@@ -213,7 +213,7 @@ class BrokerAccounts
         ]]);
     }
 
-    private function withClient(callable $use): void
+    private function withClient(callable $use, bool $flush = true): void
     {
         if (! $this->isConfigured()) {
             throw new RuntimeException('MQTT_USERNAME / MQTT_PASSWORD are not set.');
@@ -226,8 +226,10 @@ class BrokerAccounts
             ->setConnectTimeout(3), true);
         $use($client);
         try {
-            // Let QoS 1 deliveries complete before disconnecting.
-            $client->loop(true, true);
+            if ($flush) {
+                // Let QoS 1 deliveries complete before disconnecting.
+                $client->loop(true, true);
+            }
             $client->disconnect();
         } catch (DataTransferException) {
             // Changing a role this account holds makes the broker drop the
@@ -290,7 +292,11 @@ class BrokerAccounts
                     }
                 });
                 $client->loop(true);
-            });
+                // No flush: the answer says the commands arrived, and while subscribed that loop
+                // only ends at the deadline. Registering (5 requests) then took 25 s, so the board's
+                // second hello, sent before it had its login, looked like a lost login: resendLogin
+                // replaced the password the board had just received, and it was locked out.
+            }, flush: false);
         } catch (DataTransferException $e) {
             if (! $allowDisconnect) {
                 throw $e;
